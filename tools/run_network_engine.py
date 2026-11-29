@@ -984,7 +984,8 @@ def main():
             for key in "YV039KQF":
                 control(pid, "PostKeys", key)
             menu_control(pid, "{ENTER}")
-            menu_control(pid, "{DOWN}")
+            menu_control(pid, "{DOWN}")  # room rules
+            menu_control(pid, "{DOWN}")  # start
             if args.capture_ui:
                 control(pid, "Capture", windows(args.output.resolve() / "lobby.png"))
             menu_control(pid, "{ENTER}")  # start through UI
