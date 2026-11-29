@@ -84,6 +84,8 @@ performance = false
 sample_interval_ms = 1000
 
 [chat]
+; 联机控制台默认键码 192 对应美式键盘数字 1 左侧的波浪号（~）键。
+; 改键请填十进制 Windows 虚拟键码，推荐 119（F8），也可用 118（F7）或 120（F9）。
 toggle_key = 192
 ; 聊天背景不透明度：0–100，0 完全透明，100 不透明。
 background_opacity = 70

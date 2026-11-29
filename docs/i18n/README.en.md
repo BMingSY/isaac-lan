@@ -80,6 +80,8 @@ performance = false
 sample_interval_ms = 1000
 
 [chat]
+; The co-op console defaults to 192, the tilde (~) key to the left of 1 on a US keyboard.
+; To rebind it, enter a decimal Windows virtual-key code. Try 119 (F8) first, or use 118 (F7) or 120 (F9).
 toggle_key = 192
 ; Chat background opacity, from 0 (transparent) to 100 (opaque).
 background_opacity = 70
