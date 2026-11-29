@@ -38,7 +38,30 @@ void insertText(std::string value) {
 }
 bool available = false, opened = false, composing = false, wheel = false;
 bool submit = false, complete = false;
-bool swallowCharacter = false;
+static_assert(chat::defaultToggleKey == VK_OEM_3 && chat::firstKeyboardKey == VK_BACK &&
+              chat::lastKeyboardKey == VK_OEM_CLEAR && chat::imeProcessKey == VK_PROCESSKEY &&
+              chat::unicodePacketKey == VK_PACKET);
+WPARAM toggleKey = VK_OEM_3;
+std::optional<LPARAM> heldToggleScan;
+std::optional<LPARAM> toggleCharScan;
+// WM_CHAR carries the scan code of the key that TranslateMessage translated.
+constexpr LPARAM scanCodeMask = 0x1ff0000;
+void clearTogglePress() {
+    heldToggleScan.reset();
+    toggleCharScan.reset();
+}
+bool matchesToggleChar(WPARAM character, LPARAM data) {
+    if (!toggleCharScan)
+        return false;
+    if (const auto scan = data & scanCodeMask)
+        return scan == *toggleCharScan;
+    // Posted character messages can omit the scan code.
+    if (toggleKey == VK_OEM_3 && (character == '`' || character == '~'))
+        return true;
+    if (character >= 'a' && character <= 'z')
+        character -= 'a' - 'A';
+    return character == MapVirtualKeyW(static_cast<UINT>(toggleKey), MAPVK_VK_TO_CHAR);
+}
 unsigned short surrogate = 0;
 int scroll = 0;
 HWND window = nullptr;
@@ -133,6 +156,7 @@ void cancelComposition() {
 int configure(lua_State* L) {
     const bool next = lua.toBoolean(L, 1);
     if (!next) {
+        clearTogglePress();
         opened = wheel = false;
         submit = complete = false;
         if (!field)
@@ -258,11 +282,16 @@ int limits(lua_State* L) {
     return 1;
 }
 } // namespace
+void setToggleKey(unsigned virtualKey) {
+    toggleKey = virtualKey;
+    clearTogglePress();
+}
 std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
     window = hwnd;
     if (message == WM_KILLFOCUS) {
         emotes::reset();
         cancelComposition();
+        clearTogglePress();
         opened = wheel = false;
         submit = complete = false;
         if (field)
@@ -270,8 +299,9 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
         consumedKeys = {};
         return {};
     }
+    const bool keyUp = message == WM_KEYUP || message == WM_SYSKEYUP;
     if (key < consumedKeys.size()) {
-        if ((message == WM_KEYUP || message == WM_SYSKEYUP) && consumedKeys[key]) {
+        if (keyUp && consumedKeys[key]) {
             consumedKeys[key] = false;
             return 0;
         }
@@ -279,25 +309,39 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
             !field)
             return 0;
     }
-    const auto toggleKey =
-        message == WM_KEYDOWN && key == VK_PROCESSKEY ? ImmGetVirtualKey(hwnd) : key;
-    if (!field && available && message == WM_KEYDOWN && toggleKey == VK_OEM_3) {
-        if (!(data & (1ll << 30))) {
-            opened = !opened;
-            if (!opened)
-                cancelComposition();
-            wheel = false;
-            submit = complete = false;
-        }
-        swallowCharacter = true;
+    const auto scan = data & scanCodeMask;
+    if (heldToggleScan && keyUp &&
+        (key == toggleKey || (key == VK_PROCESSKEY && scan == *heldToggleScan))) {
+        heldToggleScan.reset();
         return 0;
     }
-    if (available && message == WM_KEYUP && key == VK_OEM_3)
-        return 0;
-    if (swallowCharacter && message == WM_CHAR) {
-        swallowCharacter = false;
-        if (key == '`' || key == '~')
+    // Windows delivers even an unmodified F10 as a system key. Leave Alt chords alone.
+    const bool keyDown =
+        message == WM_KEYDOWN || (message == WM_SYSKEYDOWN && !(data & (1ll << 29)));
+    const auto virtualKey = keyDown && key == VK_PROCESSKEY ? ImmGetVirtualKey(hwnd) : key;
+    if (!field && available && keyDown && virtualKey == toggleKey) {
+        const bool repeat = (data & (1ll << 30)) != 0;
+        const bool functionKey = toggleKey >= VK_F1 && toggleKey <= VK_F24;
+        // Only tilde and function keys toggle a chat that is already open.
+        // Other bindings keep their normal text-editing action on the next press.
+        if (!opened || functionKey || toggleKey == VK_OEM_3 || (repeat && heldToggleScan)) {
+            if (!repeat) {
+                heldToggleScan = scan;
+                opened = !opened;
+                if (!opened)
+                    cancelComposition();
+                wheel = false;
+                submit = complete = false;
+            }
+            if (!functionKey)
+                toggleCharScan = scan;
             return 0;
+        }
+        clearTogglePress();
+    }
+    if ((message == WM_CHAR || message == WM_DEADCHAR) && matchesToggleChar(key, data)) {
+        toggleCharScan.reset();
+        return 0;
     }
     if (!field && (!opened || !available))
         return {};
@@ -414,6 +458,7 @@ std::optional<LRESULT> event(HWND hwnd, UINT message, WPARAM key, LPARAM data) {
 }
 void beginField(TextField kind, std::string_view value) {
     cancelComposition();
+    clearTogglePress();
     opened = wheel = submit = complete = false;
     field = kind;
     fieldResult = 0;
@@ -447,6 +492,7 @@ bool capturesInput() {
 void reset() {
     endField();
     cancelComposition();
+    clearTogglePress();
     editor.reset();
     opened = wheel = available = submit = complete = false;
     scroll = 0;

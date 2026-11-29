@@ -5,6 +5,7 @@
 struct lua_State;
 namespace isaac::chat_input {
 enum class TextField { address, port, seed };
+void setToggleKey(unsigned virtualKey);
 void beginField(TextField, std::string_view);
 void endField();
 bool fieldActive();

@@ -15,6 +15,8 @@ void defaults() {
     require(parsed.settings.movementPrediction, "Movement prediction must default to enabled");
     require(parsed.settings.chat.backgroundImage.empty() && parsed.settings.chat.opacity == 70,
             "Default chat background is not a translucent solid color");
+    require(parsed.settings.chatToggleKey == isaac::chat::defaultToggleKey,
+            "Default chat key is not the tilde key");
     require(isaac::configuration::missingDefaults(parsed).empty(),
             "Complete config needs migration");
     require(parsed.settings.logLevel == isaac::logging::Level::info &&
@@ -23,6 +25,18 @@ void defaults() {
 }
 void validation() {
     using isaac::configuration::parse;
+    for (const unsigned code : {8u, 48u, 84u, 119u, 192u, 254u}) {
+        const auto parsed = parse("[chat]\ntoggle_key = " + std::to_string(code));
+        require(parsed.warnings.empty() && parsed.settings.chatToggleKey == code,
+                "Decimal keyboard code did not round-trip through configuration");
+    }
+    for (const auto value : {"", "~", "F8", "T", "0x77", "119x", "119.5", "-1", "0", "7", "229",
+                             "231", "255", "99999999999999999999"}) {
+        const auto parsed = parse("[chat]\ntoggle_key = " + std::string(value));
+        require(parsed.warnings.size() == 1 &&
+                    parsed.settings.chatToggleKey == isaac::chat::defaultToggleKey,
+                "Invalid chat key did not fall back to tilde");
+    }
     const auto disabled = parse("[players]\nmovement_prediction=false\n");
     require(disabled.warnings.empty() && !disabled.settings.movementPrediction &&
                 isaac::configuration::missingDefaults(disabled).find("movement_prediction =") ==
@@ -130,6 +144,8 @@ void preservation() {
             "Existing configuration did not acquire the other-player opacity setting");
     require(upgraded.find("movement_prediction = true") != std::string::npos,
             "Older configurations did not acquire the movement prediction setting");
+    require(upgraded.find("toggle_key = 192") != std::string::npos,
+            "Older configurations did not acquire the default chat key");
     const auto parsed = isaac::configuration::parse(upgraded);
     require(isaac::configuration::missingDefaults(parsed).empty() && parsed.warnings.size() == 1,
             "Migration lost a known key or duplicated an existing setting");

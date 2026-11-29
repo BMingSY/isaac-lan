@@ -4,11 +4,15 @@
 
 新版聊天控制台只在联机大厅、联机游戏及联机等待期间启用。单人游戏沿用原版控制台和按键行为；退出联机后停止接管输入及绘制聊天界面。
 
-创建或加入房间后，在大厅按 `~` 打开聊天，Enter 发送，`~` 或 Esc 关闭；手柄使用 L3 开关。尚未建立会话的地址输入页面不启用队伍聊天。编辑地址、端口或种子期间，键盘只用于字段编辑，不触发游戏快捷键或聊天开关；Enter 确认，Esc 结束编辑，手柄确认／返回仍可使用。
+创建或加入房间后，默认按 `~` 或手柄 L3 开关聊天，Enter 发送，Esc 关闭。编辑地址、端口或种子期间，键盘用于字段编辑，Enter 确认，Esc 结束编辑，手柄确认／返回仍可使用。
+
+在游戏安装目录的 `isaac-lan/config.ini` 中，`[chat]` 下的 `toggle_key` 使用十进制 Windows 虚拟键码，默认是 `192`（`~`）。忏悔龙玩家可填 `toggle_key = 119`，重启游戏后用 F8 开关联机控制台，`~` 仍可打开忏悔龙控制台。每位玩家可以独立配置。
+
+波浪号键和功能键可以开关控制台，其他键只负责唤起，面板打开后照常打字、编辑和提交。键值无效时会在启动日志中记录并回退到 `192`。查其他键时，请把微软表中的十六进制值换算为十进制再填写。[Windows 虚拟键码表](https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
 
 ## 职责与数据流
 
-- [core/chat.h](https://github.com/BMingSY/isaac-lan/blob/main/src/core/chat.h) 持有字符／字节限制、UTF-8 编辑和历史记录；Win32 输入适配在版本后端，处理 `~`、剪贴板和 IME，编辑期间隔离本机玩法输入，关闭后需释放已按住的动作键。
+- [core/chat.h](https://github.com/BMingSY/isaac-lan/blob/main/src/core/chat.h) 持有字符／字节限制、UTF-8 编辑和历史记录。[Win32 输入适配](https://github.com/BMingSY/isaac-lan/blob/main/src/presentation/chat_input.cpp) 处理本机快捷键、剪贴板和 IME，编辑期间隔离本机玩法输入，关闭后需释放已按住的动作键。
 - [runtime/chat.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/runtime/chat.lua) 持有命令队列、消息记录、输出归属、接收范围和去重。`/console`、`/c` 由联机控制台处理复活和房间回退，其余文本交给原版解析；`/e` 在本机完成，掷骰由房主使用独立随机源生成一次。[chat_dice.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/runtime/chat_dice.lua) 负责掷骰表达式的解析、边界检查与求值，通过参数接收随机源，不读取游戏状态。
 - [runtime/teleport.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/runtime/teleport.lua) 负责 `/tp` 参数、房间查找和到达事务。房主在输入者的角色作用域内选择已有目标，由原生房间组件执行迁移；到达后核对房间和角色身份，再完成玩家附近的落点放置。
 - [presentation/chat.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/presentation/chat.lua) 只处理本机输入状态、布局、滚动和绘制；文字气泡只渲染同房角色，使用半透明的原版气泡素材。表情选择、动画和气泡复用游戏已有轮盘及角色表情组件；原版资源从游戏读取，不重新分发。背景配置通过启动装配注入，不参与联网一致性。

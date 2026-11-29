@@ -1,4 +1,5 @@
 #include "presentation/chat_input.h"
+#include "core/config.h"
 #include "engine/lua_api.h"
 #include "test_support.h"
 #include <map>
@@ -10,6 +11,8 @@ struct lua_State {
     std::map<std::string, bool> booleans;
     isaac::lua::Function function = nullptr;
     bool boolean = false;
+    std::map<std::string, std::string> strings;
+    std::optional<std::string> stringValue;
 };
 extern "C" {
 __declspec(dllexport) void lua_pushcclosure(lua_State* L, isaac::lua::Function fn, int) {
@@ -19,6 +22,9 @@ __declspec(dllexport) void lua_setfield(lua_State* L, int, const char* name) {
     if (L->function) {
         L->functions[name] = L->function;
         L->function = nullptr;
+    } else if (L->stringValue) {
+        L->strings[name] = std::move(*L->stringValue);
+        L->stringValue.reset();
     } else
         L->booleans[name] = L->boolean;
 }
@@ -31,7 +37,8 @@ __declspec(dllexport) int lua_toboolean(lua_State* L, int) {
 }
 __declspec(dllexport) void lua_pushinteger(lua_State*, long long) {}
 __declspec(dllexport) void lua_pushnumber(lua_State*, double) {}
-__declspec(dllexport) const char* lua_pushlstring(lua_State*, const char* text, std::size_t) {
+__declspec(dllexport) const char* lua_pushlstring(lua_State* L, const char* text, std::size_t len) {
+    L->stringValue.emplace(text, len);
     return text;
 }
 __declspec(dllexport) const char* luaL_checklstring(lua_State*, int, std::size_t* size) {
@@ -164,5 +171,73 @@ int main() {
     event(WM_KEYDOWN, VK_OEM_3);
     require(chat::capturesInput(), "Lobby chat could not open after editing a field");
     event(WM_KEYUP, VK_OEM_3);
+    chat::reset();
+
+    auto setKey = [](unsigned code) {
+        const auto parsed =
+            isaac::configuration::parse("[chat]\ntoggle_key=" + std::to_string(code));
+        require(parsed.warnings.empty(), "Test chat key was not parsed");
+        chat::setToggleKey(parsed.settings.chatToggleKey);
+    };
+    setKey(119); // F8
+    require(!event(WM_KEYDOWN, VK_F8), "Custom shortcut was captured outside multiplayer");
+    call("chat_ui_available", true);
+    require(!event(WM_KEYDOWN, VK_OEM_3) && !event(WM_CHAR, '~') && !event(WM_KEYUP, VK_OEM_3),
+            "Rebinding did not release the entire tilde keystroke to other consoles");
+    require(event(WM_KEYDOWN, VK_F8).has_value() && chat::capturesInput(),
+            "Configured F8 did not open chat");
+    event(WM_KEYDOWN, VK_F8, 1ll << 30);
+    require(chat::capturesInput() && event(WM_KEYUP, VK_F8).has_value(),
+            "Function key repeat or release leaked");
+    event(WM_CHAR, 'x');
+    call("chat_ui_state");
+    require(state.strings.at("text") == "x", "Function key swallowed the next typed character");
+    event(WM_IME_STARTCOMPOSITION);
+    event(WM_KEYDOWN, VK_F8);
+    call("chat_ui_state");
+    require(!state.booleans.at("open") && !state.booleans.at("composing"),
+            "Configured key did not close chat and its IME composition");
+    event(WM_KEYUP, VK_F8);
+    chat::reset();
+    call("chat_ui_available", true);
+    event(WM_KEYDOWN, VK_F8);
+    require(chat::capturesInput(), "Session reset lost the local key binding");
+    event(WM_KEYUP, VK_F8);
+    event(WM_KILLFOCUS);
+
+    setKey(84); // T
+    chat::beginField(chat::TextField::address, "");
+    event(WM_KEYDOWN, 'T');
+    event(WM_CHAR, 't');
+    event(WM_KEYUP, 'T');
+    require(chat::fieldText() == "t", "The shortcut intercepted text in a lobby field");
+    chat::endField();
+    const LPARAM textScan = MapVirtualKeyW('T', MAPVK_VK_TO_VSC) << 16;
+    event(WM_KEYDOWN, 'T', textScan);
+    event(WM_CHAR, L'τ', textScan); // The layout may produce a different glyph for this key.
+    const LPARAM otherScan = MapVirtualKeyW('J', MAPVK_VK_TO_VSC) << 16;
+    require(!event(WM_KEYUP, VK_PROCESSKEY, otherScan),
+            "An unrelated IME key release was captured");
+    event(WM_KEYDOWN, 'T', textScan | (1ll << 30));
+    event(WM_CHAR, 't', textScan);
+    event(WM_KEYUP, 'T', textScan);
+    call("chat_ui_state");
+    require(state.booleans.at("open") && state.strings.at("text").empty(),
+            "Opening with a letter or holding it echoed the shortcut into the draft");
+    event(WM_KEYDOWN, 'T', textScan);
+    event(WM_CHAR, 't', textScan);
+    event(WM_KEYUP, 'T', textScan);
+    call("chat_ui_state");
+    require(state.booleans.at("open") && state.strings.at("text") == "t",
+            "Bound letter could not be typed in chat");
+    event(WM_KEYDOWN, VK_ESCAPE);
+    event(WM_KEYUP, VK_ESCAPE);
+    require(!chat::capturesInput(), "Escape did not close a letter-bound chat");
+
+    setKey(121); // F10
+    require(!event(WM_SYSKEYDOWN, VK_F10, 1ll << 29), "Alt+F10 was captured as plain F10");
+    require(event(WM_SYSKEYDOWN, VK_F10).has_value() && chat::capturesInput() &&
+                event(WM_SYSKEYUP, VK_F10).has_value(),
+            "Unmodified F10 was passed to the system menu");
     chat::reset();
 }

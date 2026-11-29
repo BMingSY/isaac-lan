@@ -16,6 +16,7 @@ struct Settings {
     bool performance = false;
     unsigned sampleIntervalMs = 1000;
     chat::Appearance chat;
+    unsigned chatToggleKey = chat::defaultToggleKey;
     // Lab fixtures only, absent from the default template; empty keeps the release endpoint.
     std::string feedbackEndpoint;
 };
@@ -48,6 +49,9 @@ inline constexpr std::string_view defaults =
     "; 性能统计采样间隔（毫秒）：100–60000，默认 1000。\n"
     "sample_interval_ms = 1000\n\n"
     "[chat]\n"
+    "; 联机控制台默认键码 192 对应美式键盘数字 1 左侧的波浪号（~）键。\n"
+    "; 改键请填十进制 Windows 虚拟键码，推荐 119（F8），也可用 118（F7）或 120（F9）。\n"
+    "toggle_key = 192\n"
     "; 聊天背景不透明度：0–100，0 完全透明，100 不透明。\n"
     "background_opacity = 70\n"
     "; 自定义背景支持 PNG、JPG/JPEG 和 BMP。可使用绝对路径或相对 config.ini 的路径。\n"
@@ -139,6 +143,16 @@ inline Parsed parse(std::string_view source) {
                 std::from_chars(value.data(), value.data() + value.size(), opacity);
             if (error == std::errc{} && endValue == value.data() + value.size() && opacity <= 100)
                 result.settings.otherPlayersOpacity = opacity;
+            else
+                warn("invalid_value=" + key);
+        } else if (key == "chat.toggle_key") {
+            unsigned code = 0;
+            const auto end = value.data() + value.size();
+            const auto [next, error] = std::from_chars(value.data(), end, code);
+            if (error == std::errc{} && next == end && code >= chat::firstKeyboardKey &&
+                code <= chat::lastKeyboardKey && code != chat::imeProcessKey &&
+                code != chat::unicodePacketKey)
+                result.settings.chatToggleKey = code;
             else
                 warn("invalid_value=" + key);
         } else if (key == "chat.background_opacity") {
