@@ -274,6 +274,8 @@ local localState = {
     display = Vector(100, 100),
     prediction = prediction.new(Vector(100, 100)),
 }
+localState.velocity = Vector(0, 0)
+localState.track = localMotion.track(nil, localState.target, localState.velocity, 0, 0, 60)
 local function localRender(sequence)
     now = sequence / 60
     localMotion.present(
@@ -371,6 +373,47 @@ localRender(sequence + 1)
 assert(localState.prediction.velocity.X > 0, "Ordinary acceleration did not resume")
 assert(localRender(sequence + 2) > lockedPosition, "Ordinary movement did not resume")
 print("PASS pickup/use/raise/lower/pill/hurt motion, control locks, gaps, pause and reset")
+
+-- Force the body along a host-driven path over multiple snapshots. Individual
+-- deltas stay below the teleport threshold and the reported velocity is zero.
+-- A held local direction must neither shorten the push nor replay at landing.
+do
+    local origin, still = Vector(560, 220), Vector(0, 0)
+    localMotion.reset()
+    for _, lock in ipairs({ "cooldown", "disabled" }) do
+        localState.target, localState.display, localState.velocity = origin, origin, still
+        localState.track = localMotion.track(nil, origin, still, 0, 0, 60)
+        localState.prediction = prediction.new(origin)
+        for frame = 0, 5 do
+            localRender(frame)
+        end
+        assert(#localState.prediction.pending > 0)
+        enabled, player.ControlsEnabled = lock ~= "cooldown", lock ~= "disabled"
+        for frame = 6, 34 do
+            local now = frame / 60
+            if frame % 2 == 0 then
+                local progress = math.min(1, (frame - 4) / 26)
+                local x = origin.X - 400 * (1 - (1 - progress) ^ 2)
+                localState.target = Vector(x, origin.Y)
+                localState.track =
+                    localMotion.track(localState.track, localState.target, still, now, frame, 60)
+                localState.prediction:confirm(localState.target, frame - 4, still, frame)
+            end
+            local shown = localRender(frame)
+            close(
+                shown,
+                localMotion.sample(localState.track, now).X,
+                "Local and remote knockback diverged"
+            )
+            assert(#localState.prediction.pending == 0)
+        end
+        local landing = player.Position.X
+        assert(math.abs(landing - (origin.X - 400)) < 2)
+        enabled, player.ControlsEnabled = true, true
+        close(localRender(35), landing, "Unlock jumped back to the pre-knockback position")
+        assert(localRender(36) > landing and localState.prediction.acknowledged == 30)
+    end
+end
 
 -- Same-controller bodies must query independently. Native character rules can
 -- leave a twin stationary, switch the active body, or mirror one local room.

@@ -58,6 +58,9 @@ return function(root)
                 return p.actors[p.scope ~= nil and p.scope + 1 or index + 1]
             end,
         }
+        function native.chat_limits()
+            return { commandBytes = 2048 }
+        end
         function native.api_info()
             return {
                 active = p.active,
@@ -73,6 +76,10 @@ return function(root)
                 nowMs = p.now,
                 runId = p.runId or string.rep("a", 32),
             }
+        end
+        function native.presentation_hud_filters(component, hidden, rendered)
+            p.hudFilters = p.hudFilters or {}
+            p.hudFilters[component] = { hidden, rendered }
         end
         function native.api_nonce()
             return string.rep(tostring(slot + 1), 32)
@@ -104,6 +111,15 @@ return function(root)
                 error(errorMessage, 0)
             end
             return true
+        end
+        function native.api_with_hud_players(fn)
+            local previous = p.scope
+            p.scope = nil
+            local ok, reason = pcall(fn)
+            p.scope = previous
+            if not ok then
+                error(reason, 0)
+            end
         end
         function native.api_with_owner(owner, fn)
             local previous = p.scope
@@ -139,6 +155,10 @@ return function(root)
             "api/codec",
             "api/lifecycle",
             "api/actions",
+            "api/hud_players",
+            "api/hud",
+            "api/menu_settings",
+            "api/chat_commands",
             "api/sdk",
             "api/public",
             "compat/mods/wrapping",

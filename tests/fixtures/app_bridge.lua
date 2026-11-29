@@ -24,6 +24,7 @@ return function(root, native, modules)
     if _IsaacLanState then
         _IsaacLanState.setChallenges = function() end
     end
+    ModCallbacks.MC_PRE_MOD_UNLOAD = ModCallbacks.MC_PRE_MOD_UNLOAD or 73
     ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD = ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD or 9
     ModCallbacks.MC_ENTITY_TAKE_DMG = ModCallbacks.MC_ENTITY_TAKE_DMG or 11
     ModCallbacks.MC_USE_ITEM = ModCallbacks.MC_USE_ITEM or 12
@@ -129,6 +130,8 @@ return function(root, native, modules)
     native.chat_limits = function()
         return { characters = 60, commandBytes = 2048, history = 200, dice = 999 }
     end
+    modules["api/public"].chatCommands =
+        dofile(root .. "/src/bridge/api/chat_commands.lua")(native.chat_limits().commandBytes)
     native.api_nonce = native.api_nonce or function()
         return string.rep("n", 32)
     end

@@ -7,6 +7,7 @@ local labels, commands = {}, {}
 local renderedPortraits = {}
 local scaledLabels, renderedMarks = {}, {}
 local labelPositions, renderedSwitches = {}, {}
+local drawCount, cursorOrder = 0, nil
 local titleDraws = {}
 local options = { { flag = 1, key = "friendlyFire", name = "队友伤害", shortName = "友伤" } }
 local noop = function() end
@@ -79,6 +80,9 @@ Sprite = function()
         RenderLayer = function(self, _, position)
             if self.path == "gfx/ui/main menu/pageswapwidget.anm2" then
                 renderedSwitches[#renderedSwitches + 1] = position
+            elseif self.path == "gfx/ui/main menu/gamemenu.anm2" then
+                drawCount = drawCount + 1
+                cursorOrder = drawCount
             end
         end,
         SetLayerFrame = function(self, layer, frame)
@@ -86,6 +90,11 @@ Sprite = function()
             self.layers[layer + 1] = frame
         end,
     }
+end
+local function recordLabel(text, x, y, color)
+    drawCount = drawCount + 1
+    labels[text] = color
+    labelPositions[text] = { x = x, y = y, order = drawCount }
 end
 Font = function()
     return {
@@ -107,12 +116,10 @@ Font = function()
             return utf8.len(value) * 8
         end,
         DrawStringUTF8 = function(_, text, x, y, color)
-            labels[text] = color
-            labelPositions[text] = { x = x, y = y }
+            recordLabel(text, x, y, color)
         end,
         DrawStringScaledUTF8 = function(_, text, x, y, scale, _, color)
-            labels[text] = color
-            labelPositions[text] = { x = x, y = y }
+            recordLabel(text, x, y, color)
             scaledLabels[#scaledLabels + 1] = { text = text, x = x, y = y, scale = scale }
         end,
     }
@@ -203,6 +210,7 @@ _IsaacLan = {
     end,
 }
 _IsaacLanModules = {
+    ["presentation/chat_layout"] = dofile(root .. "/src/bridge/presentation/chat_layout.lua"),
     ["presentation/menu_locale"] = dofile(root .. "/src/bridge/presentation/menu_locale.lua"),
     ["presentation/fonts"] = dofile(root .. "/src/bridge/presentation/fonts.lua"),
     ["presentation/menu_assets"] = dofile(root .. "/src/bridge/presentation/menu_assets.lua"),
@@ -210,6 +218,7 @@ _IsaacLanModules = {
     ["presentation/vote_progress"] = dofile(root .. "/src/bridge/presentation/vote_progress.lua"),
     ["presentation/animation_skip"] = dofile(root .. "/src/bridge/presentation/animation_skip.lua"),
     ["presentation/update_notice"] = dofile(root .. "/src/bridge/presentation/update_notice.lua"),
+    ["api/public"] = { menuSettings = { entries = {} }, hud = {} },
     ["presentation/menu_model"] = dofile(root .. "/src/bridge/presentation/menu_model.lua"),
     ["presentation/menu_characters"] = dofile(
         root .. "/src/bridge/presentation/menu_characters.lua"
@@ -260,6 +269,7 @@ local function draw(key, visible, mx, my, clicked)
     scaledLabels = {}
     renderedMarks = {}
     labelPositions, renderedSwitches = {}, {}
+    drawCount, cursorOrder = 0, nil
     local result = _IsaacLanMenuRender(
         true,
         visible ~= false,
@@ -668,6 +678,41 @@ local model = dofile(root .. "/src/bridge/presentation/menu_model.lua")(
     _IsaacLanModules["presentation/menu_locale"](true)
 )
 do
+    local registry = dofile(root .. "/src/bridge/api/menu_settings.lua")(error)
+    local value = 1
+    local remove = registry.register("skin", {
+        id = "hearts",
+        name = "队友血量",
+        choices = { "原版", "隐藏" },
+        onChange = function(index)
+            value = index
+        end,
+    })
+    for _, host in ipairs({ 0, 1 }) do
+        local lobby = { phase = phaseValues.lobby, hosting = host, players = 2, slot = 1 - host }
+        local page = { page = "lan", difficulty = 0, seed = "" }
+        local deps = { character = tostring, modSettings = registry.entries, command = error }
+        local function rows()
+            return model.rows(page, lobby, { 0 }, {}, deps)
+        end
+        local lobbyRows = rows()
+        local index = #lobbyRows - 1
+        assert(lobbyRows[index].label == "Mod 设置")
+        lobbyRows[index].action()
+        assert(rows()[1].label == "队友血量：原版")
+        rows()[1].change(-1)
+        assert(value == 2 and rows()[1].label == "队友血量：隐藏")
+        rows()[1].action()
+        if host == 0 then
+            rows()[2].action()
+        else
+            remove()
+            assert(rows()[index].label == "离开房间")
+        end
+        assert(page.page == "lan" and page.selection == index and value == 1)
+    end
+end
+do
     local localSlot = 0x8002
     local list = {
         [tostring(localSlot)] = {
@@ -855,6 +900,11 @@ if vanilla then
     assert(not draw(27), "Back from Repentance LAN must return to the main menu")
     _IsaacLanMenuOpen(false)
     draw(38) -- Wrap to the visible Back row.
+    local back = labelPositions["返回"].order
+    assert(
+        cursorOrder and cursorOrder < back and back < labelPositions["局域网联机"].order,
+        "Repentance needs the Back label between its cursor and the LAN heading"
+    )
     assert(not draw(13), "The Back row must return directly to the Repentance main menu")
 else
     assert(draw(27), "Back from Plus LAN must keep the mode chooser open")
@@ -1418,3 +1468,87 @@ do
     Options.Language = "zh"
 end
 print("PASS live Chinese and English Repentance LAN, English fallback and original Plus locale")
+
+do
+    status = { phase = 0, steamAvailable = true }
+    local longName = string.rep("地下室", 12)
+    _IsaacLan.net_steam_list = function()
+        return {
+            { id = "1", name = longName, players = 1, limit = 4, pingMs = 50 },
+            { id = "2", name = "Caves", players = 2, limit = 4 },
+        }
+    end
+    _IsaacLanMenuOpen(false)
+    draw()
+    if _IsaacLan.menu_official then
+        draw(40)
+    end
+    draw(40)
+    draw(13)
+    draw(40)
+    draw(13)
+    draw()
+    local known, missing = assert(labelPositions["1/4  50ms"]), assert(labelPositions["2/4  --ms"])
+    assert(known.x == missing.x and known.y < missing.y and labelPositions.Caves)
+    local prefix
+    for label, at in pairs(labelPositions) do
+        if label:sub(-#"…") == "…" and at.y == known.y then
+            prefix = label:sub(1, -#"…" - 1)
+            assert(at.x < known.x)
+        end
+    end
+    assert(prefix and #prefix > 0 and utf8.len(prefix) and longName:sub(1, #prefix) == prefix)
+end
+
+do
+    status = { phase = 0, transport = "udp", steamAvailable = true }
+    _IsaacLanMenuOpen(true, "steam")
+    draw()
+    assert(labels["创建私人房间"] and not labels["输入房主的 IP"])
+    status.transport, status.steamCanRejoin = "steam", true
+    _IsaacLanMenuOpen(true, "steam")
+    draw()
+    assert(labels["重连游戏"] and labels["离开房间"] and not labels["创建私人房间"])
+    local before = #commands
+    assert(not draw(27))
+    assert(#commands == before, "Hiding the room menu discarded Steam membership")
+    _IsaacLanMenuOpen(false)
+    draw(13)
+    assert(commands[#commands][1] == "steam_rejoin")
+    draw(40)
+    draw(13)
+    assert(commands[#commands][1] == "close")
+    status.transport, status.steamCanRejoin = "udp", false
+    draw()
+    assert(labels["创建私人房间"] and not labels["重连游戏"])
+    _IsaacLanMenuOpen(true, "lan")
+    draw()
+    assert(labels["输入房主的 IP"] and not labels["创建私人房间"])
+end
+
+do
+    -- The Steam overlay has already obtained consent. No pause-menu action is needed.
+    status = {
+        phase = phaseValues.idle,
+        transport = "steam",
+        steamCanRejoin = true,
+        steamInvite = "original-room",
+        steamInviteRejoin = true,
+    }
+    local before = #commands
+    _IsaacLanMenuOpen(true, "steam")
+    draw()
+    draw()
+    assert(#commands == before + 1 and commands[#commands][1] == "steam_accept")
+    status.steamInvite = nil
+    draw()
+    status.phase, status.steamInvite, status.recovering = phaseValues.failed, "original-room", true
+    draw()
+    assert(#commands == before + 2 and commands[#commands][1] == "steam_accept")
+    status.steamInvite = nil
+    draw()
+    status.phase, status.transport, status.steamInvite, status.steamInviteRejoin =
+        phaseValues.idle, "udp", "cold-start-room", false
+    draw()
+    assert(commands[#commands][1] == "steam_accept" and #commands == before + 3)
+end

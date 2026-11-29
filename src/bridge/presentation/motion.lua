@@ -184,16 +184,18 @@ return function(fields)
                 if e then
                     local position
                     local owned = m.actor and m.controller == status.slot + 1
-                    local walking = owned
+                    local p = owned and e:ToPlayer()
+                    -- A native control lock can carry the body without walking input.
+                    -- Follow its authoritative motion just as the other players see it.
+                    local inputEnabled = p and p.ControlsEnabled and p:AreControlsEnabled()
+                    local walking = owned and (inputEnabled or m.track.stationary)
                     if walking and view.predictMovement then
                         assert(native.rooms_with_player(status.slot, function()
-                            walking = view.predictMovement(e:ToPlayer(), view.room())
+                            walking = view.predictMovement(p, view.room())
                         end))
                     end
                     if walking then
-                        local p = e:ToPlayer()
-                        local controls = p.ControlsEnabled
-                            and p:AreControlsEnabled()
+                        local controls = inputEnabled
                             and (p:IsExtraAnimationFinished() or extraAnimationMovement[identifier])
                             and not (view.doors and view.doors.movementBlocked())
                         local direction = Vector(0, 0)
@@ -338,17 +340,21 @@ return function(fields)
                             )
                         end
                     else
+                        -- Continue along the authoritative trajectory across packet gaps.
+                        position = owned and not m.prediction and m.target or sample(m.track, now)
                         if m.prediction then
-                            -- Drop walking offsets when this body stops accepting
-                            -- walking input. Retain the real acknowledgement so a
-                            -- later form cannot replay another body's pending path.
-                            m.prediction:reset(m.target, m.prediction.acknowledged, m.velocity * 60)
+                            -- Resume local input from the last visible point. Retain the
+                            -- acknowledgement so inputs from before the lock cannot replay.
+                            m.prediction:reset(
+                                owned and position or m.target,
+                                m.prediction.acknowledged,
+                                m.velocity * 60
+                            )
+                        end
+                        if m.doorway and view.doors then
+                            view.doors.cancel()
                         end
                         m.doorway, m.walk = nil, nil
-                        -- Continue from the same display trajectory across packet
-                        -- gaps. Only the authority error is smoothed, without a
-                        -- compulsory extra snapshot of interpolation delay.
-                        position = owned and not m.prediction and m.target or sample(m.track, now)
                     end
                     m.display = position
                     e.Position = position

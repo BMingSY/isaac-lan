@@ -11,6 +11,12 @@ local battleHud
 local function callback(id, fn)
     Isaac.AddCallback(owner, id, fn)
 end
+callback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
+    local handle = integration.modHandles[mod]
+    if handle then
+        handle:Close()
+    end
+end)
 callback(ModCallbacks.MC_POST_RENDER, function()
     if _IsaacLanState then
         _IsaacLanState.render()
@@ -378,6 +384,8 @@ local playerOpacity = _IsaacLanModules["presentation/player_opacity"]({
 chat = _IsaacLanModules["runtime/chat"]({
     party = party,
     limits = chatLimits,
+    commands = integration.chatCommands,
+    log = integration.log,
     nonce = native.api_nonce,
     clock = Isaac.GetTime,
     send = native.chat_send,
@@ -435,6 +443,7 @@ local chatUI = _IsaacLanModules["presentation/chat"]({
     completion = _IsaacLanModules["presentation/chat_completion"](
         _IsaacLanModules["core/room_types"],
         chatLimits.commandBytes,
+        integration.chatCommands,
         party
     ),
 }, _IsaacLanModules["presentation/chat_layout"])
@@ -626,6 +635,23 @@ function _IsaacLanCommand(action, value)
         local ip, port = endpoint.parse(value)
         assert(ip, "无效的房主地址或端口")
         assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
+    elseif action:sub(1, 6) == "steam_" then
+        local operation = action:sub(7)
+        local mods = ""
+        if
+            operation == "create"
+            or operation == "join"
+            or operation == "accept"
+            or operation == "rejoin"
+        then
+            bot.reset()
+            playerOpacity.reset()
+            chat.reset()
+            chatUI.reset()
+            assert(native.input_virtual())
+            mods = modFingerprint()
+        end
+        assert(native.net_steam(operation, value or "", mods))
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
     elseif action == "room_options" then
@@ -685,7 +711,10 @@ end
 local chatSession = false
 function _IsaacLanFrame()
     local previousPhase = status.phase
-    status = native.net_poll()
+    status = native.net_poll(_IsaacLanFingerprint)
+    if status.steamCreated then
+        assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
+    end
     if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
         savedPlayers, savedOptions = native.net_saved_info()
     end

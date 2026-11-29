@@ -95,6 +95,13 @@ local roomPlacement = assert(modules["runtime/room_placement"])({
     collision = GridCollisionClass,
     canPlace = crawlspace.gridPlacement,
 })
+function _IsaacLanOrdinaryFloorDeparture()
+    local game = Game()
+    local room = game:GetRoom()
+    for i = 0, game:GetNumPlayers() - 1 do
+        forgotten.departTrapdoor(Isaac.GetPlayer(i), room)
+    end
+end
 function _IsaacLanRoomLeaving()
     modules["compat/items/blue_key"](Game(), RoomDescriptor.FLAG_BLUE_REDIRECT)
 end
@@ -167,6 +174,7 @@ local inventoryState = component("sync/inventory")({
         return native.actor_pockets(player:GetSprite(), value)
     end,
 })
+modules["api/public"].readHUDCollectibles = inventoryState.passiveItems
 local inventory = performance.wrap("capture.inventory", inventoryState.capture)
 local applyInventory = performance.wrap("apply.inventory", inventoryState.apply)
 local actorsPresentation = component("presentation/actors")(native, function(path)
