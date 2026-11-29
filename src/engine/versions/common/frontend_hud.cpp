@@ -156,8 +156,9 @@ bool replace(Component component, void* hud, const Draw& draw) {
     const auto player = read<Address>(reinterpret_cast<Address>(hud), 0);
     if (slot < 0 || !player)
         return false;
-    const auto controller = read<int>(player, bindings.player.controller);
-    if (controller < 1 || controller > static_cast<int>(lan::maxPlayers))
+    const auto controller =
+        player_seats::owner(player, read<int>(player, bindings.player.controller));
+    if (!party::validSlot(controller - 1))
         return false;
     constexpr unsigned local = 1, teammates = 2;
     const auto audience = controller == slot + 1 ? local : teammates;

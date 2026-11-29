@@ -239,7 +239,8 @@ void withView(const std::function<void()>& render, bool localOnly) {
             auto* last = reinterpret_cast<Address*>(end);
             std::vector<Address> selected(first, last);
             if (!actors::selectView(selected, true, [&](Address p) {
-                    return p && field<int>(reinterpret_cast<void*>(p), controllerOffset) ==
+                    return p && engine::player_seats::owner(
+                                    p, field<int>(reinterpret_cast<void*>(p), controllerOffset)) ==
                                     localSlot + 1;
                 }))
                 return;
@@ -408,8 +409,10 @@ int main() {
         for (unsigned i = 0; i < largeParty.size(); ++i) {
             auto* player = largeParty[i].data();
             field<bool>(player, activeOffset) = true;
-            field<int>(player, controllerOffset) = static_cast<int>(std::min(i + 1, 5u));
+            const auto owner = static_cast<int>(std::min(i + 1, 5u));
+            field<int>(player, controllerOffset) = isaac::engine::player_seats::device(owner);
             field<int>(player, indexOffset) = i;
+            isaac::engine::player_seats::bind(address(player), owner, indexOffset);
             roster.push_back(address(player));
         }
         field<Address>(largeParty[4].data(), twinOffset) = address(largeParty[5].data());
@@ -421,6 +424,9 @@ int main() {
             callHud(5);
             callHud(6);
             callHud(7);
+            view::configure(Component::hearts, {1, 0}, nullptr);
+            checkDraw(hud.data(), false, true);
+            view::resetFilters();
             for (unsigned i = 0; i < 8; ++i) {
                 const auto expectedPlayer = i == 0 ? address(largeParty[localSlot].data())
                                             : i == 4 && localSlot == 4

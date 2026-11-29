@@ -314,7 +314,10 @@ struct Session::Impl {
         Writer info(Message::latency);
         info.string(integrationRun);
         info.u32(integrationEpoch);
-        for (unsigned slot = 0; slot < maxPlayers; ++slot) {
+        info.u8(activeMask);
+        for (unsigned slot = 0; slot < playerCount; ++slot) {
+            if (!(activeMask & (1u << slot)))
+                continue;
             networkLatency[slot].write(info, now);
             syncLatency[slot].write(info, now);
         }
@@ -386,9 +389,9 @@ struct Session::Impl {
             w.u8(i);
             w.u32(rulesRevision);
             writeRules(w, runRules);
-            for (const auto& value : access)
+            for (const auto& value : std::span(access).first(playerCount))
                 w.access(value);
-            for (unsigned slot = 0; slot < maxPlayers; ++slot)
+            for (unsigned slot = 0; slot < playerCount; ++slot)
                 w.choice(choices[slot], access[slot]);
             peers[i]->sendMessage(w);
         }
@@ -431,14 +434,17 @@ struct Session::Impl {
         if (logger)
             logger("network_return=LOBBY");
     }
+    void setStartSettings(Start value) {
+        std::fill(value.characters.begin() + playerCount, value.characters.end(), 0);
+        startSettings = std::move(value);
+    }
     Writer startMessage(Message type, const Start& value, std::size_t size = 0,
                         std::uint64_t checksum = snapshotHash({})) {
         Writer w(type);
         writeRules(w, value.rules);
         w.string(value.seed);
         w.u8(value.difficulty);
-        for (auto c : value.characters)
-            w.u16(c);
+        writeCharacters(w, std::span(value.characters).first(playerCount));
         w.progress(value.progress);
         w.string(integrationRun);
         w.u32(integrationEpoch);
@@ -551,8 +557,16 @@ struct Session::Impl {
         if (type == Message::latency && !hosting && p.accepted) {
             const auto run = r.string();
             const auto epoch = r.u32();
+            const auto members = r.u8();
+            if (!(members & 1))
+                throw std::runtime_error("Invalid latency roster");
             const auto now = Clock::now();
             for (unsigned i = 0; i < maxPlayers; ++i) {
+                if (!(members & (1u << i))) {
+                    networkLatency[i] = syncLatency[i] = {};
+                    latency[i] = -1;
+                    continue;
+                }
                 networkLatency[i] = LatencySample::read(r, now);
                 const auto response = LatencySample::read(r, now);
                 if (const auto ms = networkLatency[i].value(now); ms >= 0)
@@ -826,21 +840,21 @@ struct Session::Impl {
             if (playerCount < 2 || playerCount > maxPlayers || !localSlot ||
                 localSlot >= playerCount)
                 throw std::runtime_error("Invalid lobby");
-            for (auto& value : access)
+            for (auto& value : std::span(access).first(playerCount))
                 value = r.access();
-            for (unsigned slot = 0; slot < maxPlayers; ++slot)
+            for (unsigned slot = 0; slot < playerCount; ++slot)
                 choices[slot] = r.choice(access[slot]);
+            std::fill(access.begin() + playerCount, access.end(), LobbyAccess{});
+            std::fill(choices.begin() + playerCount, choices.end(), Choice{});
             if (access[localSlot] != localAccess)
                 throw std::runtime_error("Lobby changed local profile access");
             activeMask = (1u << playerCount) - 1;
             return;
         }
         if (type == Message::waitFloor) {
-            playerCount = r.u8();
-            for (auto& character : startSettings.characters)
-                character = r.u16();
+            playerCount = readCharacters(r, startSettings.characters);
             failure = r.string();
-            if (playerCount < 2 || playerCount > maxPlayers || localSlot >= playerCount)
+            if (localSlot >= playerCount)
                 throw std::runtime_error("Invalid waiting roster");
             state = Phase::waiting;
             localReady = false;
@@ -853,6 +867,8 @@ struct Session::Impl {
             const bool restarting = type == Message::restart;
             const auto previousEpoch = integrationEpoch;
             auto envelope = readStart(r);
+            if (envelope.players != playerCount)
+                throw std::runtime_error("Start roster does not match the lobby");
             auto value = std::move(envelope.settings);
             integrationRun = std::move(envelope.run);
             integrationEpoch = envelope.epoch;
@@ -1080,9 +1096,7 @@ struct Session::Impl {
                 w.u8(*slot);
                 q.sendMessage(w);
                 Writer wait(Message::waitFloor);
-                wait.u8(playerCount);
-                for (const auto character : startSettings.characters)
-                    wait.u16(character);
+                writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
                 wait.string("");
                 q.sendMessage(wait);
                 updateMods(true);
@@ -1591,7 +1605,7 @@ bool Session::start(const Start& settings) {
     impl->integrationEpoch = 0;
     impl->syncLatency = {};
     impl->integration.queue.clear();
-    impl->startSettings = settings;
+    impl->setStartSettings(settings);
     impl->startSettings.firstTick = 0;
     impl->activeMask = (1u << impl->playerCount) - 1;
     impl->startSettings.connected = impl->activeMask;
@@ -1613,7 +1627,9 @@ bool Session::start(const Start& settings) {
 bool Session::restart(const Start& settings) {
     if (!impl->hosting || impl->state != Phase::running || !impl->localReady ||
         impl->cinematicEpoch || settings.seed.size() != 8 || !settings.snapshot.empty() ||
-        settings.rules != impl->runRules || settings.characters != impl->startSettings.characters ||
+        settings.rules != impl->runRules ||
+        !std::equal(settings.characters.begin(), settings.characters.begin() + impl->playerCount,
+                    impl->startSettings.characters.begin()) ||
         settings.difficulty != impl->startSettings.difficulty)
         return false;
     // A checkpoint loader still owns its previous run transaction. Wait for
@@ -1629,7 +1645,7 @@ bool Session::restart(const Start& settings) {
             return false;
     ++impl->integrationEpoch;
     impl->integrationRun = randomIdentity();
-    impl->startSettings = settings;
+    impl->setStartSettings(settings);
     impl->startSettings.firstTick = 0;
     impl->startSettings.connected = impl->activeMask;
     const auto message = impl->startMessage(Message::restart, impl->startSettings);
@@ -1666,7 +1682,7 @@ bool Session::checkpoint(const Start& settings, std::uint32_t tick) {
         settings.snapshot.size() > maxSnapshotSize || tick != impl->committed ||
         settings.rules != impl->runRules)
         return false;
-    impl->startSettings = settings.metadata();
+    impl->setStartSettings(settings.metadata());
     impl->startSettings.firstTick = tick;
     impl->startSettings.connected = impl->activeMask;
     auto saved = impl->startSettings;

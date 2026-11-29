@@ -350,8 +350,7 @@ class WorldTransfer {
         if (!sending)
             return {};
         const auto& value = *sending;
-        constexpr auto headerBytes =
-            1 + 7 * sizeof(std::uint32_t) + 4 + maxPlayers * sizeof(std::uint32_t);
+        constexpr auto headerBytes = 1 + 8 * sizeof(std::uint32_t) + 4;
         Writer w(Message::world, headerBytes + value.bytes.size());
         w.u32(value.tick);
         w.u32(sent);
@@ -364,8 +363,7 @@ class WorldTransfer {
             w.u8(value.connected);
             w.u8(value.pauseOwner);
             w.u8(value.paused);
-            for (const auto sequence : value.inputSequences)
-                w.u32(sequence);
+            w.u32(value.inputSequence);
         }
         const auto chunk = std::span<const std::uint8_t>(value.bytes);
         w.blob(chunk);
@@ -398,8 +396,7 @@ class WorldTransfer {
                 assembling->pauseOwner >= maxPlayers || paused > 1)
                 throw std::runtime_error("Invalid world roster");
             assembling->paused = paused != 0;
-            for (auto& sequence : assembling->inputSequences)
-                sequence = r.u32();
+            assembling->inputSequence = r.u32();
             total = size;
         }
         if (!assembling || assembling->tick != tick || total != size)

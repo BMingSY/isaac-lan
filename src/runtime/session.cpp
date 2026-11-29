@@ -501,7 +501,7 @@ void publishState() {
         packet.connected = simulatedMask;
         packet.paused = backend::pause() != 0;
         packet.pauseOwner = input::menuOwner();
-        packet.inputSequences = consumedInputSequences;
+        packet.inputSequence = consumedInputSequences[slot];
         packet.bytes.assign(bytes, bytes + size);
         if (stableSize)
             packet.stable.assign(stable, stable + stableSize);
@@ -589,7 +589,7 @@ bool applyReplicaView(bool betweenUpdates) {
         lua.pushLString(state, reinterpret_cast<const char*>(packet->bytes.data()),
                         packet->bytes.size());
         lua.pushInteger(state, packet->tick);
-        lua.pushInteger(state, packet->inputSequences[session->slot()]);
+        lua.pushInteger(state, packet->inputSequence);
         lua.pushBoolean(state, betweenUpdates);
         lua.pushLString(state, reinterpret_cast<const char*>(packet->stable.data()),
                         packet->stable.size());
@@ -603,7 +603,7 @@ bool applyReplicaView(bool betweenUpdates) {
         if (!applied)
             return false;
         // Zero also means no input has arrived yet; wait for an unambiguous ack.
-        if (const auto sequence = packet->inputSequences[session->slot()]; sequence)
+        if (const auto sequence = packet->inputSequence; sequence)
             if (auto elapsed = inputLatency.confirm(sequence)) {
                 session->recordSyncLatency(*elapsed);
                 if (diagnostics::enabled())

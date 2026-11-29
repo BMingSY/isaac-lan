@@ -17,7 +17,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 61;
+constexpr std::uint16_t protocolVersion = 62;
 using party::maxPlayers;
 constexpr std::size_t actionCount = 16;
 constexpr std::uint16_t maxInputValue = 65535;
@@ -318,7 +318,8 @@ struct WorldState {
     std::uint8_t connected = 1;
     std::uint8_t pauseOwner = 0;
     bool paused = false;
-    std::array<std::uint32_t, maxPlayers> inputSequences{};
+    // Last input from this recipient included in the captured simulation step.
+    std::uint32_t inputSequence = 0;
     std::vector<std::uint8_t> bytes;
     // Opaque, less frequently changing dependency. The UDP worker assigns its
     // revision and only delivers a view with the exact matching dependency.

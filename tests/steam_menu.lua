@@ -9,8 +9,8 @@ local model = dofile(root .. "/src/bridge/presentation/menu_model.lua")(
 )
 local ui = { page = "modes", port = "30220", ip = "", errorText = "" }
 local status = { phase = phase.idle, steamAvailable = true }
-local room = { id = "109775243000000001", name = "Room", players = 3, limit = 4, pingMs = 50 }
-local other = { id = "109775243000000002", name = "Other", players = 1, limit = 4 }
+local room = { id = "109775243000000001", name = "Room", players = 7, limit = 8, pingMs = 50 }
+local other = { id = "109775243000000002", name = "Other", players = 1, limit = 8 }
 local rooms = { room, other }
 local action, value
 local deps = {
@@ -40,13 +40,13 @@ assert(action == "steam_create")
 byLabel()["公开房间"].action()
 assert(action == "steam_browse" and ui.page == "steamList")
 menu = byLabel()
-assert(menu["Other  1/4  --ms"].roomSummary == "1/4  --ms")
-assert(menu["Room  3/4  50ms"].roomName == "Room")
+assert(menu["Other  1/8  --ms"].roomSummary == "1/8  --ms")
+assert(menu["Room  7/8  50ms"].roomName == "Room")
 ui.selection = 2
 other.pingMs = 0
 rooms = { other, room }
 local sorted = model.rows(ui, status, {}, {}, deps)
-assert(sorted[2].label == "Other  1/4  0ms" and ui.selection == 3)
+assert(sorted[2].label == "Other  1/8  0ms" and ui.selection == 3)
 sorted[ui.selection].action()
 assert(action == "steam_join" and value == room.id)
 rooms = { other }
@@ -55,7 +55,7 @@ ui.selection = 3
 rooms = { other, room }
 assert(byLabel()["返回"] and ui.selection == 4)
 status.steamBusy = true
-assert(not byLabel()["Room  3/4  50ms"].enabled)
+assert(not byLabel()["Room  7/8  50ms"].enabled)
 byLabel()["返回"].action()
 assert(action == "steam_cancel" and ui.page == "steam")
 ui.page, status.phase, status.hosting, status.transport = "steamOptions", phase.lobby, 1, "steam"
