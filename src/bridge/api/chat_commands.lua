@@ -3,7 +3,7 @@ return function(maxBytes)
     local rebirth = {
         names = { "rebirth" },
         detail = "让自己或队友重生",
-        usage = "[1p-4p]",
+        usage = "[1p-8p]",
     }
     local commands = {
         { names = { "help", "h" }, detail = "查看命令" },

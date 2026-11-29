@@ -46,7 +46,7 @@ void until(F f, const std::source_location location = std::source_location::curr
     }
 }
 struct Group {
-    std::array<std::unique_ptr<TestSession>, 4> peers;
+    std::array<std::unique_ptr<TestSession>, maxPlayers> peers;
     std::unique_ptr<UdpRelay> relay;
     unsigned count;
     explicit Group(unsigned n, std::uint8_t difficulty = 0, const char* address = "127.0.0.1",
@@ -134,12 +134,14 @@ struct Group {
         WorldState state;
         state.tick = tick;
         state.connected = peers[0]->connectedMask();
-        state.inputSequences = peers[0]->inputSequences();
+        const auto consumed = peers[0]->inputSequences();
         state.bytes.resize(length);
         for (std::size_t i = 0; i < length; ++i)
             state.bytes[i] = static_cast<unsigned char>(i + tick);
-        for (unsigned slot = 1; slot < count; ++slot)
+        for (unsigned slot = 1; slot < count; ++slot) {
+            state.inputSequence = consumed[slot];
             require(peers[0]->publish(slot, state), "Publish failed");
+        }
     }
 };
 void greedSettings() {
@@ -219,6 +221,31 @@ void codec() {
             "Borrowed or owned string reader changed bytes");
     borrowed.finish();
     owned.finish();
+    for (const auto seats : {2u, 4u, maxPlayers}) {
+        std::array<std::uint16_t, maxPlayers> characters{};
+        for (unsigned i = 0; i < seats; ++i)
+            characters[i] = static_cast<std::uint16_t>(300 + i);
+        Writer wait(Message::waitFloor);
+        writeCharacters(wait, std::span(characters).first(seats));
+        require(wait.bytes.size() == 2 + seats * sizeof(std::uint16_t),
+                "Waiting roster encoded unused seats");
+        auto restored = characters;
+        restored.fill(65535);
+        Reader roster(std::span(wait.bytes).subspan(1));
+        require(readCharacters(roster, restored) == seats && restored == characters,
+                "Compact roster retained a departed player's character");
+        roster.finish();
+    }
+    for (const auto& invalid :
+         std::vector<std::vector<std::uint8_t>>{{0}, {1}, {maxPlayers + 1}, {2, 0, 7}}) {
+        rejects(
+            [&] {
+                std::array<std::uint16_t, maxPlayers> characters{};
+                Reader roster(invalid);
+                readCharacters(roster, characters);
+            },
+            "Invalid or truncated character roster was accepted");
+    }
     StateCompression compression;
     std::vector<std::uint8_t> plain(512000, 42);
     const auto compact = compression.compress(plain);
@@ -333,7 +360,7 @@ void udpLossRecoveryImpl(bool large) {
         WorldState state;
         state.tick = frame.tick;
         state.connected = 3;
-        state.inputSequences = g.peers[0]->inputSequences();
+        state.inputSequence = g.peers[0]->inputSequences()[1];
         state.bytes = data;
         state.stable = dependency(sequence);
         // A busy room changes enough data to fragment even prefix-compressed
@@ -572,27 +599,42 @@ void inputsAndStates(unsigned n, const char* address = "127.0.0.1",
     press.triggered = 1u << 12;
     require(g.peers[1]->submit(0, press), "Guest press failed");
     require(g.peers[1]->submit(1, {}), "Guest release failed");
+    if (n == maxPlayers) {
+        InputFrame last;
+        last.values[2] = 54000;
+        last.triggered = 1u << 10;
+        require(g.peers[n - 1]->submit(0, last) && g.peers[n - 1]->submit(1, last) &&
+                    g.peers[n - 1]->submit(2, last),
+                "Last seat could not publish its input");
+    }
     until([&] {
         g.poll();
-        return g.peers[0]->inputSequences()[1] == 1;
+        return g.peers[0]->inputSequences()[1] == 1 &&
+               (n != maxPlayers || g.peers[0]->inputSequences()[n - 1] == 2);
     });
     const auto frame = g.step(1);
     require(frame.inputs[1].values[0] == 0 && frame.inputs[1].triggered == (1u << 12),
             "Latest input lost short button edge or retained stale movement");
+    if (n == maxPlayers)
+        require(frame.inputs[n - 1].values[2] == 54000 &&
+                    frame.inputs[n - 1].triggered == (1u << 10) && frame.inputs[3].values[2] == 0 &&
+                    frame.inputs[3].triggered == 0,
+                "Upper seat input crossed owners");
     require(g.step(2).inputs[1].triggered == 0, "Button edge repeated");
     for (unsigned t = 3; t < 180; ++t) {
         require(g.step(t).tick == t, "Host stalled waiting for a guest input");
         g.publish(t);
         g.poll();
     }
-    std::array<std::uint32_t, 4> last{};
+    std::array<std::uint32_t, maxPlayers> last{};
     until([&] {
         g.poll();
         bool done = true;
         for (unsigned i = 1; i < n; ++i) {
             if (auto state = g.peers[i]->takeState()) {
-                require(state->connected == (1u << n) - 1 && state->inputSequences[1] == 1,
-                        "Authority metadata incorrect");
+                require(state->connected == (1u << n) - 1 &&
+                            state->inputSequence == g.peers[0]->inputSequences()[i],
+                        "Snapshot acknowledged another seat's input");
                 for (std::size_t b = 0; b < state->bytes.size(); ++b)
                     require(state->bytes[b] == static_cast<unsigned char>(b + state->tick),
                             "State chunks corrupted");
@@ -647,8 +689,8 @@ void renderInputs() {
                 state = g.peers[slot]->takeState();
                 return state.has_value();
             });
-            require(state->tick == tick && state->inputSequences[1] == tick * 2 + 1 &&
-                        state->inputSequences[2] == tick + 1,
+            require(state->tick == tick &&
+                        state->inputSequence == (slot == 1 ? tick * 2 + 1 : tick + 1),
                     "Prediction confirmation confused mixed input rates with simulation ticks");
             g.peers[slot]->applied(tick);
         }
@@ -872,7 +914,7 @@ void floorRejoin() {
         return value.has_value();
     });
     require(value->tick == 30, "Returning client replayed history instead of current state");
-    require(value->inputSequences[1] == 0,
+    require(value->inputSequence == 0,
             "First rejoin view acknowledged input from the previous connection");
     g.peers[1]->applied(value->tick);
     require(g.peers[1]->submit(0, {}) && g.peers[1]->submit(1, held),
@@ -888,7 +930,7 @@ void floorRejoin() {
         value = g.peers[1]->takeState();
         return value.has_value();
     });
-    require(value->inputSequences[1] == 1, "Rejoin input acknowledgements did not advance");
+    require(value->inputSequence == 1, "Rejoin input acknowledgements did not advance");
     g.peers[1]->applied(value->tick);
     g.poll();
     std::puts("PASS rejoin loads current checkpoint then latest state; host continues during "
@@ -1081,7 +1123,8 @@ void returnLobby() {
                         return false;
                 return true;
             });
-            settings.characters = {0, 1, 2, 3};
+            for (unsigned slot = 0; slot < count; ++slot)
+                settings.characters[slot] = static_cast<std::uint16_t>(slot);
             settings.seed = hostFirst ? "QWERTY12" : "YV039KQF";
             require(g.peers[0]->start(settings), "Next lobby start failed");
             until([&] {
@@ -1330,7 +1373,7 @@ void cinematicEvents() {
     require(g.peers[3]->cinematicReady(), "Last player readiness failed");
     until([&] {
         g.poll();
-        return std::all_of(g.peers.begin(), g.peers.end(),
+        return std::all_of(g.peers.begin(), g.peers.begin() + g.count,
                            [](const auto& p) { return !p->cinematicActive(); });
     });
     require(!g.peers[0]->cinematicReady(), "Readiness accepted outside a cinematic");
@@ -2125,11 +2168,10 @@ void accessWireValidation() {
         lobby.u8(1);
         lobby.u32(0);
         wireRules(lobby, rules);
-        const std::array<LobbyAccess, maxPlayers> access{testAccess(),
-                                                         scenario == 2 ? testAccess() : local};
+        const std::array<LobbyAccess, 2> access{testAccess(), scenario == 2 ? testAccess() : local};
         for (const auto& value : access)
             lobby.access(value);
-        for (unsigned i = 0; i < maxPlayers; ++i)
+        for (unsigned i = 0; i < access.size(); ++i)
             lobby.choice(i == 1 && scenario == 5 ? Choice{0, true, 0, {0}} : Choice{}, access[i]);
         remote.send(lobby);
         if (scenario != 2) {
@@ -2137,7 +2179,8 @@ void accessWireValidation() {
             wireRules(start, rules);
             start.string("YV039KQF");
             start.u8(0);
-            for (unsigned i = 0; i < maxPlayers; ++i)
+            start.u8(access.size());
+            for (unsigned i = 0; i < access.size(); ++i)
                 start.u16(i == 1 ? (scenario < 3 ? 23 : scenario == 5 ? 1 : 0) : 0);
             start.progress(std::nullopt);
             start.string(std::string(32, 'b'));
@@ -3506,20 +3549,25 @@ void sampledCompression() {
         WorldState state;
         state.tick = tick;
         state.epoch = 1;
-        state.connected = 3;
+        state.connected = tick % 2 ? 3 : allPlayersMask;
+        state.inputSequence = 100 + tick;
         state.bytes = bytes;
         require(sender.canCapture(40), "Acknowledged sender stopped requesting fresh state");
         sender.publish(std::move(state));
         require(!sender.canCapture(40), "Pending state requested redundant capture");
         const auto packet = sender.next(codec, 40);
         require(packet.has_value(), "Healthy sender stopped advancing");
+        // Data after the fixed 37-byte world header is the compressed body.
+        require(packet->bytes.size() == 37 + sender.trace.wire, "Snapshot header grew with roster");
         if (!tick)
             require(!sender.canCapture(40) && sender.canCapture(40, true),
                     "An oversized in-flight view blocked its permitted fresh replacement");
         comparisons += sender.trace.full != 0;
         Reader reader(std::span(packet->bytes).subspan(1));
         const auto restored = receiver.receive(reader, codec);
-        require(restored && restored->bytes == bytes, "Sampled compression changed state bytes");
+        require(restored && restored->bytes == bytes && restored->inputSequence == 100 + tick &&
+                    restored->connected == (tick % 2 ? 3 : allPlayersMask),
+                "World round trip changed the body, roster or recipient acknowledgement");
         require(sender.acknowledge(1, tick), "Decoded sampled state could not become a baseline");
     }
     require(comparisons >= 3 && comparisons <= 4 && sender.totals.deltas >= 60,
@@ -3781,6 +3829,7 @@ int main(int argc, char** argv) {
          {"inputs-2", [] { inputsAndStates(2); }},
          {"inputs-3", [] { inputsAndStates(3); }},
          {"inputs-4", [] { inputsAndStates(4); }},
+         {"inputs-8", [] { inputsAndStates(maxPlayers); }},
          {"floor-rejoin", floorRejoin},
          {"stage-events", stageEvents},
          {"ending-events", endingEvents},

@@ -332,6 +332,8 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 物理采集、虚拟 XInput、权威输入分发、按键沿消费和退出恢复位于[共享输入组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/input.cpp)。[忏悔＋输入绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/input.cpp) 提供原生查询／鼠标入口、布局、动作映射与菜单提示重置。查询通过输入管理器虚表 `+0x74` 安装，失败撤销本组件创建的 Hook；鼠标旁路保留原生 thiscall 参数。采集按 `Manager+0x4ae8c` 的渲染帧编号去重；重复采集消费按键沿但保留按住值，不更改网络字段与编码顺序。
 
+[角色席位映射](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/player_seats.h)让 P5–P8 复用设备 1–4。房主根据当前更新的角色选择联机输入。映射记录角色的创建种子，伴生身体继承所有者，启动和退出时清空。桥接通过 `player_owner(player)` 读取逻辑席位。
+
 `input_ready()` 根据同一份受锁保护的设备 ID 快照，检查虚拟设备是否已启用、输入查询是否已安装及 ID 1–4 是否全部存在。[公共设备组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/input_devices.cpp) 串行化原生扫描 `0x68da90` 与轮询 `0x68de40` 的完整事务，允许同线程回调重入。虚拟手柄接入和断开时，组件在设备锁内各执行一次原生扫描，即使关闭 `ControllerHotplug` 也能更新设备列表。断开清理继续受同一把锁保护。忏悔＋输入管理器 RVA `0x880068` 的列表首尾为 `+8/+12`，元素八字节，设备 ID 位于 `+12`。输入采集与表情轮盘共用逻辑槽到物理设备的映射。逻辑键盘槽 0 查询原生设备 ID −2，联机期间把四个手柄（含原生编号 0）分配到 1–4；组件不修改元素中的原生所有权字段。退出只恢复仍存在且编号未被独立更改的设备，设备对象仍由游戏分配和释放。运行协调器在就绪后请求开局；角色槽位绑定仍由 `input_assign` 与角色生命周期组件负责。
 
 `players_spawn` 和 `input_assign` 通过[共享玩家组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/player_input.cpp) 使用 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/player_input.cpp)。忏悔＋ `PlayerManager` 与其玩家向量起点均为 `Game+0x1baa8`；创建 `0x5d1830` 接收管理器和角色类型，分配 `0x3aee10` 接收角色、控制器和伴生传播标志，初始化 `0x3c52c0` 接收角色，均为 thiscall。初始化和开局奖励后重新读取向量，为新增身体设置控制器与当前／上一位置，然后由 `0x18de0` 取得 HUD 并调用 `0x5bfde0` 分配显示槽位。已有角色保持原样；对象和向量由游戏持有，部分原生创建失败不提供回滚。
@@ -344,7 +346,7 @@ Lua API 不提供每个 PlayerHUD 的实际屏幕坐标，也不能独立选择�
 
 | 能力 | 布局／入口 | 约束 |
 | --- | --- | --- |
-| `presentation_player_huds` | 四个主 PlayerHUD，步长 `0x6dc`，调用原生布局与位置函数 | 在本机视图内返回控制器、布局和坐标；过滤隐藏、空槽、无效值和屏幕外坐标，不持有原生对象 |
+| `presentation_player_huds` | 四个主 PlayerHUD，步长 `0x6dc`，调用原生布局与位置函数 | 在 HUD 使用的同一视图内返回可见玩家、布局和坐标。仅显示本机玩家时过滤其他席位的缓存坐标。过滤隐藏、空槽、无效值和屏幕外坐标，不持有原生对象 |
 | `presentation_minimap` | 复用 `Minimap::Render` 内的纹理绘制观察，读取 `layout::mapConfig` 的纹理、格距和锚点及绘制 quad | 返回本帧实际绘制的小／大地图视图：网格原点中心、横纵格距、屏幕裁剪矩形、透明度和维度，均为普通值。只接受有限数值、正尺寸和轴对齐绘制；不绘制时返回空表；`_IsaacLanMinimapRender` 在本机原生地图绘制后调用，上层可使用当帧坐标追加提示。每次游戏绘制前清空，不保留原生指针、不改写地图或探索状态 |
 | `api_with_hud_players` | 在本机房间的完整临时玩家名单中运行内部采集函数，结束或报错时恢复外层名单 | SDK 仅复制已登记且在线身体的身份与血量，不保留房间或玩家引用 |
 | 心格、主动栏、饰品 | `PlayerHUD::RenderHearts` RVA `0x44c9e0`、`RenderActiveItem` RVA `0x44de60`，均为 thiscall、清栈 24 字节。饰品 `RenderTrinket` RVA `0x44fa90` 清栈 20 字节 | 联机本机视图按绑定身体筛选隐藏或自绘。向 Lua 传递当帧锚点、缩放，以及主动或饰品的槽号。紧凑双子的副行锚点下移 34。隐藏时用屏幕外坐标调用原生方法，保留返回的尺寸向量供后续栏位排版。主动栏传入原生透明度，饰品使用 1 |
@@ -395,7 +397,7 @@ Lua API 不提供每个 PlayerHUD 的实际屏幕坐标，也不能独立选择�
 - `MenuCharacter::Available` RVA `0x55c5d0` 使用菜单记录作 receiver，栈参数为 0，被调方清理 4 字节。查询期间借入本机 642 个成就字节、523 个计数和 frontend scene；禁止在该作用域内执行 Lua、回调、存档或分配，返回前完整恢复。续玩只临时豁免已消耗的伊甸令牌。
 - 校验配置范围、数量、ID、字符串长度和配对索引；入口和 Mod 枚举锚 RVA `0x55eb6e` 受签名校验。字符串立即复制，原生 MSVC 字符串由游戏销毁。
 
-`net_characters()` 的目录条目用 `tainted` 标明分组，`counterpart` 为另一组对应的目录角色 ID；没有有效配对时省略。配对可尚未解锁，选角必须另查返回的可选 ID 列表。联机菜单只在当前组内循环和随机。`net_choose_random(group, ready)` 以个人可选 ID 和目录分组生成候选集合；`net_poll()` 返回的 `random0..3` 标识大厅的随机选择，角色卡显示问号并隐藏通关标记。运行层仅在主机发起新局时抽取最终 ID，准备／取消准备不触发抽取，启动参数只携带最终角色。表／里切换复用忏悔＋单人选角的 `ACTION_MENURB`（25，键盘 E／手柄右肩键），原生输入查询沿用现有菜单作用域，选角行右侧固定位置绘制原版 `gfx/ui/main menu/pageswapwidget.anm2` 的按键与切换符号层，省略底纸；角色名在预留宽度内显示。
+`net_characters()` 的目录条目用 `tainted` 标明分组，`counterpart` 为另一组对应的目录角色 ID；没有有效配对时省略。配对可尚未解锁，选角必须另查返回的可选 ID 列表。联机菜单只在当前组内循环和随机。`net_choose_random(group, ready)` 以个人可选 ID 和目录分组生成候选集合；`net_poll()` 返回的 `random0..7` 标识大厅的随机选择，角色卡显示问号并隐藏通关标记。运行层仅在主机发起新局时抽取最终 ID，准备／取消准备不触发抽取，启动参数只携带最终角色。表／里切换复用忏悔＋单人选角的 `ACTION_MENURB`（25，键盘 E／手柄右肩键），原生输入查询沿用现有菜单作用域，选角行右侧固定位置绘制原版 `gfx/ui/main menu/pageswapwidget.anm2` 的按键与切换符号层，省略底纸；角色名在预留宽度内显示。
 
 `characters::completionPreview` 只读取调用方提供的个人 `Progress`，不写原生存档。忏悔＋原版角色与替身的计数映射集中在 [completion_marks.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/completion_marks.h)。每个计数只取低两位的单人记录，屏蔽官方联机记录；十二层按 `gfx/ui/completion_widget.anm2` 排列，含代表 Delirium 的纸张层。预览的低 24 位每两位保存一层，位 24 表示数据可用；解码拒绝额外位和层值 3。未收录的 Mod 角色返回不可用，仍可正常选角，不伪造未通关记录。
 

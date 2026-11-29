@@ -2,7 +2,7 @@
 
 简体中文 · [English](https://github.com/BMingSY/isaac-lan/blob/main/docs/i18n/README.en.md)
 
-《以撒的结合》的 2–4 人联机扩展。你可以邀请 Steam 好友、加入公开房间，或通过局域网地址直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.20.J514** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
+《以撒的结合》的 2–8 人联机扩展。你可以邀请 Steam 好友、加入公开房间，或通过局域网地址直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.20.J514** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
 
 ## 功能
 

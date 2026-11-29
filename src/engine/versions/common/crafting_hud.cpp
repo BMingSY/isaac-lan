@@ -1,7 +1,10 @@
+#include "engine/versions/common/player_seats.h"
 #include "engine/crafting_hud.h"
+#include "engine/rooms.h"
 #include "engine/versions/common/frontend_hud.h"
 #include "compat/game_ids.h"
 #include "engine/versions/common/crafting_hud_bindings.h"
+#include "engine/versions/common/player_hud.h"
 #include "runtime/session.h"
 #include <MinHook.h>
 #include <array>
@@ -11,6 +14,7 @@ namespace {
 using Address = std::uintptr_t;
 using engine::native_crafting_hud::bindings;
 using engine::native_crafting_hud::PocketLayout;
+namespace panels = engine::native_player_hud;
 Address image;
 bool installed;
 template <class T> const T& at(Address address, unsigned offset = 0) {
@@ -18,10 +22,11 @@ template <class T> const T& at(Address address, unsigned offset = 0) {
 }
 bool localHud(Address hud) {
     const int slot = runtime::localViewSlot();
-    if (!hud || slot < 0 || slot >= 4)
+    if (!hud || !panels::seatBit(slot))
         return false;
     const auto player = at<Address>(hud, bindings.playerHud.player);
-    return player && at<int>(player, bindings.controller) == slot + 1;
+    return player && isaac::engine::player_seats::owner(
+                         player, at<int>(player, bindings.controller)) == slot + 1;
 }
 } // namespace
 extern "C" {
@@ -38,17 +43,20 @@ Address __cdecl isaac_lan_crafting_hud_receiver(std::uintptr_t hud) {
     const int target = runtime::craftingBagViewTarget();
     if (target == -1)
         return hud;
-    if (target < 0 || target >= 4 || !localHud(hud) || target == runtime::localViewSlot())
+    const auto connected = rooms::connected();
+    if (!(connected & panels::seatBit(target)) || panels::localOnly(connected) || !localHud(hud) ||
+        target == runtime::localViewSlot())
         return 0;
     const auto root = at<Address>(hud, bindings.playerHud.root);
     if (!root || !isaac_lan_crafting_get_active_item)
         return 0;
     using GetActiveItem = int(__attribute__((thiscall))*)(void*, int);
     const auto activeItem = reinterpret_cast<GetActiveItem>(isaac_lan_crafting_get_active_item);
-    for (unsigned i = 0; i < 8; ++i) {
+    for (unsigned i = 0; i < panels::totalPanels; ++i) {
         const auto candidate = root + i * bindings.playerHud.stride;
         const auto player = at<Address>(candidate, bindings.playerHud.player);
-        if (!player || at<int>(player, bindings.controller) != target + 1)
+        if (!player || isaac::engine::player_seats::owner(
+                           player, at<int>(player, bindings.controller)) != target + 1)
             continue;
         if (at<bool>(player, bindings.coopGhost))
             return 0;
@@ -71,7 +79,7 @@ __attribute__((used, force_align_arg_pointer)) int __cdecl isaac_lan_crafting_po
     namespace display = engine::native_frontend_hud;
     const int target = runtime::craftingBagViewTarget();
     if (target != -1) {
-        if (target < 0 || target >= 4 || !localHud(hud))
+        if (!party::validSlot(target) || !localHud(hud))
             return 0;
         const auto root = at<Address>(hud, bindings.playerHud.root);
         if (!root || !isaac_lan_crafting_screen_width || !isaac_lan_crafting_screen_height ||

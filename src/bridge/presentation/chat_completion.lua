@@ -1,5 +1,5 @@
 -- Local suggestions only; command execution remains owned by the chat service.
-return function(roomDefinitions, maxBytes, registry)
+return function(roomDefinitions, maxBytes, registry, party)
     assert(maxBytes, "Chat command byte limit is required")
     local commands, rebirth = registry.entries, registry.byName.rebirth
     local nativeCommands = {
@@ -39,7 +39,7 @@ return function(roomDefinitions, maxBytes, registry)
         { names = { "cautious" }, detail = "谨慎" },
     }
     local players = {}
-    for slot = 1, 4 do
+    for slot = 1, party.capacity do
         players[#players + 1] = { names = { slot .. "p" }, detail = slot .. "P 玩家" }
     end
     local targets = {
@@ -162,7 +162,9 @@ return function(roomDefinitions, maxBytes, registry)
         elseif command.names[1] == "opacity" then
             if argument == 1 then
                 definitions = opacityTargets
-            elseif argument == 2 and (words[1] == "others" or words[1]:match("^[1-4]p$")) then
+            elseif
+                argument == 2 and (words[1] == "others" or party.number(words[1]:match("^(%d+)p$")))
+            then
                 usage = "/" .. name .. " " .. words[1] .. " <0～100>"
                 definitions = percentages
             end

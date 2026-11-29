@@ -175,6 +175,17 @@ void contracts() {
     poll();
     require(!platform.filters.empty() && rooms.rooms().size() == 1 && rooms.rooms()[0].id == roomId,
             "Browser included a foreign lobby");
+    const auto previousMembers = platform.data[roomId]["il_members"];
+    platform.data[roomId]["il_members"] = std::to_string(maxPlayers - 1);
+    require(rooms.browse(), "Could not refresh an almost full room");
+    poll();
+    require(rooms.rooms().size() == 1 && rooms.rooms().front().players == maxPlayers - 1,
+            "Last seat disappeared from the public browser");
+    platform.data[roomId]["il_members"] = std::to_string(maxPlayers);
+    require(rooms.browse(), "Could not refresh a full room");
+    poll();
+    require(rooms.rooms().empty(), "Full room remained joinable in the public browser");
+    platform.data[roomId]["il_members"] = previousMembers;
     require(!rooms.join(otherRoom) && !platform.joins, "Joined a foreign room");
     auto notify = [&](Id id) {
         platform.callbacks.at(joinRequested)->event(&id);
