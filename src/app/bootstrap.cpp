@@ -43,6 +43,7 @@
 #include "diagnostics/feedback.h"
 #include "core/feedback.h"
 #include "app/configuration.h"
+#include "presentation/chat_input.h"
 
 extern "C" __declspec(dllexport) int __cdecl luaopen_isaac_lan_probe(lua_State* L);
 
@@ -341,6 +342,7 @@ DWORD initialize() {
     const auto chatBackground = isaac::presentation::prepareChatBackground(
         directory / L"isaac-lan", settings.chat.backgroundImage);
     isaac::frontend::configureChat(settings.chat, chatBackground);
+    isaac::chat_input::setToggleKey(settings.chatToggleKey);
     isaac::frontend::configureConnection(directory / L"isaac-lan/connection.txt");
     if (!chatBackground.warning.empty())
         log("chat_background_warning=" + chatBackground.warning);

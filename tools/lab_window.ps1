@@ -37,7 +37,7 @@ public static class LanLabWindow {
 }
 '@
 if ($Action -eq 'PostKeys') {
-    $keys = @{ '{ENTER}' = 13; '{SPACE}' = 32; '{ESC}' = 27; '{UP}' = 38; '{DOWN}' = 40; '{LEFT}' = 37; '{RIGHT}' = 39; '{CONSOLE}' = 192; '{BACKSPACE}' = 8; '.' = 190; 'W' = 87; 'A' = 65; 'S' = 83; 'D' = 68; 'R' = 82 }
+    $keys = @{ '{ENTER}' = 13; '{SPACE}' = 32; '{ESC}' = 27; '{UP}' = 38; '{DOWN}' = 40; '{LEFT}' = 37; '{RIGHT}' = 39; '{CONSOLE}' = 192; '{F8}' = 119; '{BACKSPACE}' = 8; '.' = 190; 'W' = 87; 'A' = 65; 'S' = 83; 'D' = 68; 'R' = 82 }
     if ($keys.ContainsKey($Value)) {
         $key = $keys[$Value]
     } elseif ($Value -match '^[0-9A-Z]$') {

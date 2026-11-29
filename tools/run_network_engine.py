@@ -736,6 +736,11 @@ def main():
                 + "\n[network]\n"
                 + f"input_hz={args.client_input_hz if role != 'host' and args.client_input_hz else 60}\n"
                 + (
+                    "\n[chat]\ntoggle_key=0x77\n"
+                    if args.exercise_lobby_chat and role == "host"
+                    else ""
+                )
+                + (
                     "\n[players]\nmovement_prediction=false\n"
                     if role != "host" and args.no_client_movement_prediction
                     else ""
@@ -962,8 +967,12 @@ def main():
         if args.exercise_menu:
             pid = processes[0]
             if args.exercise_lobby_chat:
-                for key in ("{CONSOLE}", *"LANLOBBY", "{ENTER}", "{CONSOLE}"):
-                    control(pid, "PostKeys", key)
+                for peer, shortcut, text in (
+                    (pid, "{F8}", "LANLOBBY"),
+                    (processes[1], "{CONSOLE}", "LANREPLY"),
+                ):
+                    for key in (shortcut, *text, "{ENTER}", shortcut):
+                        control(peer, "PostKeys", key)
                 chat_deadline = time.monotonic() + 10
                 while not all("LAN_NETWORK LOBBY_CHAT" in read_log(lab) for lab in labs):
                     if time.monotonic() >= chat_deadline:

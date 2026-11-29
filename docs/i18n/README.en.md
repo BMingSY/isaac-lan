@@ -80,6 +80,7 @@ performance = false
 sample_interval_ms = 1000
 
 [chat]
+toggle_key = ~
 ; Chat background opacity, from 0 (transparent) to 100 (opaque).
 background_opacity = 70
 ; PNG, JPG/JPEG or BMP. Use an absolute path or a path relative to config.ini.

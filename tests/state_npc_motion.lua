@@ -83,13 +83,16 @@ function _IsaacLanFrame()
     then
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
-    if exerciseMenu and not observedChat then
+    if exerciseMenu and not observedChat and status.phase == 2 then
+        local hostMessage, guestMessage = false, false
         for _, message in ipairs(_IsaacLanChatMessages()) do
-            if message.text:lower() == "lanlobby" then
-                assert(status.phase == 2, "Chat was only received after starting gameplay")
-                observedChat = true
-                Isaac.DebugString("LAN_NETWORK LOBBY_CHAT")
-            end
+            hostMessage = hostMessage or (message.owner == 0 and message.text:lower() == "lanlobby")
+            guestMessage = guestMessage
+                or (message.owner == 1 and message.text:lower() == "lanreply")
+        end
+        if hostMessage and guestMessage then
+            observedChat = true
+            Isaac.DebugString("LAN_NETWORK LOBBY_CHAT")
         end
     end
     local tick = status.verified or 0
