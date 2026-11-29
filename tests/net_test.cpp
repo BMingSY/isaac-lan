@@ -1968,6 +1968,29 @@ struct WirePeer {
         sendPacket(envelope.bytes);
     }
 };
+void simultaneousJoins() {
+    NetworkIo io;
+    const BuildIdentity build{testVersion, "simultaneous-joins"};
+    const auto listener = io.listenDatagram(0, build);
+    ENetAddress address{};
+    address.host = htonl(INADDR_LOOPBACK);
+    address.port = listener->port;
+    std::array<std::shared_ptr<ConnectionPipe>, maxPlayers - 1> guests;
+    for (auto& guest : guests)
+        guest = io.connectDatagram(address, build);
+
+    // All guests can finish their transport handshake between two host game frames.
+    until([&] {
+        return std::all_of(guests.begin(), guests.end(), [](const auto& guest) {
+            return guest->state != ConnectionPipe::connecting;
+        });
+    });
+    for (const auto& guest : guests) {
+        require(guest->state == ConnectionPipe::connected, "A concurrent guest was disconnected");
+        require(listener->accepted.pop().has_value(), "A concurrent guest was missing at accept");
+    }
+    require(listener->accepted.empty(), "A concurrent guest was accepted twice");
+}
 void receiveIsolation() {
     auto io = std::make_shared<NetworkIo>();
     const BuildIdentity build{testVersion, "receive-isolation"};
@@ -3830,6 +3853,7 @@ int main(int argc, char** argv) {
          {"inputs-3", [] { inputsAndStates(3); }},
          {"inputs-4", [] { inputsAndStates(4); }},
          {"inputs-8", [] { inputsAndStates(maxPlayers); }},
+         {"simultaneous-joins", simultaneousJoins},
          {"floor-rejoin", floorRejoin},
          {"stage-events", stageEvents},
          {"ending-events", endingEvents},

@@ -67,7 +67,7 @@ struct ListenerPipe {
     std::shared_ptr<DatagramHost> datagrams;
     std::uint16_t port = 0;
     BuildIdentity build;
-    SpscQueue<std::shared_ptr<ConnectionPipe>, 4> accepted;
+    SpscQueue<std::shared_ptr<ConnectionPipe>, maxPlayers - 1> accepted;
     std::atomic<bool> closing{false}, failed{false};
 };
 // One event-driven owner for ENet endpoints and realtime byte processing.
