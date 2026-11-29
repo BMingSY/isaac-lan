@@ -742,6 +742,7 @@ if(BUILD_TESTING)
         inputs-3
         inputs-4
         inputs-8
+        simultaneous-joins
         floor-rejoin
         stage-events
         ending-events
