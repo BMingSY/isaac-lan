@@ -1,7 +1,6 @@
 #pragma once
 #include "core/log_record.h"
 #include "core/chat.h"
-#include "core/chat_key.h"
 #include <algorithm>
 #include <charconv>
 #include <string>
@@ -50,8 +49,8 @@ inline constexpr std::string_view defaults =
     "; 性能统计采样间隔（毫秒）：100–60000，默认 1000。\n"
     "sample_interval_ms = 1000\n\n"
     "[chat]\n"
-    "; 本机联机控制台按键，默认 ~（0xC0）。例如 F8 或 0x77。\n"
-    "toggle_key = ~\n"
+    "; 本机联机控制台使用十进制 Windows 虚拟键码，默认 192（~），F8 填 119。\n"
+    "toggle_key = 192\n"
     "; 聊天背景不透明度：0–100，0 完全透明，100 不透明。\n"
     "background_opacity = 70\n"
     "; 自定义背景支持 PNG、JPG/JPEG 和 BMP。可使用绝对路径或相对 config.ini 的路径。\n"
@@ -146,8 +145,13 @@ inline Parsed parse(std::string_view source) {
             else
                 warn("invalid_value=" + key);
         } else if (key == "chat.toggle_key") {
-            if (const auto binding = chat::parseToggleKey(value))
-                result.settings.chatToggleKey = *binding;
+            unsigned code = 0;
+            const auto end = value.data() + value.size();
+            const auto [next, error] = std::from_chars(value.data(), end, code);
+            if (error == std::errc{} && next == end && code >= chat::firstKeyboardKey &&
+                code <= chat::lastKeyboardKey && code != chat::imeProcessKey &&
+                code != chat::unicodePacketKey)
+                result.settings.chatToggleKey = code;
             else
                 warn("invalid_value=" + key);
         } else if (key == "chat.background_opacity") {

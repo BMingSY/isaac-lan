@@ -10,6 +10,9 @@ namespace isaac::chat {
 inline constexpr std::size_t maxCharacters = 60, maxCommandBytes = 2048, maxHistory = 200,
                              maxInputHistory = 64, maxOutputBytes = 16384;
 inline constexpr unsigned maxDice = 999;
+// The configuration uses decimal Windows virtual-key codes, checked against Win32 in chat_input.
+inline constexpr unsigned defaultToggleKey = 192, firstKeyboardKey = 8, lastKeyboardKey = 254;
+inline constexpr unsigned imeProcessKey = 229, unicodePacketKey = 231;
 struct Appearance {
     unsigned opacity = 70;
     unsigned background = 0x231b18, border = 0x79604c, text = 0xe8dfcb;

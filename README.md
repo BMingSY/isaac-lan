@@ -84,7 +84,7 @@ performance = false
 sample_interval_ms = 1000
 
 [chat]
-toggle_key = ~
+toggle_key = 192
 ; 聊天背景不透明度：0–100，0 完全透明，100 不透明。
 background_opacity = 70
 ; 自定义背景支持 PNG、JPG/JPEG 和 BMP。可使用绝对路径或相对 config.ini 的路径。

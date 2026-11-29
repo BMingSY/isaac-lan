@@ -3,7 +3,6 @@
 #include "engine/input.h"
 #include "engine/lua_api.h"
 #include "core/chat.h"
-#include "core/chat_key.h"
 #include "core/input_actions.h"
 #include "net/host_address.h"
 #include <imm.h>
@@ -39,8 +38,7 @@ void insertText(std::string value) {
 }
 bool available = false, opened = false, composing = false, wheel = false;
 bool submit = false, complete = false;
-static_assert(chat::defaultToggleKey == VK_OEM_3 && chat::firstFunctionKey == VK_F1 &&
-              chat::lastFunctionKey == VK_F24 && chat::firstKeyboardKey == VK_BACK &&
+static_assert(chat::defaultToggleKey == VK_OEM_3 && chat::firstKeyboardKey == VK_BACK &&
               chat::lastKeyboardKey == VK_OEM_CLEAR && chat::imeProcessKey == VK_PROCESSKEY &&
               chat::unicodePacketKey == VK_PACKET);
 WPARAM toggleKey = VK_OEM_3;

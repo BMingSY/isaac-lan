@@ -25,18 +25,14 @@ void defaults() {
 }
 void validation() {
     using isaac::configuration::parse;
-    const std::pair<std::string_view, unsigned> keys[]{
-        {"~", 0xc0},   {"`", 0xc0}, {"0xC0", 0xc0}, {"f1", 0x70}, {"F8", 0x77},   {"0x77", 0x77},
-        {"F24", 0x87}, {"t", 'T'},  {"F", 'F'},     {"0", '0'},   {"0Xbf", 0xbf},
-    };
-    for (const auto& [name, expected] : keys) {
-        const auto parsed = parse("[chat]\ntoggle_key = " + std::string(name));
-        require(parsed.warnings.empty() && parsed.settings.chatToggleKey == expected,
-                "Supported chat key did not round-trip through configuration");
+    for (const unsigned code : {8u, 48u, 84u, 119u, 192u, 254u}) {
+        const auto parsed = parse("[chat]\ntoggle_key = " + std::to_string(code));
+        require(parsed.warnings.empty() && parsed.settings.chatToggleKey == code,
+                "Decimal keyboard code did not round-trip through configuration");
     }
-    for (const auto name : {"", "F0", "F25", "F8x", "Ctrl+F8", "0x00", "0x01", "0xE5", "0xE7",
-                            "0xFF", "0x100", "0x7x"}) {
-        const auto parsed = parse("[chat]\ntoggle_key = " + std::string(name));
+    for (const auto value : {"", "~", "F8", "T", "0x77", "119x", "119.5", "-1", "0", "7", "229",
+                             "231", "255", "99999999999999999999"}) {
+        const auto parsed = parse("[chat]\ntoggle_key = " + std::string(value));
         require(parsed.warnings.size() == 1 &&
                     parsed.settings.chatToggleKey == isaac::chat::defaultToggleKey,
                 "Invalid chat key did not fall back to tilde");
@@ -148,7 +144,7 @@ void preservation() {
             "Existing configuration did not acquire the other-player opacity setting");
     require(upgraded.find("movement_prediction = true") != std::string::npos,
             "Older configurations did not acquire the movement prediction setting");
-    require(upgraded.find("toggle_key = ~") != std::string::npos,
+    require(upgraded.find("toggle_key = 192") != std::string::npos,
             "Older configurations did not acquire the default chat key");
     const auto parsed = isaac::configuration::parse(upgraded);
     require(isaac::configuration::missingDefaults(parsed).empty() && parsed.warnings.size() == 1,

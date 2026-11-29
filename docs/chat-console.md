@@ -6,9 +6,9 @@
 
 创建或加入房间后，默认按 `~` 或手柄 L3 开关聊天，Enter 发送，Esc 关闭。编辑地址、端口或种子期间，键盘用于字段编辑，Enter 确认，Esc 结束编辑，手柄确认／返回仍可使用。
 
-在游戏安装目录的 `isaac-lan/config.ini` 中修改 `[chat]` 下的 `toggle_key`，重启游戏后对本机生效。例如，忏悔龙玩家可填 `toggle_key = F8` 或 `toggle_key = 0x77`，用 F8 开关联机控制台，用 `~` 打开忏悔龙控制台。
+在游戏安装目录的 `isaac-lan/config.ini` 中，`[chat]` 下的 `toggle_key` 使用十进制 Windows 虚拟键码，默认是 `192`（`~`）。忏悔龙玩家可填 `toggle_key = 119`，重启游戏后用 F8 开关联机控制台，`~` 仍可打开忏悔龙控制台。每位玩家可以独立配置。
 
-配置接受游戏窗口收到的十六进制 Windows 虚拟键码（`0xNN`），也接受 `~`（`0xC0`）、F1–F24、单个英文字母或数字作为别名。字母和功能键名忽略大小写。波浪号键和功能键可以开关控制台，其他键只负责唤起，面板打开后照常打字、编辑和提交。Esc 关闭面板。键值格式有误会记录到启动日志并回退到默认键。[Windows 虚拟键码表](https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
+波浪号键和功能键可以开关控制台，其他键只负责唤起，面板打开后照常打字、编辑和提交。键值无效时会在启动日志中记录并回退到 `192`。查其他键时，请把微软表中的十六进制值换算为十进制再填写。[Windows 虚拟键码表](https://learn.microsoft.com/windows/win32/inputdev/virtual-key-codes)
 
 ## 职责与数据流
 

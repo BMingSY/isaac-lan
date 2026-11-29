@@ -173,12 +173,13 @@ int main() {
     event(WM_KEYUP, VK_OEM_3);
     chat::reset();
 
-    auto setKey = [&](const char* value) {
-        const auto parsed = isaac::configuration::parse(std::string("[chat]\ntoggle_key=") + value);
+    auto setKey = [](unsigned code) {
+        const auto parsed =
+            isaac::configuration::parse("[chat]\ntoggle_key=" + std::to_string(code));
         require(parsed.warnings.empty(), "Test chat key was not parsed");
         chat::setToggleKey(parsed.settings.chatToggleKey);
     };
-    setKey("0x77");
+    setKey(119); // F8
     require(!event(WM_KEYDOWN, VK_F8), "Custom shortcut was captured outside multiplayer");
     call("chat_ui_available", true);
     require(!event(WM_KEYDOWN, VK_OEM_3) && !event(WM_CHAR, '~') && !event(WM_KEYUP, VK_OEM_3),
@@ -204,7 +205,7 @@ int main() {
     event(WM_KEYUP, VK_F8);
     event(WM_KILLFOCUS);
 
-    setKey("T");
+    setKey(84); // T
     chat::beginField(chat::TextField::address, "");
     event(WM_KEYDOWN, 'T');
     event(WM_CHAR, 't');
@@ -233,7 +234,7 @@ int main() {
     event(WM_KEYUP, VK_ESCAPE);
     require(!chat::capturesInput(), "Escape did not close a letter-bound chat");
 
-    setKey("F10");
+    setKey(121); // F10
     require(!event(WM_SYSKEYDOWN, VK_F10, 1ll << 29), "Alt+F10 was captured as plain F10");
     require(event(WM_SYSKEYDOWN, VK_F10).has_value() && chat::capturesInput() &&
                 event(WM_SYSKEYUP, VK_F10).has_value(),

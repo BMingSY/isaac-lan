@@ -736,7 +736,7 @@ def main():
                 + "\n[network]\n"
                 + f"input_hz={args.client_input_hz if role != 'host' and args.client_input_hz else 60}\n"
                 + (
-                    "\n[chat]\ntoggle_key=0x77\n"
+                    "\n[chat]\ntoggle_key=119\n"
                     if args.exercise_lobby_chat and role == "host"
                     else ""
                 )
