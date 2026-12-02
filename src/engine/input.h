@@ -6,8 +6,8 @@
 #include "engine/pause_menu.h"
 struct lua_State;
 namespace isaac::input {
-// Read the local physical bindings while drawing native/Mod interfaces. This
-// scope never changes the authoritative inputs used to simulate combat.
+// Route interface actions to local hardware. Explicit remote player controls
+// still use their accepted input when queried from a view callback.
 class ViewScope {
     int previous;
 

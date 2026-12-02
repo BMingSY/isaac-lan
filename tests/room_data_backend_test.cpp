@@ -435,11 +435,25 @@ int main() {
         idle = true;
         const auto backdrop = [](int id) {
             lua_State value;
+            value.top = 1;
             value.integers[0] = id;
             state::roomBackdrop(&value);
             return success(value);
         };
         require(!backdrop(18) && !backdropReloads, "Host accepted replica backdrop");
+        const auto readBackdrop = [] {
+            lua_State value;
+            state::roomBackdrop(&value);
+            return value.flags.empty() ? value.pushed : -1;
+        };
+        field<unsigned>(host.room.data(), roomBackdrop + 0x150) = 17;
+        require(readBackdrop() == 17 && !backdropReloads, "Reading a room changed its backdrop");
+        shell = true;
+        require(readBackdrop() == -1, "Storage shell supplied a backdrop");
+        shell = false;
+        field<unsigned>(host.room.data(), roomBackdrop + 0x150) = backdropCount;
+        require(readBackdrop() == -1, "Unrecognized native backdrop entered the snapshot");
+        field<unsigned>(host.room.data(), roomBackdrop + 0x150) = 17;
         constexpr unsigned floorSprite = roomBackdrop + 0x3c, spriteLoaded = 0x109;
         const auto floorView = [&](bool expected) {
             lua_State sample;

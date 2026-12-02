@@ -185,8 +185,12 @@ int familiarTether(lua_State* L) {
 int renderTether(lua_State* L) {
     try {
         const auto& tether = bindings.tether;
-        if (!runtime::replica() || lua.getTop(L) != 3)
+        if (!runtime::replica() || lua.getTop(L) != 5)
             throw std::runtime_error("Only replicas draw tether snapshots");
+        const std::array<float, 2> offset{static_cast<float>(lua.checkNumber(L, 4)),
+                                          static_cast<float>(lua.checkNumber(L, 5))};
+        if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]))
+            throw std::runtime_error("Invalid tether render offset");
         const auto familiar = entitySprite(L, 1);
         if (at<unsigned>(familiar, bindings.entityType) != compat::ids::entity::familiar)
             throw std::runtime_error("Tether rendering requires a familiar");
@@ -230,7 +234,6 @@ int renderTether(lua_State* L) {
             } borrow{at<Address>(familiar, bindings.extraData),
                      at<Address>(familiar, bindings.extraData)};
             borrow.target = data;
-            const std::array<float, 2> offset{};
             using Render = void(__attribute__((thiscall))*)(void*, const void*, int);
             reinterpret_cast<Render>(image + bindings.renderTether)(
                 reinterpret_cast<void*>(familiar), offset.data(), 0);
@@ -251,10 +254,10 @@ bool bind(lua_State* L, HMODULE module, Address base) {
                            isaac::lua::Symbol::toBoolean, isaac::lua::Symbol::toUserdata,
                            isaac::lua::Symbol::rawLength, isaac::lua::Symbol::newUserdata,
                            isaac::lua::Symbol::getMetatable, isaac::lua::Symbol::setMetatable,
-                           isaac::lua::Symbol::checkString, isaac::lua::Symbol::pushLString,
-                           isaac::lua::Symbol::pushBoolean, isaac::lua::Symbol::createTable,
-                           isaac::lua::Symbol::rawSetI, isaac::lua::Symbol::pushClosure,
-                           isaac::lua::Symbol::setField}))
+                           isaac::lua::Symbol::checkString, isaac::lua::Symbol::checkNumber,
+                           isaac::lua::Symbol::pushLString, isaac::lua::Symbol::pushBoolean,
+                           isaac::lua::Symbol::createTable, isaac::lua::Symbol::rawSetI,
+                           isaac::lua::Symbol::pushClosure, isaac::lua::Symbol::setField}))
         return false;
     image = base;
     lua.pushClosure(L, familiarTether, 0);

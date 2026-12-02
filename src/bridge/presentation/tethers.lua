@@ -1,5 +1,5 @@
 -- Native rope geometry is presentation state; replica familiar AI never runs.
-return function(native, Vector, Sprite, types, pointer)
+return function(native, Vector, Sprite, types, pointer, hash)
     local records, generation = {}, 0
     local function shifted(record, entity)
         local value, owner = record.value, record.owner and record.owner.Ref
@@ -52,39 +52,41 @@ return function(native, Vector, Sprite, types, pointer)
                 { entity.Position.X, entity.Position.Y },
             }
         end,
-        apply = function(entity, value, applySprite, identifier)
+        apply = function(entity, value, applySprite)
+            local key = hash(entity)
             if not value then
-                records[identifier] = nil
+                records[key] = nil
                 return
             end
-            local record = records[identifier] or { sprite = Sprite() }
+            local record = records[key] or { sprite = Sprite() }
             record.entity = pointer(entity)
             record.value = value
             record.generation = generation
             applySprite(record.sprite, value[2])
-            records[identifier] = record
+            records[key] = record
         end,
-        link = function(_, value, ref, identifier)
-            local record = records[identifier]
+        link = function(entity, value, ref)
+            local record = records[hash(entity)]
             if record then
                 local owner = ref(value[3])
                 record.owner = owner and pointer(owner)
             end
         end,
-        render = function()
-            for identifier, record in pairs(records) do
-                local entity = record.entity.Ref
-                if not entity or not entity:Exists() then
-                    records[identifier] = nil
-                elseif entity.Visible then
-                    assert(
-                        native.familiar_tether_render(
-                            entity:GetSprite(),
-                            record.sprite,
-                            shifted(record, entity)
-                        )
+        render = function(entity, offset)
+            if next(records) == nil then
+                return
+            end
+            local record = records[hash(entity)]
+            if record and record.entity.Ref and entity.Visible then
+                assert(
+                    native.familiar_tether_render(
+                        entity:GetSprite(),
+                        record.sprite,
+                        shifted(record, entity),
+                        offset.X,
+                        offset.Y
                     )
-                end
+                )
             end
         end,
         reset = function()

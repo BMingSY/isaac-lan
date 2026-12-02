@@ -63,7 +63,8 @@ local craftingBag = assert(modules["compat/items/crafting_bag"])(native, Collect
 local temporaryEffects = component("sync/temporary_effects")
 local keeper = assert(modules["compat/characters/keeper"])(native, RoomType, PickupVariant)
 state.encode, state.decode = encode, decode
-local tethers = modules["presentation/tethers"](native, Vector, Sprite, EntityType, EntityPtr)
+local tethers =
+    modules["presentation/tethers"](native, Vector, Sprite, EntityType, EntityPtr, GetPtrHash)
 local entityCodec = component("sync/entity_codec")(
     native,
     assert(modules["sync/entity_schema"])(EntityType),
@@ -452,10 +453,10 @@ function state.present(input, sequence, detail)
     return replica.present(input, sequence, detail)
 end
 state.actorPose = replica.actorPose
+state.renderTether = tethers.render
 function state.render()
     if state.lastTick ~= nil and native.api_info().ready == 1 and _IsaacLanStatus().pause == 0 then
         attacks.render()
-        tethers.render()
         doorPresentation.render()
     end
 end

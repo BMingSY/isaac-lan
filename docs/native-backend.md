@@ -74,7 +74,7 @@
 
 `familiar_tether(sprite)` 限定跟班实体借用 Sprite，检查 `Familiar+0xee0` 的 `UmbilicalBabyData` 虚表 RVA `0x782034`。返回最多 256 个 XYZ 点和绳索借用 Sprite，无此组件返回 `false`。组件 `+0x8/+0xc/+0x10/+0x14` 为原生 deque 的映射、容量、首项和数量，Sprite 位于 `+0x18`；非零映射容量限定为不超过 4096 的二次幂，数量不能超过容量，非空映射及各点不能为空，所有坐标必须有限。空且未分配的 deque 返回零点快照。
 
-`familiar_tether_render(entitySprite, ropeSprite, bytes)` 仅允许客机绘制，完整校验点载荷后调用忏悔＋ RVA `0x39470` 的原生绳索绘制方法，ABI 为 thiscall，接收零偏移向量指针和分段值 0，清栈 8 字节。零点或单点不调用绘制。只在调用期间借用已有跟班及借用／Lua 自有绳索 Sprite，构造栈上只读 deque 视图并临时替换组件指针，正常返回及 C++ 异常时恢复。不构造／析构原生组件、不转移 Sprite 所有权、不执行跟班 AI 或武器更新。入口字节受启动签名校验。
+`familiar_tether_render(entitySprite, ropeSprite, bytes, offsetX, offsetY)` 仅在客机的跟班绘制回调中使用。后端校验点载荷和两个有限偏移分量，将该次回调的偏移向量传给忏悔＋ RVA `0x39470` 的原生绳索绘制方法。ABI 为 thiscall，分段值为 0，清栈 8 字节。零点或单点不调用绘制。只在调用期间借用已有跟班及借用／Lua 自有绳索 Sprite，构造栈上只读 deque 视图并临时替换组件指针，正常返回及 C++ 异常时恢复。不构造／析构原生组件、不转移 Sprite 所有权、不执行跟班 AI 或武器更新。入口字节受启动签名校验。
 
 这些能力由[实体视图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_visuals.cpp)共享校验、编码和借用边界，版本绑定提供布局与入口；[原版布局](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#跟班组件与实体绘制准备)独立核对。`entity_prepare(sprite)` 仅在权威端为 Needle 调用 `0x155e70`，thiscall 接收实体、无栈参数，准备后台房间中不会进入本机渲染的身体图层；其他实体直接成功，不执行 NPC AI。实体身份只接受 8 字节借用包装，不接受独立 Sprite。
 
@@ -155,7 +155,7 @@ Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端
 
 `map_pickups(index, dimension)` 捕获保存实体中的拾取物和槽机，`map_pickups(bytes)` 仅客机接收，返回成功及内容是否变化。载荷为维度和索引两字，加至多 4096 组六个 uint32；字段取自记录 `+0/+4/+8/+0x14/+0x28/+0x2c`。忏悔＋保存向量在描述符 `+0x74`、记录步长 `0x78`，原版使用不同步长。接收不修改游戏保存向量；只在小地图缓存期间借用零初始化的记录，其余字段为空。嵌套缓存、同描述符别名及异常按逆序恢复原向量，正在借用的存储保持到作用域结束，换层清理只失效接收缓存。
 
-`room_backdrop(id)` 在客机当前已加载的房间内切换原生背景。忏悔＋使用 `Room+0x1bc8` 的 Backdrop，类型在对象 `+0x150`。编号须在 0 至 62 内，变化时调用 `Backdrop::Init(id, true)` 加载图形，房间继续持有原生绘制资源。
+`room_backdrop()` 从当前作用域内已加载的房间读取原生背景编号。忏悔＋使用 `Room+0x1bc8` 的 Backdrop，类型在对象 `+0x150`，有效范围为 0 至 62。房间未加载或编号越界时返回 `false`。客机通过 `room_backdrop(id)` 恢复背景，仅在编号变化时调用 `Backdrop::Init(id, true)`。使用原生背景作为底图的自定义材质由本机持有。
 
 `room_floor_sprite(sample)` 借用当前已加载房间的地面 Sprite（Backdrop `+0x3c`），沿用 `GetSprite()` 的非持有包装。调用方在本次房间作用域内读写动画与帧。存储壳和未加载图形的房间返回 false。
 

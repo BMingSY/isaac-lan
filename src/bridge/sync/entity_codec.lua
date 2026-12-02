@@ -375,8 +375,8 @@ return function(wire)
             return value
         end
         local function applyEntity(e, v)
-            if tethers then
-                tethers.apply(e, v[Entity.tether], applySprite, v[Entity.id])
+            if tethers and v[Entity.type] == types.ENTITY_FAMILIAR then
+                tethers.apply(e, v[Entity.tether], applySprite)
             end
             local s = e:GetSprite()
             local kind = v[Entity.type]
@@ -463,7 +463,7 @@ return function(wire)
             apply = applyEntity,
             link = function(e, v, ref)
                 if tethers and v[Entity.tether] then
-                    tethers.link(e, v[Entity.tether], ref, v[Entity.id])
+                    tethers.link(e, v[Entity.tether], ref)
                 end
                 entityLinks.apply(e, v[Entity.minecart], ref)
                 entityLinks.applyHeld(e, v[Entity.held], ref)
