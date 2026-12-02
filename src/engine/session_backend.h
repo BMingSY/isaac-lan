@@ -20,7 +20,8 @@ struct Callbacks {
     void (*controls)(const Call&);
     void (*executeMenu)(const Call&);
     bool (*restartRequest)(bool held);
-    void (*completionAward)(unsigned counter, unsigned bits, unsigned achievement);
+    void (*completionAward)(unsigned slot, unsigned counter, unsigned achievement);
+    bool (*isolatingProgress)();
     bool (*largeFloor)();
     bool (*deleteThis)();
     unsigned (*rewardChallenge)();
@@ -40,6 +41,8 @@ lan::Progress readProgress();
 void writeProgress(const lan::Progress& value);
 void persistProgress();
 std::span<const bool> progressBitCounters();
+std::span<const bool> completionAchievements();
+unsigned completionBits(unsigned difficulty);
 // Commit earned personal flags through the native unlock path, then evaluate
 // cumulative unlock conditions against this profile's counters.
 void commitProgress(const lan::Progress& previous, const lan::Progress& value);

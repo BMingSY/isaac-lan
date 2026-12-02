@@ -66,7 +66,28 @@ struct Award {
 inline constexpr unsigned eventCount = 15, descriptorCount = 18;
 using CharacterAwards = std::array<Award, descriptorCount>;
 static_assert(sizeof(CharacterAwards) == 0x90);
-inline constexpr unsigned heartEvent = 0, normalBits = 1, hardBits = 3;
+enum Event : unsigned {
+    heartEvent = 0,
+    isaacEvent = 1,
+    satanEvent = 2,
+    blueBabyEvent = 4,
+    lambEvent = 5,
+    megaSatanEvent = 6,
+    hushEvent = 9,
+    motherEvent = 13,
+    beastEvent = 14,
+    taintedCloset = 15
+};
+inline constexpr unsigned normalBits = 1, hardBits = 3;
+inline constexpr unsigned lazarus = 8, bethanyUnlock = 404;
+inline constexpr unsigned megaBlast = 276, somethingWicked = 346, somethingWickedPlus = 347,
+                          megaMush = 547, deathCertificate = 636;
+inline constexpr bool earnsBethany(unsigned event) {
+    // Native Lazarus without a prior revival, on a qualifying hard-mode victory.
+    return event == heartEvent || event == isaacEvent || event == satanEvent ||
+           event == blueBabyEvent || event == lambEvent || event == megaSatanEvent ||
+           event == hushEvent || event == motherEvent || event == beastEvent;
+}
 inline constexpr std::uint32_t available = 1u << 24;
 inline std::uint32_t preview(unsigned character, const lan::Progress& progress) {
     if (character >= counters.size())

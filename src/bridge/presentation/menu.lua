@@ -482,6 +482,7 @@ function _IsaacLanMenuRender(
         if moved and hit(38 + shift, y - 2, 147, height) and not ui.editing then
             ui.selection = i
         end
+        -- A mouse binding can also trigger menu confirmation in the same frame.
         if clicked and hit(38 + shift, y - 2, 147, height) then
             ui.selection = i
             if item.enabled and not activated then
@@ -494,7 +495,13 @@ function _IsaacLanMenuRender(
                     item.action()
                 end
             end
-        elseif i == ui.selection and not ui.editing and item.enabled and not activated then
+        elseif
+            not clicked
+            and i == ui.selection
+            and not ui.editing
+            and item.enabled
+            and not activated
+        then
             if key == Key.enter or key == Key.space then
                 activated = true
                 item.action()

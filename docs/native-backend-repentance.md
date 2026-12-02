@@ -274,9 +274,9 @@ StatHUD／HistoryHUD 玩家查询入口为 `0x508370/0x508000`，以 ECX 接收�
 
 通关计数在原版中使用 0／1／2 表示未完成、普通和困难，网络进度使用 0／1／3 的完成位。进度组件仅对完成标记的事件编号转换，其他累计计数保留原值；菜单临时借用个人进度时另存原始数组，退出作用域后精确恢复原生值。
 
-原版 `Manager::RecordPlayerCompletion`（`0x4b5040`，stdcall、一个事件参数）在函数内部遍历角色。[会话适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/session_backend.cpp)只观察 `0x4b5185` 的内部边界：原生已排除幽灵、依附身体和重复双子，ESI 为事件、EBX 为所选角色、EDI 为 Game，难度位于 `Game+0x243624`。描述表位于 RVA `0x7c5fe0`，每角色 18 对计数／成就编号。观察记录本局获得的普通／困难完成位，重复通关同样通知；心脏的普通完成不授予困难成就。只读进度不产生通知，原生更新和解锁仍完整执行。边界保存通用寄存器、标志、SSE、x87 与 MXCSR，回调异常交给会话中止处理，不能穿过原生栈帧。
+原版 `Manager::RecordPlayerCompletion`（RVA `0x4b5040`，stdcall，一个事件参数）在内部遍历角色。在 `0x4b5185`，原生已排除幽灵、依附身体和重复双子。ESI 为事件，EBX 为原版选定的角色，`[EBP-8]` 为当前原生名单索引，难度位于 `Game+0x243624`。后端校验名单边界，按该对象的逻辑控制器解析席位。描述表位于 RVA `0x7c5fe0`，每名角色 18 对计数和成就编号。可写进度下的重复通关同样通知所属席位，心脏的困难成就仅在困难通关时授予。边界恢复通用寄存器、标志、SSE、x87 与 MXCSR 后继续原生调用，回调异常由会话中止流程处理。[忏悔会话适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/session_backend.cpp)
 
-个人进度持久化先标记 `Progress+0` 为脏，再调用 RVA `0x4848f0`，ABI 为 `thiscall void(Progress*, bool backup)`，传入 `true`。原生方法检查初始化标记，保存日期备份，并按 Steam 接口及游戏设置选择云端或本地文件；流的打开、关闭和所有权仍由游戏管理。不能直接调用需要有效输出流的序列化入口 `0x4836a0`。只读作用域临时设置 `Progress+1`，嵌套返回时恢复原值。
+借用共享进度期间，角色通关和累计通关成就仅在共享内存中标记。退出时，后端在恢复的个人进度上调用原生解锁入口，并按个人计数检查累计条件。持久化先标记 `Progress+0` 为脏，再调用 RVA `0x4848f0`，ABI 为 `thiscall void(Progress*, bool backup)`，传入 `true`。原生方法检查初始化标记，保存日期备份，并按 Steam 接口及游戏设置选择云端或本地文件。流的打开、关闭和所有权均由游戏管理。序列化入口 `0x4836a0` 需要有效输出流。只读作用域临时设置 `Progress+1`，嵌套返回时恢复原值。
 
 ## 沙漏检查点与转场
 

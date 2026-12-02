@@ -26,9 +26,9 @@ struct Game {
     unsigned fadeAction, fadeAlpha, restartHeldFrames;
 };
 // Register edition-specific native entries in the same transaction as the shared session hooks.
-using SessionHooks = native_hooks::Group<14>;
+using SessionHooks = native_hooks::Group<15>;
 bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks);
-void observeCompletion(unsigned event, unsigned character, unsigned difficulty) noexcept;
+void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept;
 struct Bindings {
     std::uint32_t manager, game;
     Entries entry;
@@ -39,7 +39,7 @@ struct Bindings {
     int gameScene, exitMenu, gameOverRestart, heldRestart;
     // Persistence uses each version's native file/cloud selection and ownership.
     void (*persistProgress)(std::uintptr_t image, std::uintptr_t progress);
-    unsigned completionDefinitions = 0;
+    unsigned completionDefinitions = 0, playerRoster = 0, playerController = 0, difficulty = 0;
     unsigned progressTryUnlock = 0, progressIncreaseCounter = 0;
     void (*enableCrimeMode)(std::uintptr_t image, void* seeds) = nullptr;
 };

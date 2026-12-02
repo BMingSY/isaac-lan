@@ -1,5 +1,6 @@
 #include "test_support.h"
 #include "engine/session_backend.h"
+#include "engine/versions/common/player_seats.h"
 #include "core/chat.h"
 #ifdef ISAAC_LAN_TEST_REPENTANCE
 #include "engine/versions/repentance/entrypoints.h"
@@ -18,12 +19,13 @@ namespace backend = isaac::engine::repentance_plus;
 #include <cstring>
 #include <vector>
 
-#ifdef ISAAC_LAN_TEST_REPENTANCE
 extern "C" {
 void* completionTarget = nullptr;
 void* completionGame = nullptr;
 unsigned completionEvent = 0, completionCharacter = 0;
 unsigned completionBefore = 0, completionAfter = 0, completionFlags = 0;
+unsigned completionFrame[5]{};
+unsigned* completionBase = completionFrame + 2;
 unsigned completionRegisters[8]{};
 alignas(16) unsigned char completionInitialFloating[512]{}, completionFloating[512]{};
 __attribute__((naked)) void completionOriginal() {
@@ -34,9 +36,14 @@ __attribute__((naked)) void completionOriginal() {
 }
 __attribute__((naked)) void invokeCompletion() {
     __asm__ __volatile__(
-        "pushfl\n\tpushal\n\tmovl %esp, _completionBefore\n\tmovl $0x12345678, %ebp\n\t"
+        "pushfl\n\tpushal\n\tmovl %esp, _completionBefore\n\tmovl _completionBase, %ebp\n\t"
+#ifdef ISAAC_LAN_TEST_REPENTANCE
         "movl _completionGame, %edi\n\tmovl _completionEvent, %esi\n\t"
-        "movl _completionCharacter, %ebx\n\tmovl $0x87654321, %eax\n\t"
+        "movl _completionCharacter, %ebx\n\t"
+#else
+        "movl _completionCharacter, %edi\n\tmovl $1, %ebx\n\tmovl $0x11223344, %esi\n\t"
+#endif
+        "movl $0x87654321, %eax\n\t"
         "movl $0x22334455, %edx\n\tmovl $0x33445566, %ecx\n\t"
         "pcmpeqd %xmm7, %xmm7\n\tfld1\n\tfxsave _completionInitialFloating\n\t"
         "cmpl %eax, %eax\n\tstc\n\tcall *_completionTarget\n\t"
@@ -44,7 +51,6 @@ __attribute__((naked)) void invokeCompletion() {
         "popal\n\tpopfl\n\tret");
 }
 }
-#endif
 namespace {
 namespace session = isaac::engine::session;
 using Address = std::uintptr_t;
@@ -154,19 +160,19 @@ void lobbyMembers() {
             "Only resolved official lobby events should reach the original handler with their "
             "arguments");
 }
-unsigned nativeCompletions = 0;
-void __stdcall completionOriginal(unsigned, unsigned, unsigned) {
-    ++nativeCompletions;
-}
 #endif
-void award(unsigned counter, unsigned bits, unsigned achievement) {
-    awards.push_back({counter, bits, achievement});
-#ifdef ISAAC_LAN_TEST_REPENTANCE
+bool isolatedUnlock = false;
+unsigned publishedUnlocks = 0;
+bool __attribute__((fastcall)) nativeUnlock(void*, void*, unsigned) {
+    ++publishedUnlocks;
+    return true;
+}
+void award(unsigned slot, unsigned counter, unsigned achievement) {
+    awards.push_back({slot, counter, achievement});
     unsigned control;
     __asm__ __volatile__("stmxcsr %0" : "=m"(control));
     control ^= 0x6000;
     __asm__ __volatile__("pxor %%xmm7, %%xmm7\n\tfninit\n\tldmxcsr %0" : : "m"(control) : "xmm7");
-#endif
     if (throwAward)
         throw std::runtime_error("Fixture award failure");
 }
@@ -364,6 +370,7 @@ session::Callbacks handlers() {
                 return acceptRestart;
             },
         .completionAward = award,
+        .isolatingProgress = [] { return isolatedUnlock; },
         .largeFloor = nullptr,
         .deleteThis = nullptr,
         .rewardChallenge = nullptr,
@@ -402,13 +409,13 @@ void prepare() {
     patch(backend::entry::runtimeNetStartGame, startNew);
 #ifdef ISAAC_LAN_TEST_REPENTANCE
     patch(backend::entry::progressPersist, persist);
-    patch(backend::entry::recordCompletionBoundary, completionOriginal);
 #else
     patch(backend::entry::progressSaveCloud, persistCloud);
     patch(backend::entry::progressSaveFile, persistFile);
-    patch(backend::entry::recordCharacterCompletion, completionOriginal);
     patch(backend::entry::officialLobbyMemberChange, nativeMemberChange);
 #endif
+    patch(backend::entry::recordCompletionBoundary, completionOriginal);
+    patch(backend::entry::progressTryUnlock, nativeUnlock);
     constexpr unsigned independent = 0x1000;
     patch(independent, unrelated);
     FlushInstructionCache(GetCurrentProcess(), image, imageSize);
@@ -441,45 +448,83 @@ void completion() {
     const auto descriptor = backend::globals::completionDefinitions + character * stride;
     field<std::array<unsigned, 2>>(image, descriptor) = {32, 45};
     field<std::array<unsigned, 2>>(image, descriptor + 8) = {46, 67};
-    const auto invoke = [&](unsigned event, unsigned owner, unsigned difficulty) {
+    field<std::array<unsigned, 2>>(image, descriptor + 15 * 8) = {0, 474};
+    field<std::array<unsigned, 2>>(image, descriptor + 16 * 8) = {0, 568};
 #ifdef ISAAC_LAN_TEST_REPENTANCE
+    constexpr unsigned rosterOffset = 0x1ba50, controllerOffset = 0x154c,
+                       difficultyOffset = 0x243624;
+#else
+    constexpr unsigned rosterOffset = 0x1baa8, controllerOffset = 0x161c,
+                       difficultyOffset = 0x26e68;
+#endif
+    std::array<unsigned char, 0x1700> actor{};
+    std::array<void*, 2> roster{nullptr, actor.data()};
+    field<void*>(game.data(), rosterOffset) = roster.data();
+    field<void*>(game.data(), rosterOffset + 4) = roster.data() + roster.size();
+    field<int>(actor.data(), controllerOffset) = 3;
+    const auto invoke = [&](unsigned event, unsigned owner, unsigned difficulty) {
         completionTarget = image + backend::entry::recordCompletionBoundary;
         completionGame = game.data();
         completionEvent = event;
         completionCharacter = owner;
-        field<unsigned>(game.data(), 0x243624) = difficulty;
+        completionBase[-2] = 1;
+        completionBase[2] = event;
+        field<unsigned>(game.data(), difficultyOffset) = difficulty;
         invokeCompletion();
         require(completionBefore == completionAfter &&
+#ifdef ISAAC_LAN_TEST_REPENTANCE
                     completionRegisters[0] == reinterpret_cast<Address>(game.data()) &&
-                    completionRegisters[1] == event && completionRegisters[2] == 0x12345678 &&
-                    completionRegisters[4] == owner && completionRegisters[5] == 0x22334455 &&
-                    completionRegisters[6] == 0x33445566 && completionRegisters[7] == 0x87654321 &&
-                    (completionFlags & 0x41) == 0x41,
+                    completionRegisters[1] == event && completionRegisters[4] == owner &&
+#else
+                    completionRegisters[0] == owner && completionRegisters[1] == 0x11223344 &&
+                    completionRegisters[4] == 1 &&
+#endif
+                    completionRegisters[2] == reinterpret_cast<Address>(completionBase) &&
+                    completionRegisters[5] == 0x22334455 && completionRegisters[6] == 0x33445566 &&
+                    completionRegisters[7] == 0x87654321 && (completionFlags & 0x41) == 0x41,
                 "Completion branch damaged stack, registers or flags");
         require(std::memcmp(completionInitialFloating, completionFloating, 28) == 0 &&
                     std::memcmp(completionInitialFloating + 32, completionFloating + 32, 10) == 0 &&
                     std::memcmp(completionInitialFloating + 160, completionFloating + 160, 128) ==
                         0,
                 "Completion branch damaged x87, MXCSR or SSE state");
-#else
-        const auto before = nativeCompletions;
-        entry<void(__stdcall*)(unsigned, unsigned, unsigned)>(
-            backend::entry::recordCharacterCompletion)(event, owner, difficulty);
-        require(nativeCompletions == before + 1, "Completion observer suppressed native call");
-#endif
     };
+    invoke(1, character, 1);
+    require(awards.empty(), "Solo completion entered the session ledger");
+    isolatedUnlock = true;
     for (unsigned difficulty : {0u, 1u, 2u, 3u}) {
         awards.clear();
         const bool hard = difficulty == 1 || difficulty == 3;
         invoke(0, character, difficulty);
         invoke(1, character, difficulty);
         invoke(1, character, difficulty); // Already-earned marks are still run earnings.
-        const std::vector<std::array<unsigned, 3>> expected{{32, hard ? 3u : 1u, hard ? 45u : 0u},
-                                                            {46, hard ? 3u : 1u, 67},
-                                                            {46, hard ? 3u : 1u, 67}};
+        const std::vector<std::array<unsigned, 3>> expected{
+            {2, 32, hard ? 45u : 0u}, {2, 46, 67}, {2, 46, 67}};
         require(awards == expected, "Completion event mapping, difficulty or repeated award");
     }
     awards.clear();
+    constexpr std::array<unsigned, 3> bethany{2, 0, 404};
+    invoke(5, 8, 0);  // Normal Lamb as Lazarus.
+    invoke(3, 8, 1);  // Boss Rush is not a qualifying victory.
+    invoke(5, 11, 1); // Revived Lazarus.
+    require(std::ranges::find(awards, bethany) == awards.end(), "Ineligible Bethany unlock");
+    invoke(5, 8, 1);
+    require(std::ranges::count(awards, bethany) == 1,
+            "Hard Lazarus victory lost its personal unlock");
+    awards.clear();
+    field<int>(actor.data(), controllerOffset) = 4;
+    isaac::engine::player_seats::bind(reinterpret_cast<Address>(actor.data()), 8, 0);
+    invoke(1, character, 1);
+    require(awards == std::vector<std::array<unsigned, 3>>{{7, 46, 67}},
+            "Eighth LAN seat received the reused controller's award");
+    isaac::engine::player_seats::bind(reinterpret_cast<Address>(actor.data()), 4, 0);
+    awards.clear();
+    field<int>(actor.data(), controllerOffset) = 0;
+    invoke(1, character, 1);
+    field<int>(actor.data(), controllerOffset) = 3;
+    roster[1] = nullptr;
+    invoke(1, character, 1);
+    roster[1] = actor.data();
     invoke(15, character, 1);
     invoke(1, 41, 1);
     invoke(1, character, 4);
@@ -488,12 +533,31 @@ void completion() {
         invoke(1, character, 1);
     }
     require(awards.empty(), "Out-of-range or borrowed progress earned a completion");
+    auto unlock =
+        entry<bool(__attribute__((thiscall))*)(void*, unsigned)>(backend::entry::progressTryUnlock);
+    auto* progress = manager.data() + progressOffset;
+    const auto personal = session::completionAchievements();
+    require(personal[67] && personal[404] && personal[568] && personal[636] && !personal[474],
+            "Direct and cumulative completions or the shared closet unlock were misclassified");
+    {
+        session::ProgressReadOnlyScope scope;
+        require(!unlock(progress, 67) && !field<bool>(progress, 0x38 + 67) && publishedUnlocks == 0,
+                "Read-only progress accepted a shared unlock");
+    }
+    require(unlock(progress, 67) && !unlock(progress, 67) && publishedUnlocks == 0 &&
+                field<bool>(progress, 0x38 + 67),
+            "Shared completion triggered a platform unlock or lost its gameplay flag");
+    require(unlock(progress, 17) && publishedUnlocks == 1, "Ordinary unlock was deferred");
+    isolatedUnlock = false;
+    require(unlock(progress, 67) && publishedUnlocks == 2, "Personal commit did not publish");
+    isolatedUnlock = true;
     throwAward = true;
     invoke(1, character, 1);
     require(observerError == "Fixture award failure", "Observer failure crossed native frame");
     throwAward = false;
     invoke(1, character, 1);
     require(awards.size() == 2, "Observer did not recover after callback failure");
+    isolatedUnlock = false;
 }
 void hooks() {
     events.clear();

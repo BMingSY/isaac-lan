@@ -53,6 +53,9 @@ inline constexpr unsigned musicVolume = 0x18;
 namespace music {
 inline constexpr unsigned currentId = 0x30c, queuedId = 0x310;
 } // namespace music
+namespace completionFrame {
+inline constexpr int rosterIndex = -2; // EBP - 8, in 32-bit words.
+}
 namespace progress {
 inline constexpr unsigned dirty = 0, readOnly = 1;
 inline constexpr unsigned achievements = 0x38, counters = 0x2b8;

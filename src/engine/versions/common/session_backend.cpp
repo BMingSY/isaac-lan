@@ -6,6 +6,7 @@
 #include "core/chat.h"
 #include "engine/versions/common/session_bindings.h"
 #include "engine/versions/common/completion_marks.h"
+#include "engine/versions/common/player_seats.h"
 #include "runtime/session.h"
 #include <cstring>
 
@@ -44,19 +45,55 @@ using Console = void(__attribute__((thiscall)) *)(void*, const void*, bool, void
 Console originalConsole;
 using ConsolePrint = void(__attribute__((thiscall)) *)(void*, const void*, unsigned, unsigned);
 ConsolePrint originalConsolePrint;
-void recordCompletion(unsigned event, unsigned character, unsigned difficulty) {
+using Unlock = bool(__attribute__((thiscall)) *)(void*, unsigned);
+Unlock originalUnlock;
+const auto& characterAwards() {
+    using Table =
+        std::array<native_completion::CharacterAwards, native_completion::counters.size()>;
+    return *reinterpret_cast<const Table*>(image + binding.completionDefinitions);
+}
+bool isolatingProgress() {
+    return callbacks.isolatingProgress && callbacks.isolatingProgress();
+}
+bool __attribute__((fastcall)) unlockHook(void* object, void*, unsigned id) {
+    if (!isolatingProgress() ||
+        reinterpret_cast<std::uintptr_t>(object) != manager() + binding.managerLayout.progress ||
+        id >= binding.progress.achievementCount || !completionAchievements()[id])
+        return originalUnlock(object, id);
+    // Gameplay may query the shared unlock immediately. Its native notification
+    // and platform achievement belong to the personal commit after the run.
+    auto address = reinterpret_cast<std::uintptr_t>(object);
+    auto& unlocked = at<bool>(address, binding.progress.achievements + id);
+    if (at<bool>(address, binding.progressReadOnly) || unlocked)
+        return false;
+    unlocked = true;
+    return true;
+}
+void recordCompletion(unsigned event, unsigned character, unsigned rosterIndex) {
     namespace completion = native_completion;
-    // The native caller has already checked run eligibility. This observer
-    // never unlocks anything or changes its result, including repeated wins.
-    if (!image || !manager() || !callbacks.completionAward || event >= completion::eventCount ||
-        character >= completion::counters.size() || difficulty > 3 ||
+    if (!isolatingProgress() || !image || !manager() || !game() || !callbacks.completionAward ||
+        event >= completion::eventCount || character >= completion::counters.size() ||
         at<bool>(manager() + binding.managerLayout.progress, binding.progressReadOnly))
         return;
-    const auto& award = reinterpret_cast<const completion::CharacterAwards*>(
-        image + binding.completionDefinitions)[character][event];
-    const bool hard = difficulty == 1 || difficulty == 3;
-    callbacks.completionAward(award.counter, hard ? completion::hardBits : completion::normalBits,
+    // Use the same scoped native roster as the recorder. Its index is not a LAN
+    // seat: rooms, twins, replacement bodies and the extra seats can reorder it.
+    const auto roster = game() + binding.playerRoster;
+    const auto begin = at<std::uintptr_t>(roster), end = at<std::uintptr_t>(roster, sizeof(begin));
+    if (!begin || end < begin || rosterIndex >= (end - begin) / sizeof(std::uintptr_t))
+        return;
+    const auto actor = at<std::uintptr_t>(begin, rosterIndex * sizeof(std::uintptr_t));
+    if (!actor)
+        return;
+    const int owner = player_seats::owner(actor, at<int>(actor, binding.playerController));
+    const auto difficulty = at<unsigned>(game(), binding.difficulty);
+    if (owner < 1 || owner > static_cast<int>(lan::maxPlayers) || difficulty > 3)
+        return;
+    const auto& award = characterAwards()[character][event];
+    const bool hard = completionBits(difficulty) == completion::hardBits;
+    callbacks.completionAward(owner - 1, award.counter,
                               event != completion::heartEvent || hard ? award.achievement : 0);
+    if (hard && character == completion::lazarus && completion::earnsBethany(event))
+        callbacks.completionAward(owner - 1, 0, completion::bethanyUnlock);
 }
 std::string* capturedOutput = nullptr;
 std::string_view nativeText(const void* value) {
@@ -161,6 +198,7 @@ bool installHooks(std::uintptr_t base, const Callbacks& handlers) {
            hooks.add(base + binding.entry.saveRerun, rerunHook, originalRerun) &&
            hooks.add(base + binding.entry.executeMenu, menuHook, originalMenu) &&
            hooks.add(base + binding.entry.serializeProgress, serializeHook, originalSerialize) &&
+           hooks.add(base + binding.progressTryUnlock, unlockHook, originalUnlock) &&
            native_session::addVersionHooks(base, hooks) &&
            hooks.add(base + binding.entry.start, startHook, originalStart) &&
            hooks.add(base + binding.entry.executeStart, executeStartHook, originalExecuteStart) &&
@@ -233,6 +271,28 @@ void writeProgress(const lan::Progress& value) {
 }
 std::span<const bool> progressBitCounters() {
     return native_completion::bitCounters;
+}
+unsigned completionBits(unsigned difficulty) {
+    return difficulty == 1 || difficulty == 3 ? native_completion::hardBits
+                                              : native_completion::normalBits;
+}
+std::span<const bool> completionAchievements() {
+    static const auto scoped = [] {
+        using namespace native_completion;
+        std::array<bool, lan::Progress{}.achievements.size()> result{};
+        for (const auto& character : characterAwards())
+            for (unsigned event = 0; event < character.size(); ++event) {
+                const unsigned id = character[event].achievement;
+                // Opening the closet is independent of character completion.
+                if (event != taintedCloset && id && id < result.size())
+                    result[id] = true;
+            }
+        for (auto id : {bethanyUnlock, megaBlast, somethingWicked, somethingWickedPlus, megaMush,
+                        deathCertificate})
+            result[id] = true;
+        return result;
+    }();
+    return scoped;
 }
 void commitProgress(const lan::Progress& previous, const lan::Progress& value) {
     struct Writable {
@@ -380,9 +440,9 @@ void applyStage(const lan::Stage& value) {
 } // namespace isaac::engine::session
 
 namespace isaac::engine::native_session {
-void observeCompletion(unsigned event, unsigned character, unsigned difficulty) noexcept {
+void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept {
     try {
-        session::recordCompletion(event, character, difficulty);
+        session::recordCompletion(event, character, rosterIndex);
     } catch (const std::exception& error) {
         runtime::abort(error.what());
     } catch (...) {

@@ -4,17 +4,25 @@
 #include <limits>
 
 namespace isaac::lan {
+struct PersonalCompletion {
+    unsigned seatMask = 0, markBits = 0;
+    std::span<const bool> markCounters, achievements;
+};
+
 inline Progress mergeProgress(const Progress& local, const Progress& common,
-                              const Progress& current, std::span<const bool> bitCounters = {}) {
+                              const Progress& current, PersonalCompletion personal = {}) {
     Progress result = local;
     result.earned = {};
-    for (unsigned i = 0; i < result.achievements.size(); ++i)
-        if ((current.achievements[i] && !common.achievements[i]) || current.earned.achievements[i])
+    for (unsigned i = 0; i < result.achievements.size(); ++i) {
+        const bool completion = i < personal.achievements.size() && personal.achievements[i];
+        if ((current.earned.achievements[i] & personal.seatMask) ||
+            (!completion && current.achievements[i] && !common.achievements[i]))
             result.achievements[i] = 1;
+    }
     for (unsigned i = 0; i < result.counters.size(); ++i) {
-        if (i < bitCounters.size() && bitCounters[i]) {
-            result.counters[i] = local.counters[i] | (current.counters[i] & ~common.counters[i]) |
-                                 current.earned.counters[i];
+        if (i < personal.markCounters.size() && personal.markCounters[i]) {
+            if (current.earned.counters[i] & personal.seatMask)
+                result.counters[i] |= personal.markBits;
             continue;
         }
         const auto delta =

@@ -17,7 +17,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 62;
+constexpr std::uint16_t protocolVersion = 63;
 using party::maxPlayers;
 constexpr std::size_t actionCount = 16;
 constexpr std::uint16_t maxInputValue = 65535;
@@ -169,8 +169,8 @@ struct ProgressAwards {
     bool operator==(const ProgressAwards&) const = default;
 };
 struct Progress : ProgressValues {
-    // Monotonic awards earned in this run, including repeated native awards
-    // whose values were already present in the authority's starting profile.
+    // Each award byte is a mask of the seats that earned it in this run,
+    // including wins already present in the authority's starting profile.
     ProgressAwards earned;
     bool operator==(const Progress&) const = default;
 };
@@ -525,11 +525,8 @@ class Reader {
         for (auto& n : out.counters)
             n = u32();
         if (withEarned) {
-            for (auto& n : out.earned.achievements) {
+            for (auto& n : out.earned.achievements)
                 n = u8();
-                if (n > 1)
-                    throw std::runtime_error("Invalid earned achievement flag");
-            }
             for (auto& n : out.earned.counters)
                 n = u8();
         }

@@ -1471,6 +1471,27 @@ print("PASS live Chinese and English Repentance LAN, English fallback and origin
 
 do
     status = { phase = 0, steamAvailable = true }
+    if _IsaacLan.menu_official then
+        local originalOfficial = _IsaacLan.menu_official
+        local officialCalls = 0
+        _IsaacLan.menu_official = function()
+            officialCalls = officialCalls + 1
+        end
+        _IsaacLanMenuOpen(false)
+        draw()
+        local steam = assert(labelPositions["Steam 联机"])
+        assert(draw(13, true, steam.x, steam.y, true), "Click on Steam opened official Online")
+        draw()
+        assert(labels["创建私人房间"] and officialCalls == 0)
+        _IsaacLanMenuOpen(false)
+        draw()
+        assert(
+            draw(13, true, -100, -100, true) and officialCalls == 0,
+            "Off-menu click confirmed a row"
+        )
+        assert(not draw(13) and officialCalls == 1, "Explicit official Online lost confirmation")
+        _IsaacLan.menu_official = originalOfficial
+    end
     local longName = string.rep("地下室", 12)
     _IsaacLan.net_steam_list = function()
         return {

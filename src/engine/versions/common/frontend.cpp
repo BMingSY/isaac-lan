@@ -72,7 +72,7 @@ bool prepared = false;
 std::optional<LobbyMenu> lobbyRequested;
 bool closeRequested = false, closeSent = false, closeReady = false;
 int menuKey = 0;
-bool menuClick = false;
+std::optional<POINT> menuClick;
 bool releaseUpdateInput = false;
 std::string menuText;
 using MenuRender = void(__cdecl*)();
@@ -147,7 +147,7 @@ int updateContinue(lua_State*) {
         updates::startupNotice().dismiss();
         releaseUpdateInput = true;
         menuKey = 0;
-        menuClick = false;
+        menuClick.reset();
         logger("update_notice=CONTINUE");
     }
     return 0;
@@ -268,7 +268,7 @@ void __attribute__((fastcall)) gameMenuUpdate(void* menu, void*) {
         if (updateNoticeVisible()) {
             if (!showing) {
                 menuKey = 0;
-                menuClick = false;
+                menuClick.reset();
                 logger("update_notice=READY version=" + updates::startupNotice().version());
             } else
                 captureMenuKey();
@@ -297,7 +297,7 @@ void __attribute__((fastcall)) gameMenuUpdate(void* menu, void*) {
             menu_context::entrySelected(image, bindings.menu, menu, confirm)) {
             visible = true;
             menuKey = 0;
-            menuClick = false;
+            menuClick.reset();
             openMenu();
             logger("native_online_entry=OPEN");
             return;
@@ -575,7 +575,7 @@ void poll() {
         visible = true;
         chat_input::endField();
         menuKey = 0;
-        menuClick = false;
+        menuClick.reset();
         const int saved = lua.getTop(state);
         if (lua.getGlobal(state, "_IsaacLanMenuOpen") == luaFunction) {
             lua.pushBoolean(state, true);
@@ -633,8 +633,8 @@ LRESULT CALLBACK events(HWND h, UINT message, WPARAM w, LPARAM l) {
         closeRequested = true;
         return 0;
     }
-    if (updateNoticeVisible() && message == WM_LBUTTONDOWN) {
-        menuClick = true;
+    if (message == WM_LBUTTONDOWN && updateNoticeVisible()) {
+        menuClick = POINT{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
         return 0;
     }
     if (const auto handled = chat_input::event(h, message, w, l))
@@ -642,8 +642,10 @@ LRESULT CALLBACK events(HWND h, UINT message, WPARAM w, LPARAM l) {
     if ((message == WM_MOUSEMOVE || message == WM_LBUTTONDOWN) &&
         mainMenuPointer(h, l, message == WM_LBUTTONDOWN) && message == WM_LBUTTONDOWN)
         return 0;
-    if (visible && message == WM_LBUTTONDOWN)
-        menuClick = true;
+    if (visible && message == WM_LBUTTONDOWN) {
+        menuClick = POINT{static_cast<short>(LOWORD(l)), static_cast<short>(HIWORD(l))};
+        return 0;
+    }
     return CallWindowProcW(originalWndProc, h, message, w, l);
 }
 void map() {
@@ -688,8 +690,12 @@ void renderNativeMenu() {
         return;
     }
     POINT mouse{};
-    GetCursorPos(&mouse);
-    ScreenToClient(window, &mouse);
+    if (menuClick)
+        mouse = *menuClick;
+    else {
+        GetCursorPos(&mouse);
+        ScreenToClient(window, &mouse);
+    }
     RECT rect{};
     GetClientRect(window, &rect);
     const float width = read<float>(image, bindings.logicalWidth),
@@ -700,7 +706,7 @@ void renderNativeMenu() {
     lua.pushString(state, menuText.c_str());
     lua.pushNumber(state, rect.right ? mouse.x * width / rect.right : -1000);
     lua.pushNumber(state, rect.bottom ? mouse.y * height / rect.bottom : -1000);
-    lua.pushBoolean(state, menuClick);
+    lua.pushBoolean(state, menuClick.has_value());
     lua.pushString(state, localAddresses.c_str());
     lua.pushString(state, error.c_str());
     lua.pushString(state, updateNoticeVisible() ? updates::startupNotice().version().c_str() : "");
@@ -711,7 +717,7 @@ void renderNativeMenu() {
         bridgeFailed = true;
     lua.setTop(state, top);
     menuKey = 0;
-    menuClick = false;
+    menuClick.reset();
     if (!visible)
         chat_input::endField();
 }
@@ -812,7 +818,7 @@ void __attribute__((fastcall)) init(void* engine, void*, bool debug) {
     mainPaper.reset();
     mainPointer = MainMenuPointer::none;
     menuKey = 0;
-    menuClick = false;
+    menuClick.reset();
     menuText.clear();
     error.clear();
     chat_input::reset();
