@@ -39,7 +39,7 @@
 | 血量、主动道具、饰品、口袋栏 | 四人及以下显示队伍 HUD。五至八人在线时各端只显示本机玩家及其双角色，队友百宝袋的材料预览随队友面板隐藏。各端的 Mod 可按身体所属玩家隐藏组件或接管对应栏位的绘制，见[显示接口](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#联机-hud-与大厅设置) |
 | 属性栏、道具列表、拾取提示 | 本机控制器角色 |
 | Ping／同步 | 跟随可见的在线客机面板，格式为 `Ping 50 ms / 同步 84 ms`。未测得或过期显示 `—`，房主自身不显示 |
-| 地图与 Mod 界面操作 | 本机物理输入 |
+| 地图和菜单动作 | 本机物理输入 |
 
 HUD 坐标由具名后端读取，Lua 表现组件只接收身份与位置，不持有原生对象。能力边界见[原生能力参考](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#hud-与本机输入)。
 
@@ -111,6 +111,6 @@ Boss 出场和换层梦境使用原版确认动作跳过：键盘 Space／Enter�
 
 ## Mod 回调与输入
 
-全局 `MC_POST_NEW_ROOM`、`MC_POST_UPDATE` 在本机房间上下文执行；房主的实体、伤害等玩法回调在相应权威房间执行。渲染与 UI 通过 `input::ViewScope` 使用本机物理输入，角色战斗消费房主收到的对应控制器输入。
+全局 `MC_POST_NEW_ROOM`、`MC_POST_UPDATE` 在本机房间上下文执行；房主的实体、伤害等玩法回调在相应权威房间执行。在绘制和全局更新回调中，`input::ViewScope` 将地图、菜单及未指定玩家的查询交给本机设备。按玩家控制器查询玩法动作时，本机玩家读取即时输入，远端玩家读取已接收的对应输入帧。
 
 第三方界面通过[主机动作 API](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#动作与完成结果)或受限房间请求表达操作意图，不能提交任意世界状态。依赖全局回调的玩法 Mod 需要明确适配；任意 Mod 私有状态不会自动复制，支持范围见[兼容清单](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-compatibility.md)。
