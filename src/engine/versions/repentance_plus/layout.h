@@ -60,6 +60,9 @@ namespace music {
 inline constexpr unsigned currentId = 0x30c;
 inline constexpr unsigned queuedId = 0x310;
 } // namespace music
+namespace completionFrame {
+inline constexpr int event = 2; // First stack argument, in 32-bit words.
+}
 namespace progress {
 inline constexpr unsigned achievementCount = 642, counterCount = 523;
 inline constexpr native_progress::Layout fields{0x38, achievementCount, 0x2bc, counterCount};

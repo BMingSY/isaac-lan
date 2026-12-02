@@ -2,6 +2,7 @@
 #include "engine/versions/repentance_plus/layout.h"
 #include "engine/versions/repentance_plus/menu_state.h"
 #include "engine/versions/common/session_bindings.h"
+#include "engine/versions/common/branch_frame.h"
 
 namespace isaac::engine::native_session {
 namespace {
@@ -12,12 +13,7 @@ void enableCrimeMode(std::uintptr_t image, void* seeds) {
     using AddSeedEffect = void(__attribute__((thiscall))*)(void*, int);
     reinterpret_cast<AddSeedEffect>(image + backend::entry::addSeedEffect)(seeds, crimeModeEffect);
 }
-using RecordCompletion = void(__stdcall*)(unsigned, unsigned, unsigned);
-RecordCompletion originalRecordCompletion;
-void __stdcall recordCompletion(unsigned event, unsigned character, unsigned difficulty) {
-    originalRecordCompletion(event, character, difficulty);
-    observeCompletion(event, character, difficulty);
-}
+void* originalRecordCompletion;
 // The caller owns this reference and releases it after dispatch, even when the
 // game could not resolve the Steam lobby to one of its own lobby objects.
 struct LobbyReference {
@@ -40,8 +36,22 @@ void persistProgress(std::uintptr_t image, std::uintptr_t progress) {
     reinterpret_cast<Method>(image + repentance_plus::entry::progressSaveFile)(object);
 }
 } // namespace
+extern "C" {
+__attribute__((used, force_align_arg_pointer)) void __cdecl isaac_lan_plus_completion_prepare(
+    std::uintptr_t* registers) noexcept {
+    using namespace native_branch;
+    registers[continuation] = reinterpret_cast<std::uintptr_t>(originalRecordCompletion);
+    auto* frame = reinterpret_cast<const unsigned*>(registers[ebp]);
+    observeCompletion(frame[layout::completionFrame::event], registers[edi], registers[ebx]);
+}
+__attribute__((naked)) void isaac_lan_plus_completion() {
+    __asm__ __volatile__(ISAAC_LAN_NATIVE_BRANCH_SAVE
+                         "pushl %eax\n\tcall _isaac_lan_plus_completion_prepare\n\taddl $4, "
+                         "%esp\n\t" ISAAC_LAN_NATIVE_BRANCH_RESTORE);
+}
+}
 bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks) {
-    return hooks.add(image + backend::entry::recordCharacterCompletion, recordCompletion,
+    return hooks.add(image + backend::entry::recordCompletionBoundary, isaac_lan_plus_completion,
                      originalRecordCompletion) &&
            hooks.add(image + backend::entry::officialLobbyMemberChange, memberChange,
                      originalMemberChange);
@@ -107,6 +117,9 @@ constinit const Bindings bindings{
     .heldRestart = backend::fadeAction::heldRestart,
     .persistProgress = persistProgress,
     .completionDefinitions = backend::globals::completionDefinitions,
+    .playerRoster = layout::game::players,
+    .playerController = layout::player::controller,
+    .difficulty = layout::game::difficulty,
     .progressTryUnlock = backend::entry::progressTryUnlock,
     .progressIncreaseCounter = backend::entry::progressIncreaseCounter,
     .enableCrimeMode = enableCrimeMode,

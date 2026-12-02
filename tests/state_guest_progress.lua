@@ -1,5 +1,5 @@
 -- Repeated native Lamb victory: the host already owns its hard mark/unlock,
--- while the guest owns neither. Both peers use the same ordinary Isaac run.
+-- while the guest earns a personal mark. The mixed party also checks the other character.
 local native = assert(_IsaacLan)
 local config = _IsaacLanTest or {}
 local difficulty, guestMark = config.difficulty or 0, config.guestMark or 0
@@ -15,7 +15,13 @@ local renders, linked, chosen, started, won, exited = 0, false, false, false, fa
 local step, stepAt, bossRoom, seenBoss = "init", 0, nil, false
 local chestMove = false
 local done = false
-local LAMB_UNLOCK, LAMB_MARK, PRIVATE_UNLOCK = 149, 97, _IsaacLanTestProgress.privateAchievement
+local mixed = config.mixedParty == true
+local azazel, taintedLost = PlayerType.PLAYER_AZAZEL, PlayerType.PLAYER_THELOST_B
+local hostCharacter, guestCharacter = mixed and azazel or 0, mixed and taintedLost or 0
+-- The Lamb gives Azazel Demon’s Tail. Tainted Lost has a mark with no direct Lamb unlock.
+local LAMB_UNLOCK, LAMB_MARK = mixed and 47 or 149, mixed and 104 or 97
+local GUEST_MARK, PRIVATE_UNLOCK =
+    mixed and 321 or LAMB_MARK, _IsaacLanTestProgress.privateAchievement
 local function report(text)
     Isaac.DebugString("LAN_NETWORK GUEST_PROGRESS " .. text)
 end
@@ -42,9 +48,14 @@ function _IsaacLanFrame()
     if not linked and renders >= (host and 300 or 480) then
         local unlock, value = native.progress_values(LAMB_UNLOCK, LAMB_MARK)
         assert(
-            unlock == ((host or guestMark > 0) and 1 or 0) and value == (host and 3 or guestMark),
+            unlock == ((host or not mixed and guestMark > 0) and 1 or 0)
+                and value == (host and 3 or (mixed and 0 or guestMark)),
             "Startup profile differs"
         )
+        if mixed then
+            local _, value = native.progress_values(0, GUEST_MARK)
+            assert(value == (host and 0 or guestMark), "Wrong starting Tainted Lost mark")
+        end
         linked = true
         _IsaacLanCommand(host and "host" or "join", host and port or "127.0.0.1:" .. port)
         Isaac.DebugString("LAN_NETWORK MENU_READY")
@@ -53,7 +64,7 @@ function _IsaacLanFrame()
     assert(status.phase ~= 4 and status.phase ~= 9, status.error)
     if status.phase == 2 and not chosen then
         chosen = true
-        _IsaacLanCommand("choose", "0:1")
+        _IsaacLanCommand("choose", tostring(host and hostCharacter or guestCharacter) .. ":1")
     end
     if
         host
@@ -64,7 +75,10 @@ function _IsaacLanFrame()
         and status.ready1 == 1
     then
         started = true
-        _IsaacLanCommand("start", "N024KHNP:" .. difficulty .. ":0:0:0:0")
+        _IsaacLanCommand(
+            "start",
+            string.format("N024KHNP:%d:%d:%d:0:0", difficulty, hostCharacter, guestCharacter)
+        )
     end
     local confirm = won or host and step == "chest" and status.scene == 2
     native.test_gamepad(confirm and renders % 30 < 5 and 4096 or 0)
@@ -92,8 +106,17 @@ function _IsaacLanFrame()
         local unlock, value = native.progress_values(LAMB_UNLOCK, LAMB_MARK)
         local private = native.progress_values(PRIVATE_UNLOCK, 0)
         report("RESTORED unlock=" .. unlock .. " mark=" .. value .. " private=" .. private)
+        if mixed then
+            local _, guestValue = native.progress_values(0, GUEST_MARK)
+            report("MIXED azazel=" .. value .. " taintedLost=" .. guestValue)
+            assert(
+                guestValue == (host and 0 or difficulty == 1 and 3 or 1),
+                "Wrong Tainted Lost mark"
+            )
+        end
         assert(
-            unlock == 1 and value == ((host or difficulty == 1) and 3 or 1),
+            unlock == ((host or not mixed) and 1 or 0)
+                and value == (host and 3 or mixed and 0 or difficulty == 1 and 3 or 1),
             "Repeated native win did not award personal progress"
         )
         assert(private == (host and 1 or 0), "Unrelated host unlock leaked")

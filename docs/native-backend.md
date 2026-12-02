@@ -270,9 +270,9 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 存档编解码共用后端的 [x86 内存流](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_stream.h)，忏悔＋默认状态为 `Manager+0xfcc`，临时流字段为 `GameState+0x1ff4c`。读取入口 `0x5e4280` 为 `thiscall bool(GameState*, Context*, bool)`，联机传入 `false`；此参数不能套用于忏悔。解码期间[临时清空四个存档文件名槽](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_file_names.h)，阻止原生读档错误清理使用单人文件路径；返回时恢复原生字符串与流指针。输出限制为 8 MiB，短读、越界和写入只读流均使操作失败；部分 GameState 内容不回滚。
 
-`RecordCharacterCompletion`（RVA `0x5716f0`）为 `stdcall void(event, character, difficulty)`，返回时清理 12 字节。观察器保留原生调用与资格判定，只向运行层提供本次通关的计数 ID、普通／困难位及成就 ID；重复通关仍产生通知。事件限定为 0–14、角色为 0–40、难度为 0–3，只读恢复期间不产生奖励。原生描述符表位于 RVA `0x85e420`，每名角色 18 项，每项两个 32 位 ID；HUD 映射及位计数分类见 [completion_marks.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/completion_marks.h)。回调不暴露原生地址，不改变描述符或对象所有权。
+忏悔＋在 RVA `0x57166d` 观察游戏通过通关资格检查后、调用 `RecordCharacterCompletion` 前的名单。事件来自 `[EBP+8]`，EDI 为原版选定的角色，EBX 为当前原生名单索引。后端校验名单边界，通过该角色对象的逻辑控制器取得联机席位。事件范围为 0–14，角色为 0–40，难度为 0–3。描述表位于 RVA `0x85e420`，每名角色 18 对计数和成就编号。可写进度下的重复通关同样通知所属席位。观察边界恢复寄存器、标志和浮点状态后继续原生调用，运行层只接收席位和奖励编号。[忏悔＋会话适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)
 
-`commitProgress` 只用于退出时提交已合并的个人进度：恢复个人计数和原有成就，使用 `Progress::TryUnlock`（RVA `0x53eeb0`，`thiscall bool(id)`）提交本局解锁，再以 `Progress::IncreaseEventCounter`（RVA `0x53efd0`，`thiscall void(id, delta)`）的零增量检查累计条件。提交期间借用可写位并在返回时恢复；运行层须先结束共享进度合并，避免原生同步保存再次合并。该能力不写入局内 Continue 或分配游戏对象。
+借用共享进度期间，角色通关和累计通关成就的 `Progress::TryUnlock`（RVA `0x53eeb0`，`thiscall bool(id)`）只更新共享内存中的标志。退出时，运行层先解除借用，`commitProgress` 恢复个人计数和既有成就，再经原生解锁入口提交该席位获得的成就，以 `Progress::IncreaseEventCounter`（RVA `0x53efd0`，`thiscall void(id, delta)`）的零增量在个人计数上检查累计条件。提交期间临时借用可写位，返回时恢复。
 
 客机恢复与原生更新使用 `ProgressReadOnlyScope`，按栈保存并恢复 `Manager+0x14` 进度对象的 `+1` 只读位。忏悔＋收藏记录更新与成就尝试（RVA `0x53eeb0`）均先检查此位；复制权威成就／计数不通过这些方法，因此不被拦截。作用域结束恢复原值，不改变主机进度、会话合并或退出持久化。
 
@@ -324,7 +324,7 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 ## HUD 与本机输入
 
-[共享前端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/frontend.cpp)负责窗口消息、Lua 生命周期和菜单装配，[版本绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/frontend.cpp)声明游戏入口及布局。忏悔＋的 Online 选择项仍打开模式选择，再由用户选择官方联机或局域网；忏悔使用[独立菜单入口](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#主菜单入口)。标题、选档和其他原生页面不接收局域网输入。
+忏悔＋的 Online 项打开模式选择。「Steam 联机」和「局域网联机」进入各自的 Mod 菜单，明确选择「官方联机」才交回原版。前端按鼠标按下时的窗口客户区坐标命中菜单行。同帧出现确认动作时仅执行被点击的行。标题、选档和其他原生页面仍由游戏处理。忏悔使用独立菜单入口。[共享前端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/frontend.cpp) · [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/frontend.cpp) · [忏悔主菜单入口](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#主菜单入口)
 
 [小地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/minimap.cpp)在房间绘制前借用本机视角刷新缓存，绘制时只观察纹理四边形并发布普通投影值。忏悔＋的地图为 `Game+0x25edc`，两配置为 `+0x18/+0x178`；纹理虚表 `+0x10` 接收源、目标和透明参数并清栈 12 字节，宽高为纹理 `+0x10/+0x14`，alpha 为目标第 12 个 float。纹理 ABI 由[忏悔＋适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/minimap.cpp)持有，不用于[忏悔绘制](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#小地图绘制)。地图切换只失效缓存归属，不复制或释放原生纹理。
 

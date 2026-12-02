@@ -251,14 +251,26 @@ void writeProgress(const lan::Progress& value) {
     backend::writeProgress(value);
     saves.earnedProgress = value.earned;
 }
-void completionAward(unsigned counter, unsigned bits, unsigned achievement) {
-    if (!saves.localProgress || !view.gated || !session || !session->isHost())
+void beginProgress() {
+    const auto& settings = session->settings();
+    if (!settings.progress || saves.localProgress)
         return;
+    saves.localProgress = readProgress();
+    saves.commonProgress = settings.progress;
+    saves.personalCompletion = {1u << session->slot(), backend::completionBits(settings.difficulty),
+                                backend::progressBitCounters(), backend::completionAchievements()};
+    writeProgress(*saves.commonProgress);
+}
+void completionAward(unsigned slot, unsigned counter, unsigned achievement) {
+    if (!saves.localProgress || !view.gated || !session || !session->isHost() ||
+        slot >= session->players() || !(session->connectedMask() & (1u << slot)))
+        return;
+    const auto owner = static_cast<std::uint8_t>(1u << slot);
     if (counter && counter < saves.earnedProgress.counters.size() &&
         backend::progressBitCounters()[counter])
-        saves.earnedProgress.counters[counter] |= bits;
+        saves.earnedProgress.counters[counter] |= owner;
     if (achievement && achievement < saves.earnedProgress.achievements.size())
-        saves.earnedProgress.achievements[achievement] = 1;
+        saves.earnedProgress.achievements[achievement] |= owner;
 }
 void restoreProgress() {
     if (!saves.localProgress || !saves.commonProgress)
@@ -268,8 +280,9 @@ void restoreProgress() {
     // shared run are merged back; the host's old achievements are not granted.
     const auto local = *saves.localProgress;
     const auto merged =
-        lan::mergeProgress(local, *saves.commonProgress, current, backend::progressBitCounters());
+        lan::mergeProgress(local, *saves.commonProgress, current, saves.personalCompletion);
     saves.earnedProgress = {};
+    saves.personalCompletion = {};
     saves.localProgress.reset();
     saves.commonProgress.reset();
     // Native unlocks may save progress synchronously. They now own personal
@@ -285,7 +298,7 @@ void serializeProgress(const backend::Call& original) {
     // Serialization temporarily borrows personal values without replacing the
     // run's award ledger or triggering native unlock notifications.
     backend::writeProgress(lan::mergeProgress(*saves.localProgress, *saves.commonProgress, current,
-                                              backend::progressBitCounters()));
+                                              saves.personalCompletion));
     original();
     backend::writeProgress(current);
     if (logger)
@@ -394,11 +407,7 @@ void executeStart(const backend::Call& original) {
         // drops players whose saved controller is absent, before Lua can bind
         // them. Restore LAN device IDs before that roster is reconstructed.
         input::prepareControllers();
-        if (session->settings().progress && !saves.localProgress) {
-            saves.localProgress = readProgress();
-            saves.commonProgress = session->settings().progress;
-            writeProgress(*saves.commonProgress);
-        }
+        beginProgress();
     }
     original();
     // Manager invokes ExecuteStart every frame, even without a queued launch.
@@ -425,11 +434,8 @@ void startGame(const backend::Call& original) {
         session->abort("Cannot preserve the existing solo save");
         return;
     }
-    if (networkStart && session->settings().progress && !saves.localProgress) {
-        saves.localProgress = readProgress();
-        saves.commonProgress = session->settings().progress;
-        writeProgress(*saves.commonProgress);
-    }
+    if (networkStart)
+        beginProgress();
     engine::items::startingRewards(original, networkStart);
     if (networkStart)
         launch.promptsPending = true;
@@ -2054,7 +2060,8 @@ bool install(std::uintptr_t image, void (*log)(const std::string&), void (*halfU
     return backend::install(image, {saveGame, protectsSoloSave, saveRerun, serializeProgress,
                                     executeStart, startGame, update, consoleUpdate, consoleCommand,
                                     controls, executeMenu, requestRestart, completionAward,
-                                    largeFloor, deleteThis, rewardChallenge});
+                                    [] { return saves.localProgress.has_value(); }, largeFloor,
+                                    deleteThis, rewardChallenge});
 }
 void configureNetwork(unsigned hz) {
     inputHz = hz;

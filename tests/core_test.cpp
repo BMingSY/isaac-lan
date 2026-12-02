@@ -1522,32 +1522,41 @@ void progression() {
             "Counter delta or saturation failed");
     require(mergeProgress(local, common, common) == local, "No-op session changed local progress");
     using namespace isaac::engine::native_completion;
-    // Repeating an already earned host win still awards the guest. Completion
-    // counters are bit flags: normal -> hard adds bit 2, never a numeric delta.
+    constexpr unsigned azazelMark = 104, azazelUnlock = 47, taintedLostMark = 321;
+    std::array<bool, Progress{}.achievements.size()> characterUnlocks{};
+    characterUnlocks[azazelUnlock] = true;
+    const PersonalCompletion host{1, hardBits, bitCounters, characterUnlocks};
+    const PersonalCompletion guest{128, hardBits, bitCounters, characterUnlocks};
     local = {};
     common = {};
-    common.achievements[42] = 1;
-    common.achievements[43] = 1;
-    common.counters[27] = 3;
     current = common;
-    current.earned.achievements[42] = 1;
-    current.earned.counters[27] = 3;
-    auto awarded = mergeProgress(local, common, current, bitCounters);
-    require(awarded.achievements[42] && !awarded.achievements[43] && awarded.counters[27] == 3,
-            "Repeated host completion was lost or unrelated host progress leaked");
-    require(mergeProgress(awarded, common, current, bitCounters) == awarded,
-            "Repeated award was not idempotent");
-    current = common = {};
-    local.counters[27] = 1;
-    current.counters[27] = 1;
-    require(mergeProgress(local, common, current, bitCounters).counters[27] == 1,
-            "Normal completion was incorrectly promoted to hard");
-    local.counters[27] = 0;
-    common.counters[27] = 1;
-    current.counters[27] = 3;
-    current.earned.counters[27] = 3;
-    require(mergeProgress(local, common, current, bitCounters).counters[27] == 3,
-            "Hard completion only granted a partial flag");
+    current.counters[azazelMark] = current.counters[taintedLostMark] = hardBits;
+    current.achievements[azazelUnlock] = 1;
+    current.earned.achievements[azazelUnlock] = current.earned.counters[azazelMark] = host.seatMask;
+    current.earned.counters[taintedLostMark] = guest.seatMask;
+    current.achievements[11] = 1;
+    const auto first = mergeProgress(local, common, current, host);
+    require(first.counters[azazelMark] == 3 && first.achievements[azazelUnlock] &&
+                !first.counters[taintedLostMark] && first.achievements[11],
+            "Another seat's raw mark leaked to the host");
+    local.counters[azazelMark] = 9; // Previous normal and official hard mark.
+    const auto last = mergeProgress(local, common, current, guest);
+    require(last.counters[azazelMark] == 9 && !last.achievements[azazelUnlock] &&
+                last.counters[taintedLostMark] == 3 && last.achievements[11],
+            "Another seat's mark or unlock leaked to the eighth player");
+    // The host already had hard on this character. A guest who now plays the
+    // same character earns the difficulty of this run, independently of that baseline.
+    common = current;
+    current.earned.counters[azazelMark] |= guest.seatMask;
+    current.earned.achievements[azazelUnlock] |= guest.seatMask;
+    const PersonalCompletion normal{guest.seatMask, normalBits, bitCounters, characterUnlocks};
+    auto awarded = mergeProgress({}, common, current, normal);
+    require(awarded.counters[azazelMark] == 1 && awarded.achievements[azazelUnlock],
+            "Repeated normal victory inherited the host's difficulty or lost its unlock");
+    awarded = mergeProgress(awarded, common, current, guest);
+    require(awarded.counters[azazelMark] == 3 &&
+                mergeProgress(awarded, common, current, guest) == awarded,
+            "Repeated hard victory did not upgrade idempotently");
     Writer awards(Message::ending);
     awards.progress(current);
     require(awards.bytes.size() + 128 < maxMessageSize, "Progress awards exceed lifecycle budget");
@@ -1555,7 +1564,7 @@ void progression() {
     decoded.u8();
     require(decoded.progress() == current, "Earned progress did not survive transport");
     decoded.finish();
-    current.earned.achievements[0] = 2;
+    current.achievements[0] = 2;
     Writer invalid(Message::ending);
     invalid.progress(current);
     rejects(
@@ -1564,7 +1573,7 @@ void progression() {
             r.u8();
             r.progress();
         },
-        "Invalid earned achievement accepted");
+        "Invalid native achievement accepted");
 }
 
 Archive sample(unsigned players = 4) {
@@ -1594,6 +1603,11 @@ void archiveRoundTrip() {
             value.settings.difficulty = static_cast<std::uint8_t>(difficulty);
             if (players == 2)
                 value.settings.progress.reset();
+            else {
+                const auto seats = 1u | (1u << (players - 1));
+                value.settings.progress->earned.achievements[47] = seats;
+                value.settings.progress->earned.counters[104] = seats;
+            }
             const auto decoded = Archive::decode(value.encode());
             require(decoded.fingerprint == value.fingerprint &&
                         decoded.settings.seed == value.settings.seed &&
@@ -1856,39 +1870,51 @@ void roomOptionsAndMarks() {
     require(Archive::decode(archive.encode()).settings.rules.options == isaac::roomOptions::known,
             "Stored all-types selection did not drop unused teleporter types");
     archive.settings.rules.options = isaac::roomOptions::known;
-    // v3 omits options; v3/v4 omit awards. Old gather bits migrate once.
-    for (unsigned format : {3u, 4u, 5u}) {
-        for (const auto legacyOptions : {8u, 16u, 24u, 31u}) {
+    for (unsigned format = 3; format <= 8; ++format) {
+        auto saved = sample(format == 8 ? 8 : 2);
+        // Historical reward flags and difficulties have no seat attribution.
+        auto progress = saved.settings.progress;
+        progress->earned.achievements[47] = 1;
+        progress->earned.counters[104] = 3;
+        for (const auto options : {8u, 16u, 24u, 31u}) {
+            const auto groups = isaac::roomOptions::migrateLegacy(options);
             Writer legacy(Message::snapshot);
             legacy.string("IsaacLAN/save/" + std::to_string(format));
-            legacy.string(archive.fingerprint);
-            legacy.string(archive.settings.seed);
-            legacy.u8(archive.settings.difficulty);
-            legacy.u16(0);
-            legacy.u16(0);
-            legacy.u16(65535);
-            legacy.u8(255);
-            legacy.u8(0);
-            if (format != 3)
-                legacy.u32(legacyOptions);
-            for (unsigned i = 0; i < Archive::legacyCharacters; ++i)
-                legacy.u16(archive.settings.characters[i]);
-            legacy.progress(archive.settings.progress, format == 5);
-            legacy.u8(archive.locations.size());
-            for (const auto& p : archive.locations) {
+            legacy.string(saved.fingerprint);
+            legacy.string(saved.settings.seed);
+            legacy.u8(saved.settings.difficulty);
+            legacy.u16(saved.settings.rules.id);
+            legacy.u16(saved.settings.rules.version);
+            legacy.u16(saved.settings.rules.character);
+            legacy.u8(saved.settings.rules.difficulty);
+            legacy.u8(saved.settings.rules.transient);
+            if (format >= 6)
+                legacy.u64(groups);
+            else if (format >= 4)
+                legacy.u32(options);
+            if (format >= 7)
+                legacy.u64(saved.settings.rules.contract);
+            if (format == 8)
+                legacy.u8(saved.locations.size());
+            const unsigned count = format == 8 ? saved.locations.size() : Archive::legacyCharacters;
+            for (unsigned i = 0; i < count; ++i)
+                legacy.u16(saved.settings.characters[i]);
+            legacy.progress(progress, format >= 5);
+            legacy.u8(saved.locations.size());
+            for (const auto& p : saved.locations) {
                 legacy.u32(p.dimension);
                 legacy.u32(p.index);
                 legacy.u32(std::bit_cast<std::uint32_t>(p.x));
                 legacy.u32(std::bit_cast<std::uint32_t>(p.y));
             }
-            legacy.blob(archive.game);
+            legacy.blob(saved.game);
             legacy.u64(snapshotHash(legacy.bytes));
             const auto old = Archive::decode(legacy.bytes);
-            require(old.settings.rules.options ==
-                            (format == 3 ? 0 : isaac::roomOptions::migrateLegacy(legacyOptions)) &&
-                        old.settings.progress == archive.settings.progress &&
-                        old.game == archive.game,
-                    "Previous save format lost progress or room options");
+            require(old.settings.rules.options == (format == 3 ? 0 : groups) &&
+                        old.settings.progress == saved.settings.progress &&
+                        old.settings.characters == saved.settings.characters &&
+                        old.game == saved.game,
+                    "Legacy save lost state or granted unattributed team awards");
         }
     }
     archive.settings.rules.options = isaac::roomOptions::legacyAllRoomGather;
@@ -1921,7 +1947,7 @@ void archiveIntegrity() {
     checksum.u64(snapshotHash(corrupt));
     rejects([&] { Archive::decode(checksum.bytes); }, "Invalid saved message type accepted");
     corrupt = bytes;
-    corrupt[17] = '9';
+    corrupt[17] = '?';
     corrupt.resize(corrupt.size() - 8);
     checksum.bytes = corrupt;
     checksum.u64(snapshotHash(corrupt));

@@ -23,11 +23,10 @@ __attribute__((used, force_align_arg_pointer)) void __cdecl isaac_lan_repentance
     std::uintptr_t* registers) noexcept {
     // Native RecordPlayerCompletion has already excluded ghosts, dependent
     // bodies and duplicate twins, and selected EBX's descriptor in ECX.
-    enum Register : unsigned { game = 0, event = 1, character = 4, continuation = 9 };
+    using namespace native_branch;
     registers[continuation] = reinterpret_cast<std::uintptr_t>(originalRecordCompletion);
-    const auto difficulty =
-        *reinterpret_cast<const unsigned*>(registers[game] + layout::game::difficulty);
-    observeCompletion(registers[event], registers[character], difficulty);
+    auto* frame = reinterpret_cast<const unsigned*>(registers[ebp]);
+    observeCompletion(registers[esi], registers[ebx], frame[layout::completionFrame::rosterIndex]);
 }
 __attribute__((naked)) void isaac_lan_repentance_completion() {
     __asm__ __volatile__(ISAAC_LAN_NATIVE_BRANCH_SAVE
@@ -102,6 +101,9 @@ constinit const Bindings bindings{
     .heldRestart = backend::fadeAction::heldRestart,
     .persistProgress = persistProgress,
     .completionDefinitions = backend::globals::completionDefinitions,
+    .playerRoster = layout::game::players,
+    .playerController = layout::player::controller,
+    .difficulty = layout::game::difficulty,
     .progressTryUnlock = backend::entry::progressTryUnlock,
     .progressIncreaseCounter = backend::entry::progressIncreaseCounter,
 };

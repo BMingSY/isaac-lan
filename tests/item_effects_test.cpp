@@ -343,53 +343,6 @@ void startingRewards() {
     items::grantStartingRewards(f.player.data(), 2);
     require(grants.empty(), "A solo start retained a LAN reward plan");
 }
-unsigned completionCalls = 0;
-std::vector<std::array<unsigned, 3>> completionAwards;
-void __stdcall completionFixture(unsigned, unsigned, unsigned) {
-    ++completionCalls;
-}
-void completionObserver(unsigned counter, unsigned bits, unsigned achievement) {
-    require(completionCalls > completionAwards.size(), "Award observed before native completion");
-    completionAwards.push_back({counter, bits, achievement});
-}
-void repeatedCompletionAwards() {
-    namespace session = isaac::engine::session;
-    Fixture f;
-    session::image = reinterpret_cast<Address>(f.image);
-    *reinterpret_cast<Address*>(f.image + native::globals::manager) =
-        reinterpret_cast<Address>(f.manager.data());
-    auto records = reinterpret_cast<isaac::engine::native_completion::CharacterAwards*>(
-        f.image + native::globals::completionDefinitions);
-    records[0][0] = {27, 99};
-    records[0][2] = {41, 33};
-    isaac::engine::native_session::originalRecordCompletion = completionFixture;
-    session::callbacks.completionAward = completionObserver;
-    completionCalls = 0;
-    completionAwards.clear();
-    for (unsigned i = 0; i < 32; ++i) {
-        isaac::engine::native_session::recordCompletion(0, 0, 0);
-        isaac::engine::native_session::recordCompletion(0, 0, 1);
-        isaac::engine::native_session::recordCompletion(2, 0, 0);
-        isaac::engine::native_session::recordCompletion(2, 0, 1);
-    }
-    require(completionCalls == 128 && completionAwards.size() == 128 &&
-                completionAwards[0] == std::array<unsigned, 3>{27, 1, 0} &&
-                completionAwards[1] == std::array<unsigned, 3>{27, 3, 99} &&
-                completionAwards[2] == std::array<unsigned, 3>{41, 1, 33} &&
-                completionAwards[3] == std::array<unsigned, 3>{41, 3, 33},
-            "Repeated completion lost its native descriptor or difficulty");
-    {
-        session::ProgressReadOnlyScope scope;
-        isaac::engine::native_session::recordCompletion(2, 0, 1);
-    }
-    isaac::engine::native_session::recordCompletion(15, 0, 0);
-    isaac::engine::native_session::recordCompletion(0, 41, 0);
-    require(completionAwards.size() == 128 && completionCalls == 131,
-            "Read-only replica or invalid descriptor earned a completion award");
-    session::callbacks.completionAward = nullptr;
-    isaac::engine::native_session::originalRecordCompletion = nullptr;
-    session::image = 0;
-}
 std::vector<unsigned> committedUnlocks;
 bool __attribute__((thiscall)) unlockFixture(void* receiver, unsigned id) {
     namespace session = isaac::engine::session;
@@ -716,7 +669,6 @@ int main(int argc, char** argv) {
                      {"revival-room", revivalRoom},
                      {"cursed-mist", cursedMistQueryABI},
                      {"pending-reward-persistence", pendingRewardPersistence},
-                     {"repeated-completion-awards", repeatedCompletionAwards},
                      {"personal-progress-commit", personalProgressCommit},
                      {"local-pickup-preview", localPickupPreview}});
 }

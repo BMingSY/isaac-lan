@@ -1,6 +1,7 @@
 #pragma once
 #include "runtime/session_archive.h"
 #include "runtime/pending_archive.h"
+#include "runtime/progression.h"
 #include <optional>
 #include <chrono>
 #include <utility>
@@ -48,5 +49,6 @@ struct SavedRun {
     std::optional<lan::Archive> exitingArchive, resumingArchive;
     std::optional<lan::Progress> localProgress, commonProgress;
     lan::ProgressAwards earnedProgress;
+    lan::PersonalCompletion personalCompletion;
 };
 } // namespace isaac::runtime

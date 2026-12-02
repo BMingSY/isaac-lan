@@ -16,9 +16,7 @@ struct Archive {
         Writer w(Message::snapshot);
         if (locations.size() < 2 || locations.size() > maxPlayers)
             throw std::runtime_error("Invalid saved player count");
-        const bool expanded = locations.size() > legacyCharacters;
-        w.string(expanded ? "IsaacLAN/save/8"
-                          : (settings.rules.contract ? "IsaacLAN/save/7" : "IsaacLAN/save/6"));
+        w.string("IsaacLAN/save/9");
         w.string(fingerprint);
         w.string(settings.seed);
         w.u8(settings.difficulty);
@@ -28,12 +26,9 @@ struct Archive {
         w.u8(settings.rules.difficulty);
         w.u8(settings.rules.transient);
         w.u64(settings.rules.options);
-        if (expanded || settings.rules.contract)
-            w.u64(settings.rules.contract);
-        if (expanded)
-            w.u8(static_cast<std::uint8_t>(locations.size()));
-        const auto characterCount = expanded ? locations.size() : legacyCharacters;
-        for (unsigned i = 0; i < characterCount; ++i)
+        w.u64(settings.rules.contract);
+        w.u8(static_cast<std::uint8_t>(locations.size()));
+        for (unsigned i = 0; i < std::max<std::size_t>(legacyCharacters, locations.size()); ++i)
             w.u16(settings.characters[i]);
         w.progress(settings.progress);
         w.u8(static_cast<std::uint8_t>(locations.size()));
@@ -63,7 +58,8 @@ struct Archive {
         const auto format = r.string();
         if (format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4" &&
             format != "IsaacLAN/save/5" && format != "IsaacLAN/save/6" &&
-            format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8")
+            format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8" &&
+            format != "IsaacLAN/save/9")
             throw std::runtime_error("Unsupported saved session");
         Archive out;
         out.fingerprint = r.string();
@@ -75,7 +71,8 @@ struct Archive {
         out.settings.rules.difficulty = r.u8();
         const auto transient = r.u8();
         out.settings.rules.transient = transient != 0;
-        const bool expanded = format == "IsaacLAN/save/8";
+        const bool personalAwards = format == "IsaacLAN/save/9";
+        const bool expanded = format == "IsaacLAN/save/8" || personalAwards;
         if (format == "IsaacLAN/save/6" || format == "IsaacLAN/save/7" || expanded)
             out.settings.rules.options = roomOptions::normalize(r.u64());
         else if (format != "IsaacLAN/save/3")
@@ -86,12 +83,21 @@ struct Archive {
             !roomOptions::valid(out.settings.rules.options))
             throw std::runtime_error("Invalid saved run rules");
         const unsigned characterCount = expanded ? r.u8() : legacyCharacters;
-        if (expanded && (characterCount <= legacyCharacters || characterCount > maxPlayers))
+        if (expanded && (characterCount < (personalAwards ? 2u : legacyCharacters + 1) ||
+                         characterCount > maxPlayers))
             throw std::runtime_error("Invalid saved player count");
-        for (unsigned i = 0; i < characterCount; ++i)
+        for (unsigned i = 0; i < std::max(legacyCharacters, characterCount); ++i)
             out.settings.characters[i] = r.u16();
         out.settings.progress =
             r.progress(format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4");
+        // Legacy team awards have no owner. Their native progress is the saved
+        // baseline; replaying those receipts would award another seat on resume.
+        if (!personalAwards && out.settings.progress) {
+            if (std::ranges::any_of(out.settings.progress->earned.achievements,
+                                    [](auto flag) { return flag > 1; }))
+                throw std::runtime_error("Invalid legacy earned achievement flag");
+            out.settings.progress->earned = {};
+        }
         const auto players = r.u8();
         if (players < 2 || players > characterCount || (expanded && players != characterCount) ||
             out.settings.seed.size() != 8 || out.settings.difficulty > 3)
