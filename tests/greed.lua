@@ -118,7 +118,7 @@ local function environment(difficulty)
             return "layout"
         end,
         room_backdrop = function(value)
-            return value == 1
+            return value == nil and 1 or value == 1
         end,
         room_rails = function()
             return string.rep("\255", 448)

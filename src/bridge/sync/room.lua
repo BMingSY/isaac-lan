@@ -103,7 +103,7 @@ return function(fields)
                 if same and #grids == #previous then
                     grids = previous
                 end
-                local current, backdrop = room:GetWaterCurrent(), room:GetBackdropType()
+                local current, backdrop = room:GetWaterCurrent(), assert(native.room_backdrop())
                 value = {
                     [Room.clear] = room:IsClear(),
                     [Room.frame] = room:GetFrameCount(),

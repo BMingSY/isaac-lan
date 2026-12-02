@@ -19,6 +19,7 @@ struct lua_State {
     std::array<std::size_t, 3> sizes{8, 8, 8};
     std::array<bool, 3> missing{};
     std::string input, output;
+    std::array<double, 2> offset{-32.5, 17.25};
     std::vector<std::array<std::uintptr_t, 2>> borrowed;
     unsigned metatables = 0, elements = 0, tableSize = 0;
     bool success = false;
@@ -54,7 +55,7 @@ void __attribute__((fastcall)) nativePrepare(void* entity, void*) {
     ++prepares;
 }
 void __attribute__((fastcall)) nativeRender(void* familiar, void*, const float* offset, int part) {
-    require(offset && offset[0] == 0 && offset[1] == 0 && part == 0,
+    require(offset && offset[0] == -32.5f && offset[1] == 17.25f && part == 0,
             "Tether render changed its native arguments");
     const auto data = reinterpret_cast<void*>(field<Address>(familiar, extraOffset));
     require(data && field<Address>(data, 0) == visuals::image + tetherVtable,
@@ -78,12 +79,13 @@ void __attribute__((fastcall)) nativeRender(void* familiar, void*, const float* 
 }
 void configureLua() {
     visuals::lua.getTop = [](lua_State* L) { return L->top; };
+    visuals::lua.checkNumber = [](lua_State* L, int n) { return L->offset.at(n - 4); };
     visuals::lua.toUserdata = [](lua_State* L, int n) -> void* {
         return L->missing.at(n) ? nullptr : L->wrappers.at(n).data();
     };
     visuals::lua.rawLength = [](lua_State* L, int n) { return L->sizes.at(n); };
     visuals::lua.checkString = [](lua_State* L, int n, std::size_t* size) {
-        require(n == L->top, "Native visual payload used the wrong Lua argument");
+        require(n == (L->top == 5 ? 3 : 2), "Native visual payload used the wrong Lua argument");
         *size = L->input.size();
         return L->input.c_str();
     };
@@ -137,7 +139,7 @@ lua_State tetherCapture(void* familiar) {
 }
 lua_State drawTether(void* familiar, const std::string& bytes, std::size_t wrapperSize = 0x11c) {
     auto L = argument(familiar);
-    L.top = 3;
+    L.top = 5;
     L.wrappers[2] = {0x12345678, address(expectedSprite.data())};
     L.sizes[2] = wrapperSize;
     L.input = bytes;
@@ -271,10 +273,16 @@ int main() {
         require(!drawTether(familiar.data(), ropeBytes, 4).success,
                 "Invalid rope wrapper accepted");
         auto nullSprite = argument(familiar.data());
-        nullSprite.top = 3;
+        nullSprite.top = 5;
         nullSprite.input = ropeBytes;
         visuals::renderTether(&nullSprite);
         require(!nullSprite.success && renders == completed, "Null rope Sprite reached memcpy");
+        auto invalidOffset = drawTether(familiar.data(), hexBytes("0000"));
+        invalidOffset.offset[1] = std::numeric_limits<double>::infinity();
+        invalidOffset.input = ropeBytes;
+        visuals::renderTether(&invalidOffset);
+        require(!invalidOffset.success && renders == completed,
+                "Non-finite camera offset reached render");
         replica = false;
         require(!drawTether(familiar.data(), ropeBytes).success && renders == completed,
                 "Authority used replica tether rendering");
@@ -302,7 +310,7 @@ int main() {
         require(tetherCapture(familiar.data()).output == hexBytes("0000"),
                 "Unallocated empty native tether was rejected");
         tether = nativeTether;
-        const std::array<float, 2> offset{};
+        const std::array<float, 2> offset{-32.5f, 17.25f};
         const auto renderAbi =
             native_fixture::call(image + renderEntry, familiar.data(), {address(offset.data()), 0});
         require(renderAbi.balanced && renderAbi.preserved, "Tether render violated thiscall ABI");

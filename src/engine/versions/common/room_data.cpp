@@ -140,15 +140,27 @@ int roomFloorSprite(lua_State* L) {
     return 1;
 }
 int roomBackdrop(lua_State* L) {
-    const auto id = lua.checkInteger(L, 1);
     const auto room = context.loadedRoom();
-    const bool valid = runtime::replica() && room && id >= 0 && id < bindings.room.backdropCount;
-    if (valid) {
-        const auto backdrop = room + bindings.room.backdrop;
-        if (at<unsigned>(backdrop, bindings.room.backdropType) != static_cast<unsigned>(id)) {
-            using Init = void(__attribute__((thiscall))*)(void*, unsigned, bool);
-            engine<Init>(bindings.backdropInit)(reinterpret_cast<void*>(backdrop), id, true);
-        }
+    if (!room) {
+        lua.pushBoolean(L, false);
+        return 1;
+    }
+    const auto backdrop = room + bindings.room.backdrop;
+    const auto current = at<unsigned>(backdrop, bindings.room.backdropType);
+    if (lua.getTop(L) == 0) {
+        // Lua extensions can report the last backdrop initialized anywhere in the process.
+        // Each loaded room owns its native backdrop, including a custom skin's base type.
+        if (current < bindings.room.backdropCount)
+            lua.pushInteger(L, current);
+        else
+            lua.pushBoolean(L, false);
+        return 1;
+    }
+    const auto id = lua.checkInteger(L, 1);
+    const bool valid = runtime::replica() && id >= 0 && id < bindings.room.backdropCount;
+    if (valid && current != static_cast<unsigned>(id)) {
+        using Init = void(__attribute__((thiscall))*)(void*, unsigned, bool);
+        engine<Init>(bindings.backdropInit)(reinterpret_cast<void*>(backdrop), id, true);
     }
     lua.pushBoolean(L, valid);
     return 1;

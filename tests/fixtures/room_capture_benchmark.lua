@@ -83,6 +83,7 @@ local native = {
     door_sprite = identity,
     music_state = empty,
     room_layout = empty,
+    room_backdrop = zero,
     room_rails = empty,
 }
 local static = {

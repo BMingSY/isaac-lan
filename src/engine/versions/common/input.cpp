@@ -247,15 +247,19 @@ bool __attribute__((fastcall)) query(void* manager, void*, int controller, void*
             *source = controller;
         return pressed;
     }
-    // Map is a local interface action, including queries during Game::Controls
-    // and Mod updates. Presentation callbacks consume this machine's controls
-    // even when a Mod still caches another actor's controller index.
-    if (enabled && action && (*action == 13 || viewSlot >= 0) &&
-        (kind == binding.value || kind == binding.pressed || kind == binding.triggered))
-        return originalQuery(manager, -1, callback, action, result, source);
-    if (!enabled || controller > engine::player_seats::nativeGamepads ||
-        controller > accepted.players || !action || *action < 0 ||
+    if (!enabled || !action ||
         (kind != binding.value && kind != binding.pressed && kind != binding.triggered))
+        return originalQuery(manager, controller, callback, action, result, source);
+    // UI actions and unassigned devices follow the local view. Mods also poll
+    // explicit players' gameplay buttons from render and global update callbacks.
+    const bool playerDevice = controller > 0 &&
+                              controller <= engine::player_seats::nativeGamepads &&
+                              controller <= accepted.players;
+    if (*action == input::action::map ||
+        (viewSlot >= 0 &&
+         (!playerDevice || *action < input::action::moveLeft || *action > input::action::drop)))
+        return originalQuery(manager, -1, callback, action, result, source);
+    if ((controller > 0 && !playerDevice) || *action < 0)
         return originalQuery(manager, controller, callback, action, result, source);
     int owner = controller;
     if (controller > 0 && !engine::player_seats::additional.empty()) {
@@ -263,6 +267,8 @@ bool __attribute__((fastcall)) query(void* manager, void*, int controller, void*
             actor && at<int>(actor, binding.mouse.controller) == controller)
             owner = engine::player_seats::owner(actor, controller);
     }
+    if (viewSlot >= 0 && owner == viewSlot + 1)
+        return originalQuery(manager, -1, callback, action, result, source);
     const auto slot = owner < 1 ? pauseOwner : static_cast<unsigned>(owner - 1);
     if (slot >= accepted.players) {
         if (kind == binding.value && result)

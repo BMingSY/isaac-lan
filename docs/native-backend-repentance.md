@@ -56,7 +56,7 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 ## 房间描述符与地图缓存
 
-原版背景对象位于 `Room+0x1d34`，编号范围 0 至 60，类型位于对象 `+0x150`，地面 Sprite 位于 `+0x3c`。已加载的客机房间切换背景时使用 `Backdrop::Init`（RVA `0x4987a0`）。Boss Rush 的 Ambush 位于 `Game+0x1c31b8`，波次字段布局与[共享房间数据契约](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#房间描述符与地图缓存)一致，原版 HUD 沿用游戏自身的显示。
+原版背景对象位于 `Room+0x1d34`，编号范围 0 至 60，类型位于对象 `+0x150`，地面 Sprite 位于 `+0x3c`。`room_backdrop()` 从当前已加载的房间对象读取该编号。客机恢复的编号发生变化时使用 `Backdrop::Init`（RVA `0x4987a0`）。Boss Rush 的 Ambush 位于 `Game+0x1c31b8`，波次字段布局与[共享房间数据契约](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#房间描述符与地图缓存)一致，原版 HUD 沿用游戏自身的显示。
 
 [楼层转场 Lua 绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/stage_transition_binding.h)修正原生注册的参数数量：`Game::StartStageTransition`（RVA `0x2d0aa0`）实际使用 thiscall 接收 bool、int、Player 指针并清栈十二字节，原绑定 `0x453660` 只压入两个参数。适配复用 `0x4536e0` 的三参数原生包装和闭包自身的方法指针；省略第四个 Lua 值时补 nil，显式玩家及额外参数保持不变。Hook 不持有 Lua 状态或角色，安装失败清理自身资源，状态重建后仍读取新闭包。
 
@@ -123,7 +123,7 @@ TNT 更新入口为 `0x2ee310`，以 ECX 接收网格、无栈参数，受启动
 | 绳索绘制 | RVA `0x26810`，`thiscall void(Familiar*, Vector*, int part)`，清栈 8 字节；只借用点、Sprite 和当前房间绘制参数 |
 | Needle 图层准备 | RVA `0x13c430`，`thiscall void(NPC*)`，无栈参数；原生 NPC 渲染在绘制该类型前调用，不推进 AI |
 
-身体组件写入只提交完整验证后的四个图层 ID，其余 Sprite、纹理及动画资源仍由游戏持有。绳索原生 deque 每块一个 XYZ 点，快照按环绕索引采集；空、替换或移除组件按本次调用重新判断。绘制只建立调用内的只读容器视图，临时组件指针在返回和 C++ 异常时恢复，浅复制的 Sprite 不进入原生析构，不转移资源或实体所有权。原生入口接受正常房间上下文；组件不能脱离房间视角单独执行真实绘制。
+身体组件写入只提交完整验证后的四个图层 ID，其余 Sprite、纹理及动画资源仍由游戏持有。绳索原生 deque 每块一个 XYZ 点，快照按环绕索引采集；空、替换或移除组件按本次调用重新判断。绘制只建立调用内的只读容器视图，临时组件指针在返回和 C++ 异常时恢复，浅复制的 Sprite 不进入原生析构，不转移资源或实体所有权。客机在对应跟班的房间绘制回调中调用原生入口，传入本次回调的屏幕偏移。
 
 ## 原生实体引用
 

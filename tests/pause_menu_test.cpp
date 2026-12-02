@@ -694,6 +694,7 @@ void nestedInputScopes() {
                     input::pauseIntent == menu::Intent::none,
                 "Pause scope did not restore its containing presentation scope");
         f.clearPhysical();
+        f.queryController = -1;
         require(!f.query(0), "Presentation scope stopped using raw local input");
         f.onlyLocalQueries();
     }

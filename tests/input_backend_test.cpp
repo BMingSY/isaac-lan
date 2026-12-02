@@ -266,6 +266,7 @@ void routing() {
     frame.inputs[1].values[input::action::moveLeft] = 32768;
     frame.inputs[1].values[input::action::shootUp] = 65535;
     frame.inputs[1].triggered = 1u << input::action::item;
+    frame.inputs[1].values[input::action::drop] = 65535;
     frame.inputs[2].values[input::action::moveLeft] = 65535;
     input::apply(frame);
     const auto before = physicalCalls;
@@ -282,9 +283,20 @@ void routing() {
             "Menu direction composition or disconnected-peer suppression failed");
     {
         input::ViewScope local(1);
-        require(read(3, input::action::moveLeft, backend::entry::inputValue, &source) == 0.25f &&
+        require(read(2, input::action::moveLeft, backend::entry::inputValue, &source) == 0.25f &&
                     source == 102,
-                "Local UI must use physical controls even for another actor");
+                "The local player lost physical view input");
+        require(read(3, input::action::moveLeft, backend::entry::inputValue) == 0 &&
+                    read(3, input::action::menuConfirm, backend::entry::inputTriggered) == 1,
+                "Disconnected player received movement or blocked the local menu");
+    }
+    {
+        input::ViewScope host(0);
+        require(read(2, input::action::drop, backend::entry::inputPressed, &source) == 1 &&
+                    source == 2 &&
+                    read(2, input::action::item, backend::entry::inputTriggered) == 1 &&
+                    read(1, input::action::drop, backend::entry::inputPressed) == 0,
+                "A render callback polling each player lost the guest's held button or edge");
     }
     lan::InputFrame preview;
     preview.values[input::action::moveLeft] = 65535;

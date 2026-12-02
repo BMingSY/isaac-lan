@@ -17,6 +17,11 @@ callback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
         handle:Close()
     end
 end)
+callback(ModCallbacks.MC_POST_FAMILIAR_RENDER, function(_, familiar, offset)
+    if _IsaacLanState then
+        _IsaacLanState.renderTether(familiar, offset)
+    end
+end)
 callback(ModCallbacks.MC_POST_RENDER, function()
     if _IsaacLanState then
         _IsaacLanState.render()
