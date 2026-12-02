@@ -30,6 +30,7 @@ return function(root, native, modules)
     ModCallbacks.MC_USE_ITEM = ModCallbacks.MC_USE_ITEM or 12
     ModCallbacks.MC_PRE_USE_ITEM = ModCallbacks.MC_PRE_USE_ITEM or 13
     ModCallbacks.MC_POST_PEFFECT_UPDATE = ModCallbacks.MC_POST_PEFFECT_UPDATE or 14
+    ModCallbacks.MC_POST_FAMILIAR_RENDER = ModCallbacks.MC_POST_FAMILIAR_RENDER or 25
     ModCallbacks.MC_POST_PLAYER_RENDER = ModCallbacks.MC_POST_PLAYER_RENDER or 1100
     ModCallbacks.MC_POST_NPC_RENDER = ModCallbacks.MC_POST_NPC_RENDER or 1101
     native.net_room_options = function()
