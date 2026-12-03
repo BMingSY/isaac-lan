@@ -223,6 +223,7 @@ return function(fields)
                     deals = deps.deals.capture(),
                     pills = deps.pills.capture(),
                     glitched = deps.glitched.capture(),
+                    modStates = deps.modStates and deps.modStates() or false,
                     challenge = deps.challenge and deps.challenge() or false,
                 }
                 -- Memoize only immutable tuples; per-peer event queues still drain

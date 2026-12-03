@@ -40,6 +40,11 @@ local function stateEnvironment()
             ["sync/combat_events"] = dofile(root .. "/src/bridge/sync/combat_events.lua"),
             ["sync/combat_state"] = dofile(root .. "/src/bridge/sync/combat_state.lua"),
             ["api/public"] = {
+                states = {
+                    capture = function()
+                        return false
+                    end,
+                },
                 effects = {
                     forPeer = function()
                         return 0

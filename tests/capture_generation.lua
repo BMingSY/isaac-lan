@@ -268,6 +268,10 @@ assert(#specialView.map == 2 and specialView.map[2][Map.index] == -4)
 assert(specialView.map[2][Map.layout] and specialView.map[2][Map.dimension] == 0)
 positions["0"], positions["1"] = { index = 84, dimension = 0 }, { index = 84, dimension = 0 }
 assert(#view(2, 13).map == 1, "Unoccupied special-room metadata leaked into a new capture")
+deps.modStates = function()
+    count("modStates")
+    return { { "fixture:resource", 1, "run", { { "", tostring(revision) } } } }
+end
 deps.challenge = function()
     count("challenge")
     return { 1003, 1, { revision } }
@@ -283,6 +287,11 @@ deps.projectMap = function(map, slot)
 end
 capture = factory(deps)
 local own, peer = view(0, 12), view(1, 12)
+assert(
+    calls.modStates == 1
+        and own.modStates[1][4][1][2] == tostring(revision)
+        and peer.modStates[1][4][1][2] == tostring(revision)
+)
 assert(calls.challenge == 1 and own.challenge[1] == 1003 and peer.challenge[3][1] == revision)
 assert(own.map[1][Map.display] == 7 and peer.map[1][Map.display] == 0)
 assert(own.map[1][Map.visited] == 1 and peer.map[1][Map.visited] == 0)

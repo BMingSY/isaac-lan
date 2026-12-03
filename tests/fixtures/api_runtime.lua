@@ -153,6 +153,7 @@ return function(root)
             "api/challenges",
             "api/effect_sync",
             "api/codec",
+            "api/state",
             "api/lifecycle",
             "api/actions",
             "api/hud_players",

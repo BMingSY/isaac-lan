@@ -4,7 +4,7 @@ return function(fields, project, expand)
     local Actor, Room, Entity, Inventory =
         fields.actor, fields.room, fields.entity, fields.inventory
     local Location, HOST_SLOT = fields.location, 0
-    local shared = { "map", "progress", "curses", "deals", "pills", "glitched" }
+    local shared = { "map", "progress", "curses", "deals", "pills", "glitched", "modStates" }
     local inventoryFields = { Inventory.items, Inventory.trinkets, Inventory.smeltedTrinkets }
     local roomFields = { Room.layout, Room.rails, Room.crawlspace }
     local function copy(value)
@@ -167,6 +167,9 @@ return function(fields, project, expand)
         local realtime, sharedValues, actors, room = copy(view), {}, {}, {}
         for index, name in ipairs(shared) do
             sharedValues[index], realtime[name] = view[name], false
+        end
+        if memo then
+            share(memo, view.modStates)
         end
         realtime.actors = {}
         for index, actor in ipairs(view.actors) do

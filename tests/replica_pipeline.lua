@@ -324,6 +324,7 @@ local function packet(tick, nextEpoch)
         deals = { 0.5, 0.25 },
         pills = "pills",
         glitched = "definitions",
+        modStates = { { "fixture:count", 1, "run", { { "", tostring(tick) } } } },
     }))
 end
 local expected =
@@ -332,14 +333,16 @@ assert(
     not replica.apply(packet(1), 1, 0, true) and #trace == 0,
     "Initial view escaped the full update boundary"
 )
-assert(replica.apply(packet(1), 1, 0))
+local committed, modStates = replica.apply(packet(1), 1, 0)
+assert(committed and modStates[1][4][1][2] == "1")
 assert(decodes == 1, "Deferred view was decoded twice")
 assert(refreshItems, "First inventory was not reconciled")
 assert(table.concat(trace, ",") == expected)
 local tick, actors, motion = replica.present("", 0)
 assert(tick == 1 and #actors == 1 and motion[123], "Room entry lost the arriving actor")
 trace = {}
-assert(replica.apply(packet(1), 1, 0))
+committed, modStates = replica.apply(packet(1), 1, 0)
+assert(committed and modStates[1][4][1][2] == "1")
 assert(not refreshItems, "Unchanged inventory was reconciled again")
 assert(table.concat(trace, ",") == expected:gsub("motion%-reset,", ""))
 trace = {}

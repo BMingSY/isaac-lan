@@ -199,6 +199,11 @@ local function environment()
     local modules = {
         ["core/party"] = dofile(root .. "/src/bridge/core/party.lua"),
         ["api/public"] = {
+            states = {
+                capture = function()
+                    return false
+                end,
+            },
             effects = {
                 forPeer = function()
                     return 0

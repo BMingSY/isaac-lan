@@ -1,6 +1,6 @@
 # 第三方 Mod 接入
 
-Isaac LAN API 2 提供本机视图、逐帧本机 UI、主机动作和生命周期通知。使用同一个 SDK，可以同时支持单机与 LAN；无需直接访问 `_IsaacLan` 或判断主客机分支。API 由 DLL 在第三方 Mod 初始化前发布。
+Isaac LAN API 2 提供本机视图、逐帧本机 UI、主机动作、Mod 状态同步和生命周期通知。使用同一个 SDK，可以同时支持单机与 LAN；无需直接访问 `_IsaacLan` 或判断主客机分支。API 由 DLL 在第三方 Mod 初始化前发布。
 
 ## 快速开始
 
@@ -18,6 +18,7 @@ local lan = include("isaac_lan").attach(mod, "author.my-mod")
 | 属性面板、地图、说明等本机 UI | `lan:OnLocalRender(fn)`，回调中读取 `view.players` |
 | 隐藏或自绘心格、主动道具、饰品、口袋栏和联机延迟，读取整队库存与资源 | `lan:HideHUD(...)`、`lan:OnHUDRender(...)`、`lan:GetHUDPlayers()`，见[联机 HUD 与大厅设置](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#联机-hud-与大厅设置) |
 | 在本机联机大厅提供切换选项 | `lan:RegisterMenuSetting(definition)` |
+| 同步整局资源、角色计数或冷却等私有数据 | `lan:RegisterState(definition)`，见[状态同步示例](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#mod-状态同步) |
 | 判断回调角色是否属于本机 | `lan:IsLocalPlayer(player)` |
 | 从 UI 发起修改世界的操作 | `lan:Action(name, definition)`，再 `action:Request(...)` |
 | 依赖房间里某种特效的每一个实例 | `lan:RequireEffectSync(variant, subtype)`，省略子类型可保留该变体全部实例，见[特效声明](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#房间特效) |
@@ -80,6 +81,6 @@ python tools/export_mod_example.py /tmp/isaac_lan_api_example
 
 纯本机 UI 只需使用者安装；Stats+ 与 EID 不要求主机安装对应 UI。GoodTrip 的主机动作由 LAN 内置提供，地图 UI 仍可仅由使用者安装。新增物品、角色、实体、房间或资源，仍需各端安装相同内容。
 
-API 不自动复制 `GetData()`、任意自定义状态、源码、配置或资源，也不提供第三方预测事件通道。只在本机 UI 接口执行的代码不会成为主机玩法逻辑。当前内置兼容范围见[Mod 兼容清单](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-compatibility.md)。
+需要同步私有数据时，房主和需要读取的客机安装同一状态声明。适配包可以从上游保存管理器或角色的 `GetData()` 中选取整组字段，房主采集，客机替换本机镜像。同一组可覆盖使用这些数据的多个道具。源码、配置和资源仍由各端自行安装。当前内置兼容范围见[Mod 兼容清单](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-compatibility.md)。
 
 完整方法、身份、动作限制与清理约定见[API 2 参考](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md)。

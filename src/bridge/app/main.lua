@@ -499,7 +499,7 @@ feedback = _IsaacLanModules["diagnostics/feedback"]({
 })
 function _IsaacLanViewCommitted()
     challenge.view()
-    integration.commit()
+    integration.commit(_IsaacLanState.modStates)
 end
 function _IsaacLanActionStep()
     challenge.step()
