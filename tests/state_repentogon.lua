@@ -1,12 +1,14 @@
--- Both peers must run the Repentance build of REPENTOGON in this scenario.
+-- Both runtimes exercise the public state API. The REPENTOGON completion also requires its HUD callback.
 local native, config = assert(_IsaacLan), assert(_IsaacLanTest)
-assert(_VERSION == "Lua 5.4" and REPENTOGON, "Expected the active REPENTOGON Lua runtime")
 local phase = native.net_phases()
 local observer = RegisterMod("Isaac LAN REPENTOGON integration fixture", 1)
 local hudFrames = 0
-observer:AddCallback(ModCallbacks.MC_POST_HUD_RENDER, function()
-    hudFrames = hudFrames + 1
-end)
+if REPENTOGON then
+    assert(_VERSION == "Lua 5.4", "Expected the REPENTOGON Lua runtime")
+    observer:AddCallback(ModCallbacks.MC_POST_HUD_RENDER, function()
+        hudFrames = hudFrames + 1
+    end)
+end
 local lan = IsaacLAN:Attach(observer, "fixture.repentogon")
 local resources = { coins = 2, temporary = true }
 local mirrored, bodies, receivedInitial = nil, {}, false
@@ -110,18 +112,19 @@ function _IsaacLanFrame()
         not finished
         and status.prepared
         and status.connected == 3
-        and hudFrames > 0
+        and (not REPENTOGON or hudFrames > 0)
         and advanceState(status)
     then
         assert(Game():GetNumPlayers() == 2)
         finished = true
         Isaac.DebugString(
-            "LAN_NETWORK REPENTOGON PASS verified="
-                .. status.verified
-                .. " hud="
-                .. hudFrames
-                .. " modState=split"
+            "LAN_NETWORK MOD STATE PASS " .. _VERSION .. " split verified=" .. status.verified
         )
+        if REPENTOGON then
+            Isaac.DebugString(
+                "LAN_NETWORK REPENTOGON PASS verified=" .. status.verified .. " hud=" .. hudFrames
+            )
+        end
     end
     return status
 end
