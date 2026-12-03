@@ -26,6 +26,7 @@
 | `OnHUDHearts(audience, draw)` | 等价于 `OnHUDRender("hearts", audience, draw)` |
 | `RegisterChatCommand(definition)` | 注册联机控制台的斜杠命令，返回撤销函数 |
 | `RegisterMenuSetting(definition)` | 在本机大厅的「Mod 设置」页登记选项，返回撤销函数 |
+| `RegisterState(definition)` | 同步整局或按角色身体划分的一组 Mod 数据，返回撤销函数 |
 | `On(event, fn)` | 订阅 LAN 生命周期，返回取消函数；无 LAN 时不产生事件 |
 | `RequireEffectSync(variant, subtype?)` | 完整同步匹配的房间特效，返回可重复调用的释放函数，见下文 |
 | `Action(name, definition?)` | 定义或取得动作对象，见下文 |
@@ -55,6 +56,39 @@
 | `SessionReady` | 第一份或重建后的第一份视图就绪 |
 
 事件在游戏主线程、完整状态应用和原生作用域恢复后、UI 绘制前执行，按表中顺序触发需要的事件。除 `StateReset` 外在本机只读视图中调用。事件参数为提交上下文副本；取角色用 `lan:View()`。不会补发订阅前的事件；`SessionReady` 可在同局多次发生。订阅报错只停用该订阅。`StateReset` 时不能用旧对象访问世界。
+
+## Mod 状态同步
+
+用 `lan:RegisterState(definition)` 声明客机需要读取的一组数据。房主在生成世界快照时调用 `capture(ctx)`，每代采集一次，多个客机共用结果。客机在世界和角色恢复后、`ViewUpdated` 前调用 `apply(value, ctx)`。适配包可以从上游 Mod 的数据访问函数一次读取整组资源，或从每个角色的 `GetData()` 中选取需要的字段。
+
+```lua
+local resourcesByPlayer = {}
+if lan.RegisterState then
+    lan:RegisterState({
+        id = "resources",
+        version = 1,
+        scope = "player",
+        capture = function(ctx)
+            return ctx.player:GetData().MyModResources
+        end,
+        apply = function(value, ctx)
+            resourcesByPlayer[ctx.playerId] = value
+        end,
+    })
+end
+```
+
+| 参数 | 契约 |
+| --- | --- |
+| `id`、`version` | `id` 在绑定命名空间内唯一，使用与命名空间相同的字符和长度限制。版本默认 1，范围 1–65535。两端的命名空间、ID、版本和作用域一致才会应用该组 |
+| `scope = "run"` | 全队共享一个值。上下文含 `runId`、`worldEpoch`、`tick` |
+| `scope = "player"` | 每个在线参与者的每个身体各有一个值。上下文另含 `ownerId`、稳定的 `playerId` 和当次的 `player`。房主在该身体所属房间内采集，分房后客机仍收到整队的值 |
+| `capture(ctx)` | 只读当前值。返回 `nil` 清除旧值，`false` 可作为数据传输。可返回上次使用过的表，嵌套字段的修改与删除也会被采集 |
+| `apply(value, ctx)` | 用完整值替换客机镜像。值相同的连续快照只应用一次，角色对象或类型被替换时会重新应用。清除时 `value` 为 `nil`，上下文保留原身份，省略 `player` |
+
+首份可用视图和重连后的视图带有当前完整状态。世界重建（包括沙漏回退）时先清理旧镜像，再读取房主在新世界中提供的值。房主 Mod 负责自己的存档和回退语义。撤销注册、关闭句柄、退出会话或身体离队也会清理对应的镜像。连续变化可能合并为最新值。拾取、消耗或发奖等一次性操作由房主执行，客机用镜像驱动显示和查询。
+
+每个 Lua 环境最多登记 32 组。每组一次采集的全部身体编码合计最多 16 KiB。单个值支持布尔、有限数值、字符串、从 1 开始的连续数组、纯字符串键表。字符串最多 8192 字节，键最多 64 字节，每个值最多 1024 个表项、嵌套深度 8。实体可转换为稳定标识；函数、带元表或循环引用的表无法编码。采集、编码或应用出错会记录日志并停用该端的该组。撤销函数可重复调用。单机 SDK 接受注册，回调只在 LAN 对局中运行；兼容较早的 API 2 构建可像示例一样探测方法。
 
 ## 联机控制台命令
 

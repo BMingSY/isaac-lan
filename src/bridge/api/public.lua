@@ -42,7 +42,11 @@ function bridge.withView(fn)
     end
     return table.unpack(result, 1, result.n)
 end
+local function bodyId(actor)
+    return "p" .. actor.owner .. ":" .. actor.role
+end
 bridge.challenges = modules["api/challenges"](native, modules["api/codec"])
+bridge.states = modules["api/state"](native, modules["api/codec"], bridge.log, bodyId)
 bridge.lifecycle = modules["api/lifecycle"](bridge)
 bridge.effects = modules["api/effect_sync"](modules["sync/effect_classes"], EffectVariant)
 bridge.actions = modules["api/actions"](bridge)
@@ -60,7 +64,7 @@ local function identity(player)
 end
 function bridge.actor(ownerId, playerId)
     for _, actor in ipairs(native.api_actors()) do
-        if actor.owner == ownerId and "p" .. actor.owner .. ":" .. actor.role == playerId then
+        if actor.owner == ownerId and bodyId(actor) == playerId then
             return Isaac.GetPlayer(actor.index)
         end
     end
@@ -117,6 +121,9 @@ function api:Attach(mod, id)
             return value and value.id
         end,
         withView = bridge.withView,
+        registerState = function(def)
+            return bridge.states.register(id, def)
+        end,
         registerChallenge = function(def)
             return bridge.challenges.register(id, def)
         end,
@@ -183,12 +190,13 @@ function bridge.reset(reason)
         local context = bridge.copy(bridge.context)
         context.reason = reason
         bridge.context, bridge.players, bridge.identities = nil, {}, {}
+        bridge.states.reset()
         bridge.hud.reset()
         bridge.actions.reset(reason)
         bridge.lifecycle.emit("StateReset", context)
     end
 end
-function bridge.commit()
+function bridge.commit(modStates)
     local info = bridge.info()
     if info.ready ~= 1 then
         return
@@ -202,7 +210,7 @@ function bridge.commit()
     -- This entry is called after native room/roster scopes have been restored.
     for _, actor in ipairs(native.api_actors()) do
         local player = Isaac.GetPlayer(actor.index)
-        local id = "p" .. actor.owner .. ":" .. actor.role
+        local id = bodyId(actor)
         local hash = GetPtrHash(player)
         identities[hash] = { owner = actor.owner, id = id }
         if actor.owner == info.slot + 1 then
@@ -235,6 +243,9 @@ function bridge.commit()
         playerSignature = table.concat(signature, ","),
     }
     bridge.context = context
+    if info.authority ~= 1 then
+        bridge.states.apply(modStates, info)
+    end
     bridge.actions.commit()
     if not previous or context.playerSignature ~= previous.playerSignature then
         bridge.lifecycle.emit("LocalPlayersChanged", context)

@@ -7,6 +7,78 @@ local hudFrames = 0
 observer:AddCallback(ModCallbacks.MC_POST_HUD_RENDER, function()
     hudFrames = hudFrames + 1
 end)
+local lan = IsaacLAN:Attach(observer, "fixture.repentogon")
+local resources = { coins = 2, temporary = true }
+local mirrored, bodies, receivedInitial = nil, {}, false
+lan:RegisterState({
+    id = "resources",
+    scope = "run",
+    capture = function()
+        assert(config.host)
+        return resources
+    end,
+    apply = function(value)
+        assert(not config.host)
+        mirrored = value
+    end,
+})
+lan:RegisterState({
+    id = "charge",
+    scope = "player",
+    capture = function(ctx)
+        assert(config.host)
+        local charge = ctx.player:GetData().fixtureCharge
+        if charge then
+            return { charge = charge, room = Game():GetLevel():GetCurrentRoomIndex() }
+        end
+    end,
+    apply = function(value, ctx)
+        assert(not config.host and (not value or lan:GetPlayerId(ctx.player) == ctx.playerId))
+        bodies[ctx.playerId] = value
+    end,
+})
+local function advanceState(status)
+    if config.host then
+        if not resources.origin and status.verified >= 10 then
+            resources.origin = native.rooms_positions()["0"].index
+            for _, actor in ipairs(native.api_actors()) do
+                Isaac.GetPlayer(actor.index):GetData().fixtureCharge = actor.owner * 10
+            end
+        elseif resources.origin and not resources.destination and status.verified >= 120 then
+            local rooms = Game():GetLevel():GetRooms()
+            for i = 0, rooms.Size - 1 do
+                local room = rooms:Get(i)
+                if
+                    room.Data
+                    and room.Data.Type == RoomType.ROOM_DEFAULT
+                    and room.SafeGridIndex ~= resources.origin
+                then
+                    assert(native.rooms_move(1, room.SafeGridIndex, 0, -1))
+                    resources.destination, resources.coins, resources.temporary =
+                        room.SafeGridIndex, 7, nil
+                    break
+                end
+            end
+            assert(resources.destination, "Missing split-room destination")
+        end
+        return resources.destination
+            and status.verified >= 150
+            and native.rooms_positions()["1"].index == resources.destination
+    end
+    local first, second = bodies["p1:1"], bodies["p2:1"]
+    if not (mirrored and first and second and first.charge == 10 and second.charge == 20) then
+        return false
+    end
+    if mirrored.coins == 2 and mirrored.temporary and first.room == second.room then
+        receivedInitial = true
+    end
+    return receivedInitial
+        and mirrored.coins == 7
+        and mirrored.temporary == nil
+        and first.room == mirrored.origin
+        and second.room == mirrored.destination
+        and first.room ~= second.room
+end
 local frame = _IsaacLanFrame
 local joined, chosen, started, finished = false, false, false, false
 function _IsaacLanFrame()
@@ -38,13 +110,17 @@ function _IsaacLanFrame()
         not finished
         and status.prepared
         and status.connected == 3
-        and status.verified >= 120
         and hudFrames > 0
+        and advanceState(status)
     then
         assert(Game():GetNumPlayers() == 2)
         finished = true
         Isaac.DebugString(
-            "LAN_NETWORK REPENTOGON PASS verified=" .. status.verified .. " hud=" .. hudFrames
+            "LAN_NETWORK REPENTOGON PASS verified="
+                .. status.verified
+                .. " hud="
+                .. hudFrames
+                .. " modState=split"
         )
     end
     return status

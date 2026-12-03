@@ -188,6 +188,11 @@ local function environment(difficulty)
         end,
         _IsaacLanModules = {
             ["api/public"] = {
+                states = {
+                    capture = function()
+                        return false
+                    end,
+                },
                 effects = {
                     forPeer = function()
                         return 0

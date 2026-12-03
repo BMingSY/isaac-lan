@@ -1,5 +1,5 @@
 -- Host-owned gameplay, explicit portable state, and client-only presentation.
--- No Lua source, native pointers or Mod tables are transferred over the wire.
+-- Mods publish portable values through their registered API contracts.
 local native = assert(_IsaacLan)
 function native.player_owner(player)
     return native.actor_owner(player:GetSprite(), player.ControllerIndex)
@@ -287,6 +287,7 @@ local audioPresentation = assert(modules["presentation/audio"])(native, function
     return SFXManager()
 end, SoundEffect.SOUND_MOM_VOX_EVILLAUGH)
 local captureState = component("sync/capture")({
+    modStates = modules["api/public"].states.capture,
     challenge = function()
         return challenges and challenges.snapshot() or false
     end,
@@ -429,6 +430,7 @@ end, function()
     greed.reset()
     deals.reset()
     replica.resetView()
+    state.modStates = nil
     captureState.reset()
 end, function(animation, same, departureAnimations)
     local slot = _IsaacLanStatus().slot
@@ -438,10 +440,11 @@ end, function(animation, same, departureAnimations)
     end))
 end)
 function state.apply(bytes, tick, ack, betweenUpdates, stable)
-    if not replica.apply(bytes, tick, ack, betweenUpdates, stable) then
+    local applied, modStates = replica.apply(bytes, tick, ack, betweenUpdates, stable)
+    if not applied then
         return false
     end
-    state.lastTick = tick
+    state.lastTick, state.modStates = tick, modStates
     return true
 end
 function state.present(input, sequence, detail)
@@ -468,7 +471,7 @@ function state.reset()
     audioPresentation.reset()
     entityCodec.reset()
     replica.reset()
-    state.lastTick = nil
+    state.lastTick, state.modStates = nil, nil
     greed.reset()
     deals.reset()
     floor.reset()

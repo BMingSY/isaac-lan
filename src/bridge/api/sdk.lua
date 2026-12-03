@@ -31,6 +31,19 @@
 ---@field requestId? string
 ---@field MoveTo fun(self: IsaacLANActionContext, destination: table): table?, string? LAN only; return the operation from execute.
 ---@field Wait fun(self: IsaacLANActionContext, definition: table): table LAN only; poll until a final result.
+---@class IsaacLANStateContext
+---@field runId string
+---@field worldEpoch integer
+---@field tick integer
+---@field playerId? string Stable body ID for player scope.
+---@field ownerId? integer
+---@field player? EntityPlayer Current body. Omitted when clearing a removed body or an old view.
+---@class IsaacLANStateDefinition
+---@field id string Local name within the integration namespace.
+---@field version? integer Data contract version, defaults to 1.
+---@field scope 'run'|'player'
+---@field capture fun(context: IsaacLANStateContext): any Host read. Return nil to clear.
+---@field apply fun(value: any, context: IsaacLANStateContext) Replace the local mirror, or clear it on nil.
 ---@class IsaacLANActionDefinition
 ---@field version? integer Business contract version; defaults to 1.
 ---@field validate? fun(payload: any): boolean Defaults to accepting nil only.
@@ -134,6 +147,7 @@
 ---@field OnHUDHearts fun(self: IsaacLANHandle, audience: IsaacLANHUDAudience, draw: fun(panel: IsaacLANHeartPanel): boolean?): function
 ---@field RegisterChatCommand fun(self: IsaacLANHandle, definition: IsaacLANChatCommand): function
 ---@field RegisterMenuSetting fun(self: IsaacLANHandle, definition: IsaacLANMenuSetting): function
+---@field RegisterState fun(self: IsaacLANHandle, definition: IsaacLANStateDefinition): function Register a mirrored state group and return its release function.
 ---@field RegisterChallenge fun(self: IsaacLANHandle, definition: IsaacLANChallengeDefinition): IsaacLANChallenge
 ---@field RequireEffectSync fun(self: IsaacLANHandle, variant: integer, subtype?: integer): function Keep matching room effects in this view. Returns a release function.
 ---@field Action fun(self: IsaacLANHandle, name: string, definition?: IsaacLANActionDefinition): IsaacLANAction
@@ -288,6 +302,10 @@ function SDK.create(mod, id, backend)
     function handle:RegisterMenuSetting(definition)
         attached()
         return backend and own(backend.menuSetting(definition)) or noop
+    end
+    function handle:RegisterState(definition)
+        attached()
+        return backend and own(backend.registerState(definition)) or noop
     end
     function handle:RegisterChallenge(definition)
         attached()
