@@ -762,9 +762,9 @@ $observed = @{
         recording.touch()
         observed = support / "observed.json"
         for launcher, latest, args in (
-            ("开始诊断.cmd", False, ()),
-            ("重新分析已有记录.cmd", True, ()),
-            ("重新分析已有记录.cmd", False, (windows_path(recording),)),
+            ("Diagnose-Startup.cmd", False, ()),
+            ("Analyze-Startup-Trace.cmd", True, ()),
+            ("Analyze-Startup-Trace.cmd", False, (windows_path(recording),)),
         ):
             with self.subTest(launcher=launcher, args=args):
                 result = powershell(wrapper, windows_path(package / launcher), *args)
@@ -772,7 +772,8 @@ $observed = @{
                 actual = json.loads(observed.read_bytes())
                 observed.unlink()
                 self.assertEqual(
-                    actual["Width"], 4 if launcher == "开始诊断.cmd" else actual["NativeWidth"]
+                    actual["Width"],
+                    4 if launcher == "Diagnose-Startup.cmd" else actual["NativeWidth"],
                 )
                 self.assertEqual(actual["Latest"], latest)
                 self.assertEqual(actual["Pml"], args[0] if args else "")

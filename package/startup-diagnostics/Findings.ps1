@@ -294,7 +294,7 @@ function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLine
     }
     $complete = $FullTrace -or ($Game.Snapshot -and $Game.Snapshot.Complete)
     if (!$complete -or !$system.Count) {
-        return New-Finding '证据不足' '当前记录不足以判定本地加载器是否被跳过。' '尚未同时取得完整模块快照或启动覆盖，以及系统 winmm.dll 的加载记录。' '让游戏停在缺少入口的菜单后双击「开始诊断」。如果游戏提前退出，请在启动游戏前运行诊断。'
+        return New-Finding '证据不足' '当前记录不足以判定本地加载器是否被跳过。' '尚未同时取得完整模块快照或启动覆盖，以及系统 winmm.dll 的加载记录。' '让游戏停在缺少入口的菜单后双击「Diagnose-Startup.cmd」。如果游戏提前退出，请在启动游戏前运行诊断。'
     }
     $policy = $Game.Snapshot.Launch.PreferSystem32
     if ($policy -eq 'ON' -and $LocalDisk.State -eq 'Match' -and !$Access.First) {
@@ -325,11 +325,11 @@ function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLine
         $evidence += ' 未能读取该进程的加载策略。'
     }
     $action = if ($TraceOnly -and !$Game.Snapshot.Launch) {
-        '下次复现时，游戏停在菜单就可双击「开始诊断」，自动补查当前游戏的策略。'
+        '下次复现时，游戏停在菜单就可双击「Diagnose-Startup.cmd」，自动补查当前游戏的策略。'
     } elseif ($FullTrace) {
         '请将这份报告发给维护者。单凭已加载模块和系统调用栈无法指认某个补丁。'
     } else {
-        '如需查明首次文件访问，请先退出游戏，双击「开始诊断」，按窗口提示从 Steam 启动一次。'
+        '如需查明首次文件访问，请先退出游戏，双击「Diagnose-Startup.cmd」，按窗口提示从 Steam 启动一次。'
     }
     return New-Finding '原因待确认' '系统副本已加载，未观察到游戏目录的加载器。' $evidence $action
 }

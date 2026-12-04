@@ -108,7 +108,7 @@ function Get-ReplaySource([string]$ExplicitPath, [string]$RawRoot) {
     if ($ExplicitPath) {
         $item = Get-Item -LiteralPath $ExplicitPath -ErrorAction Stop
         if ($item.PSIsContainer -or $item.Extension -ne '.pml') {
-            throw '请将原始 startup.pml 文件拖到「重新分析已有记录.cmd」上。'
+            throw '请将原始 startup.pml 文件拖到「Analyze-Startup-Trace.cmd」上。'
         }
         return $item
     }
@@ -119,7 +119,7 @@ function Get-ReplaySource([string]$ExplicitPath, [string]$RawRoot) {
             }
         })
     if (!$files.Count) {
-        throw '这台电脑上没找到之前录制的 startup.pml。如果另存了该文件，请把它拖到「重新分析已有记录.cmd」上。'
+        throw '这台电脑上没找到之前录制的 startup.pml。如果另存了该文件，请把它拖到「Analyze-Startup-Trace.cmd」上。'
     }
     return $files | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
 }
@@ -385,7 +385,7 @@ function Invoke-Capture {
                 $notes.Add('已读取本次 Process Monitor 原始跟踪。PML 仅保存在本机。')
             } catch {
                 if ($captureStart -and $sessionEnded -and [IO.File]::Exists($pml)) {
-                    $notes.Add('启动已录制，生成跟踪报告时遇到错误。可双击「重新分析已有记录.cmd」重读这份记录。　' + $_.Exception.Message)
+                    $notes.Add('启动已录制，生成跟踪报告时遇到错误。可双击「Analyze-Startup-Trace.cmd」重读这份记录。　' + $_.Exception.Message)
                 } else {
                     $notes.Add('启动跟踪未完整完成　' + $_.Exception.Message)
                 }

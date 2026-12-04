@@ -5,7 +5,7 @@ import shutil
 
 
 DIRECTORY = "startup-diagnostics"
-LAUNCHERS = ("开始诊断.cmd", "重新分析已有记录.cmd")
+LAUNCHERS = ("Diagnose-Startup.cmd", "Analyze-Startup-Trace.cmd")
 FILES = frozenset(LAUNCHERS) | {
     f"{DIRECTORY}/{name}"
     for name in (

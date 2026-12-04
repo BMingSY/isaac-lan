@@ -424,7 +424,7 @@ function New-StartupReport($Xml, $Snapshots, $Security, [string[]]$Notes, $Captu
     }
     $targets = @(Get-TraceTargets $Xml $Snapshots)
     if (!$targets.Count) {
-        '结果　未观察到本次游戏启动。'; '处理　从 Steam 打开以撒，停在有问题的菜单，双击「开始诊断」。'
+        '结果　未观察到本次游戏启动。'; '处理　从 Steam 打开以撒，停在有问题的菜单，双击「Diagnose-Startup.cmd」。'
     }
     foreach ($target in @($targets | Sort-Object Started -Descending)) {
         $fromStart = $false

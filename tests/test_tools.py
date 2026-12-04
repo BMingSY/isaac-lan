@@ -420,6 +420,21 @@ class PackagingTests(unittest.TestCase):
                 zipped.read(archive.stem + "/FAQ.md"), (ROOT / "docs/faq.md").read_bytes()
             )
 
+    def test_faq_describes_every_script_in_the_installer(self):
+        archive = self.archive()
+        root = archive.stem + "/"
+        with ZipFile(archive) as zipped:
+            scripts = {
+                name.removeprefix(root)
+                for name in zipped.namelist()
+                if name.endswith((".cmd", ".ps1", ".py"))
+            }
+            faq = zipped.read(root + "FAQ.md").decode("utf-8")
+        for name in sorted(scripts):
+            with self.subTest(script=name):
+                self.assertTrue(name.isascii(), name)
+                self.assertIn(f"`{name}`", faq)
+
     def test_one_release_selects_distinct_backend_payloads(self):
         archive = self.archive()
         self.assertEqual(list(archive.parent.glob("*.zip")), [archive])
@@ -665,7 +680,7 @@ class PackagingTests(unittest.TestCase):
                 check(archive, self.tag, allow_legacy=legacy)
 
         def omit_diagnostic(files):
-            del files[root + "开始诊断.cmd"], files[root + "重新分析已有记录.cmd"]
+            del files[root + "Diagnose-Startup.cmd"], files[root + "Analyze-Startup-Trace.cmd"]
             for name in list(files):
                 if name.startswith(root + "startup-diagnostics/"):
                     del files[name]
