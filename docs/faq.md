@@ -48,13 +48,21 @@ A：脚本会输出 `Isaac LAN [错误类别]`、具体原因和 `Next step` 处
 
 ## ARM64 设备使用 Proton 时，装好 Mod 后启动黑屏怎么办？
 
-在 Steam 库中打开《以撒的结合》的「属性 → 通用 → 启动选项」，使用下面这行再启动游戏。
+在安卓 **DroidDeck** 上，如果游戏停在 Steam 标志或退回游戏库，打开 DroidDeck 中《以撒的结合》的启动设置，选择「组件 → FEX 预设 → 稳定性（Stability）」。使用「性能 + TSO」预设时，即使在 Steam 启动项中设置了 `STEAM_FEX_MULTIBLOCK=0`，多基本块翻译仍会开启。[DroidDeck 的 FEX 预设](https://github.com/Droid-Deck/DroidDeck/blob/ed763ecb9b1c3f1c7183acb1c6594eb1c429b84c/app/src/main/java/com/droiddeck/launcher/core/FexPreset.kt#L14-L18)
+
+选好「稳定性」后，在 Steam 库中打开本游戏的「属性 → 通用 → 启动选项」，填入下面这行以加载 Isaac LAN。
+
+```text
+WINEDLLOVERRIDES="winmm=n,b" %command%
+```
+
+在其他使用 FEX 的 ARM64 Proton 环境中，用下面这行启动游戏，同时关闭多基本块翻译并加载 Isaac LAN。
 
 ```text
 STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 ```
 
-如果已经设置了 `WINEDLLOVERRIDES="winmm=n,b" %command%`，只需在原启动选项最前面加上 `STEAM_FEX_MULTIBLOCK=0` 和一个空格。这个设置会为以撒关闭 FEX 的多基本块翻译，避免 Mod 初始化完成后仍卡在游戏入口。
+清空启动项后能进主菜单，也可能是 Proton 跳过了 Mod 加载器。按对应设置重启游戏并选择存档，打开「联机模式 → 局域网联机」。看到「创建房间」和「加入房间」就能确认 Isaac LAN 已加载。
 
 ## 如何邀请 Steam 好友，遇到问题怎么收集日志？
 
