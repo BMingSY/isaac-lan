@@ -1,5 +1,29 @@
 # 常见问题（FAQ）
 
+## 安装包里的脚本分别做什么？
+
+完整解压安装包后，Windows 玩家可以按需要双击根目录的 `.cmd` 文件。Linux 和 Steam Deck 玩家在终端运行 `install.py`。
+
+| 玩家运行的脚本 | 用途 |
+| --- | --- |
+| `Install.cmd` | 在 Windows 上安装或修复 Isaac LAN。按提示选择实际启动的 `isaac-ng.exe`。 |
+| `Uninstall.cmd` | 从所选游戏目录卸载 Isaac LAN，保留会话数据和日志。 |
+| `Diagnose-Startup.cmd` | 游戏中缺少局域网入口时，检查当前进程或录制下一次启动，自动打开带处理办法的中文报告。 |
+| `Analyze-Startup-Trace.cmd` | 重读已保存的启动录制。双击分析本机最近一次录制，把指定的 `startup.pml` 拖到脚本上可分析那一份。 |
+| `Collect-Steam-Logs.cmd` | Steam 邀请、建房、加入或连接异常时，收集本机联机日志，在 Windows「下载」目录生成可反馈的 ZIP。 |
+| `install.py` | 在 Linux／Steam Deck 上为 Proton 版安装、卸载或查询状态。用 `--game-directory` 指定游戏目录，`--mode` 可选 `Install`、`Uninstall` 或 `Status`。 |
+
+下列 PowerShell 脚本由上述 Windows 入口自动调用。
+
+| 自动调用的脚本 | 用途 |
+| --- | --- |
+| `install.ps1` | 执行 Windows 安装和卸载，核对游戏目录、安装记录及文件归属。 |
+| `collect_steam_logs.ps1` | 读取近期启动及联机日志，整理 Steam 连接事件与线路采样并生成反馈 ZIP。 |
+| `startup-diagnostics/Capture.ps1` | 调度当前进程检查、启动录制或已有录制回放，保存并打开报告。 |
+| `startup-diagnostics/Report.ps1` | 汇总游戏进程、模块路径、Windows 事件和启动日志，生成中文报告。 |
+| `startup-diagnostics/Findings.ps1` | 核对安装文件、进程策略、DLL 访问顺序和菜单错误，给出诊断结论及处理办法。 |
+| `startup-diagnostics/ReplayFacts.ps1` | 随录制保存进程快照，回放时核对录制标记、游戏路径、PID 和启动时间。 |
+
 ## Q：安装或卸载报错怎么办？
 
 A：脚本会输出 `Isaac LAN [错误类别]`、具体原因和 `Next step` 处理建议。按错误类别处理：
@@ -47,15 +71,9 @@ A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理
 
 从 Steam 库重新启动游戏并选择存档。打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
-如果仍找不到入口，让游戏停在主菜单，在开始菜单中打开 **Windows PowerShell (x86)**，粘贴下面的命令查看游戏加载的 DLL 路径。[微软 PowerShell 命令说明](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.management/get-process?view=powershell-5.1)
+如果仍找不到入口，双击解压目录里的 **`Diagnose-Startup.cmd`**。游戏已停在菜单时，工具会直接检查这次启动。要查明 Windows 如何选择 `winmm.dll`，先退出游戏再双击，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。
 
-```powershell
-Get-Process isaac-ng -Module |
-    Where-Object { $_.ModuleName -in 'winmm.dll', 'isaac_lan_probe.dll' } |
-    Select-Object -ExpandProperty FileName
-```
-
-正常时会列出两份 `winmm.dll`，一份在游戏目录，一份在 Windows 系统目录，还会列出 `isaac_lan_probe.dll`。如果只列出系统目录下的 `winmm.dll`，说明这次启动跳过了 Isaac LAN 加载器。反馈时可附上命令输出。
+打开的中文报告会列出结果、依据和处理办法。同时看到游戏目录和系统目录的 `winmm.dll`，以及联机主体 `isaac_lan_probe.dll`，是正常的加载结果。需要反馈时可发送 `诊断报告.txt`。要重读本机上次录制，双击 **`Analyze-Startup-Trace.cmd`**，也可以把已有的 `startup.pml` 拖到这个入口上。
 
 ## Q：切换忏悔和忏悔＋需要重装吗？
 

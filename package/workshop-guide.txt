@@ -1,18 +1,33 @@
-《以撒的结合》2–8 人联机扩展，支持 Steam 好友联机和局域网直连。支持忏悔 1.7.9b.J835 和忏悔＋ 1.9.7.20.J514。可以分房探索与战斗、与队友汇合、断线重连，也可以加载其他 Mod。
+《以撒的结合》2–8 人联机扩展。支持 Steam 好友联机和局域网直连，可以分房探索与战斗、与队友汇合、断线重连，也可以加载其他 Mod。
+[b]支持版本[/b]　忏悔 1.7.9b.J835、忏悔＋ 1.9.7.20.J514。一次安装即可切换。
 
-安装
-订阅后，在 Steam 库的 steamapps/workshop/content/250900/3817760679 目录找到安装包。关闭游戏，解压 ZIP。
-Windows 用户运行 Install.cmd，选择游戏目录中的 isaac-ng.exe。
-Linux 和 Steam Deck 用户选择 Proton 11.0-2 或更高版本，在解压目录运行以下命令，将引号中的路径换成游戏目录。
-python3 install.py --game-directory "/path/to/The Binding of Isaac Rebirth"
-在 Steam 游戏属性中填写启动选项。
-WINEDLLOVERRIDES="winmm=n,b" %command%
+[h2]获取安装包[/h2]
+订阅并等待 Steam 下载完成。关闭游戏，到 Steam 库的以下目录找到安装包并解压。
+[code]steamapps/workshop/content/250900/3817760679[/code]
 
-联机
-从 Steam 启动游戏并选择存档，打开主菜单第三项「联机模式」。选择「Steam 联机」可创建房间、邀请好友或加入公开房间，选择「局域网联机」可通过地址直连。
-一起联机的玩家需使用相同的游戏版本和扩展版本。切换忏悔和忏悔＋无需重装。
+[h2]Windows 安装[/h2]
+在解压目录双击 [b]Install.cmd[/b]，选择游戏目录中的 [b]isaac-ng.exe[/b]。安装完成后，保持 Steam 启动选项原样，直接从 Steam 库启动游戏即可。
 
-配置与反馈
-配置文件在游戏目录下的 isaac-lan/config.ini，联机日志在原版 log.txt 同级的 isaac-lan/logs/。
-遇到问题时，在联机聊天中输入 /feedback 问题描述，也可到 GitHub 的 BMingSY/isaac-lan 项目提交 Issue。
-Mod 反馈 QQ 群 1127881883，喵服联机 QQ 群 1074963191。
+[h2]Linux／Steam Deck 安装（Proton）[/h2]
+[olist]
+[*]在 Steam 游戏的「属性 → 兼容性」中选择 Proton 11.0-2 或更高版本。
+[*]在解压目录打开终端，运行下面的命令，将引号中的路径换成游戏安装目录。
+[code]python3 install.py --game-directory "/path/to/The Binding of Isaac Rebirth"[/code]
+[*]打开同一游戏的「属性 → 通用 → 启动选项」，填入下面一行。[b]这条启动项仅供 Proton 使用。[/b]
+[code]WINEDLLOVERRIDES="winmm=n,b" %command%[/code]
+[/olist]
+
+[h2]开始联机[/h2]
+所有玩家需使用相同的游戏版本和扩展版本。从 Steam 启动游戏并选择存档，打开主菜单第三项「联机模式」。
+[list]
+[*][b]Steam 联机[/b]　创建私人房间并邀请好友，或从「公开房间」列表加入。
+[*][b]局域网联机[/b]　房主创建房间，队友输入房主的地址和端口加入。
+[/list]
+
+[h2]配置与反馈[/h2]
+[list]
+[*][b]配置[/b]　游戏目录下的 isaac-lan/config.ini。
+[*][b]日志[/b]　原版 log.txt 同级的 isaac-lan/logs/ 目录。
+[*][b]问题反馈[/b]　在联机聊天中输入 /feedback 问题描述，或到 [url=https://github.com/BMingSY/isaac-lan/issues]GitHub 提交 Issue[/url]。
+[*][b]QQ 群[/b]　Mod 反馈群 1127881883，喵服联机群 1074963191。
+[/list]

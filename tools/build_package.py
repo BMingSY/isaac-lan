@@ -10,6 +10,7 @@ import shutil
 import subprocess
 
 if __package__:
+    from . import startup_diagnostics_package
     from .extension_package import LOADER_ABI
     from .game_profiles import (
         DEFAULT_BACKEND,
@@ -19,6 +20,7 @@ if __package__:
         source_profile,
     )
 else:
+    import startup_diagnostics_package
     from extension_package import LOADER_ABI
     from game_profiles import (
         DEFAULT_BACKEND,
@@ -80,6 +82,7 @@ def write_installer(output):
         shutil.copy2(ROOT / document, output)
     shutil.copy2(ROOT / "docs/faq.md", output / "FAQ.md")
     shutil.copy2(ROOT / "tools/collect_steam_logs.ps1", output)
+    startup_diagnostics_package.stage(ROOT / "package", output)
     launchers = {
         "Install": ("install.ps1", " -Mode Install"),
         "Uninstall": ("install.ps1", " -Mode Uninstall"),

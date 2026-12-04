@@ -420,6 +420,21 @@ class PackagingTests(unittest.TestCase):
                 zipped.read(archive.stem + "/FAQ.md"), (ROOT / "docs/faq.md").read_bytes()
             )
 
+    def test_faq_describes_every_script_in_the_installer(self):
+        archive = self.archive()
+        root = archive.stem + "/"
+        with ZipFile(archive) as zipped:
+            scripts = {
+                name.removeprefix(root)
+                for name in zipped.namelist()
+                if name.endswith((".cmd", ".ps1", ".py"))
+            }
+            faq = zipped.read(root + "FAQ.md").decode("utf-8")
+        for name in sorted(scripts):
+            with self.subTest(script=name):
+                self.assertTrue(name.isascii(), name)
+                self.assertIn(f"`{name}`", faq)
+
     def test_one_release_selects_distinct_backend_payloads(self):
         archive = self.archive()
         self.assertEqual(list(archive.parent.glob("*.zip")), [archive])
@@ -650,6 +665,31 @@ class PackagingTests(unittest.TestCase):
         self.rewrite_archive(archive, lambda files: files.pop(archive.stem + "/FAQ.md"))
         with self.assertRaisesRegex(ValueError, "missing or unexpected"):
             check(archive, self.tag)
+
+    def test_historical_zip_can_omit_only_the_whole_startup_diagnostic(self):
+        archive = self.archive()
+        root = archive.stem + "/"
+        self.rewrite_archive(
+            archive, lambda files: files.pop(root + "startup-diagnostics/IsaacLAN.pmc")
+        )
+        for legacy in (False, True):
+            with (
+                self.subTest(allow_legacy=legacy),
+                self.assertRaisesRegex(ValueError, "missing or unexpected"),
+            ):
+                check(archive, self.tag, allow_legacy=legacy)
+
+        def omit_diagnostic(files):
+            del files[root + "Diagnose-Startup.cmd"], files[root + "Analyze-Startup-Trace.cmd"]
+            for name in list(files):
+                if name.startswith(root + "startup-diagnostics/"):
+                    del files[name]
+
+        self.rewrite_archive(archive, omit_diagnostic)
+        with self.assertRaisesRegex(ValueError, "missing or unexpected"):
+            check(archive, self.tag)
+        with mock_patch("check_release.check_payload", return_value={}):
+            self.assertEqual(check(archive, self.tag, allow_legacy=True)["tag"], self.tag)
 
     def test_check_accepts_older_readme_layout_only_in_legacy_mode(self):
         archive = self.archive()
