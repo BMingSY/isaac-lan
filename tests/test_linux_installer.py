@@ -66,6 +66,32 @@ def test_install_upgrade_status_uninstall_preserves_game_and_logs(package_game):
     assert hashlib.sha256((game / "isaac-ng.exe").read_bytes()).hexdigest() == original
 
 
+@pytest.mark.parametrize(
+    ("machine", "mode", "show_options"),
+    [
+        ("aarch64", "Install", True),
+        ("arm64", "Install", True),
+        ("x86_64", "Install", False),
+        ("aarch64", "Status", False),
+        ("aarch64", "Uninstall", False),
+    ],
+)
+def test_cli_arm64_proton_launch_options(
+    package_game, monkeypatch, capsys, machine, mode, show_options
+):
+    package, game = package_game
+    script = str(package / "install.py")
+    monkeypatch.setattr(installer, "__file__", script)
+    monkeypatch.setattr(sys, "argv", [script, "--game-directory", str(game), "--mode", mode])
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setattr(installer.platform, "machine", lambda: machine)
+    installer.main()
+    output = capsys.readouterr()
+    assert json.loads(output.out)["installed"] == (mode == "Install")
+    options = 'STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%'
+    assert (options in output.err.splitlines()) == show_options
+
+
 @pytest.mark.parametrize("kind", ["foreign", "symlink", "changed-installed"])
 def test_refuses_unowned_or_changed_files(package_game, kind):
     package, game = package_game
