@@ -62,8 +62,6 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 ```
 
-清空启动项后能进主菜单，也可能是 Proton 跳过了 Mod 加载器。按对应设置重启游戏并选择存档，打开「联机模式 → 局域网联机」。看到「创建房间」和「加入房间」就能确认 Isaac LAN 已加载。
-
 ## 如何邀请 Steam 好友，遇到问题怎么收集日志？
 
 双方安装相同构建的 Isaac LAN 并从 Steam 启动游戏。房主选好存档，进入「联机模式 → Steam 联机 → 创建私人房间」，在大厅「Steam 房间 → 邀请 Steam 好友」选择好友。房主也可以在这里把可见性改为公开，让客机从「公开房间」加入。列表在人数右侧显示 Steam 对你到房主的估算延迟，按延迟从低到高排列。暂时没有估算的房间显示 `--ms`，排在最后。
@@ -75,7 +73,8 @@ STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理 → 浏览本地文件」。
 
 1. 找到 `isaac-ng.exe`，查看同一目录下有没有 `winmm.dll`。如果缺少，重新运行安装包里的 `Install.cmd`，选择这里的 `isaac-ng.exe`。
-2. 如果 `winmm.dll` 已经在游戏目录，在客户端左上角选择「Steam → 退出」，等客户端完全关闭后重新打开 Steam。也可以直接重启电脑。
+2. 右键 `isaac-ng.exe`，打开「属性 → 兼容性」，检查 **「禁用全屏优化」**，再打开「更改所有用户的设置」检查同一项。在哪一处已勾选，就在哪一处取消勾选并保存。
+3. 在 Steam 客户端左上角选择「Steam → 退出」，等客户端完全关闭后重新打开 Steam。也可以直接重启电脑。
 
 从 Steam 库启动游戏，选择存档后打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
