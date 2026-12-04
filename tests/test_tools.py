@@ -651,6 +651,31 @@ class PackagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing or unexpected"):
             check(archive, self.tag)
 
+    def test_historical_zip_can_omit_only_the_whole_startup_diagnostic(self):
+        archive = self.archive()
+        root = archive.stem + "/"
+        self.rewrite_archive(
+            archive, lambda files: files.pop(root + "startup-diagnostics/IsaacLAN.pmc")
+        )
+        for legacy in (False, True):
+            with (
+                self.subTest(allow_legacy=legacy),
+                self.assertRaisesRegex(ValueError, "missing or unexpected"),
+            ):
+                check(archive, self.tag, allow_legacy=legacy)
+
+        def omit_diagnostic(files):
+            del files[root + "开始诊断.cmd"], files[root + "重新分析已有记录.cmd"]
+            for name in list(files):
+                if name.startswith(root + "startup-diagnostics/"):
+                    del files[name]
+
+        self.rewrite_archive(archive, omit_diagnostic)
+        with self.assertRaisesRegex(ValueError, "missing or unexpected"):
+            check(archive, self.tag)
+        with mock_patch("check_release.check_payload", return_value={}):
+            self.assertEqual(check(archive, self.tag, allow_legacy=True)["tag"], self.tag)
+
     def test_check_accepts_older_readme_layout_only_in_legacy_mode(self):
         archive = self.archive()
         self.rewrite_archive(archive, lambda files: files.pop(archive.stem + "/LICENSE"))

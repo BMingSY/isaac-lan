@@ -714,8 +714,8 @@ function Remove-Item {
         self.assertIn("v1.7.9b.J835", summary)
         self.assertNotIn("private content", summary)
 
-    def test_packaged_launchers_preserve_exit_code_after_pause(self):
-        launchers = self.root / "launchers with spaces"
+    def build_installer_directory(self, name):
+        launchers = self.root / name
         subprocess.run(
             [
                 sys.executable,
@@ -730,6 +730,93 @@ function Remove-Item {
             text=True,
             timeout=30,
         )
+        return launchers
+
+    def test_packaged_startup_diagnostic_entry_points(self):
+        package = self.build_installer_directory("安装包 [test]")
+        support = package / "startup-diagnostics"
+        wrapper = self.root / "invoke.ps1"
+        wrapper.write_text(
+            "param($Launcher, $Pml)\nif ($Pml) { & $Launcher $Pml } else { & $Launcher }\nexit $LASTEXITCODE\n"
+        )
+        # Record what a double click or a dropped file passes to the real Windows hosts.
+        # Use the shipped report and policy reader without recording or opening the desktop.
+        (support / "Capture.ps1").write_text(
+            """param([switch]$ReplayLatest, [string]$ReplayPml)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'Report.ps1')
+. (Join-Path $PSScriptRoot 'ReplayFacts.ps1')
+Import-LaunchPolicy
+$observed = @{
+    Width = [IntPtr]::Size
+    NativeWidth = if ([Environment]::Is64BitOperatingSystem) { 8 } else { 4 }
+    Latest = $ReplayLatest.IsPresent
+    Pml = $ReplayPml
+    Report = @(New-StartupReport $null @() @() @() $null '')
+}
+[IO.File]::WriteAllText((Join-Path $PSScriptRoot 'observed.json'), ($observed | ConvertTo-Json))
+""",
+            encoding="utf-8-sig",
+        )
+        recording = self.root / "启动 记录.pml"
+        recording.touch()
+        observed = support / "observed.json"
+        for launcher, latest, args in (
+            ("开始诊断.cmd", False, ()),
+            ("重新分析已有记录.cmd", True, ()),
+            ("重新分析已有记录.cmd", False, (windows_path(recording),)),
+        ):
+            with self.subTest(launcher=launcher, args=args):
+                result = powershell(wrapper, windows_path(package / launcher), *args)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                actual = json.loads(observed.read_bytes())
+                observed.unlink()
+                self.assertEqual(
+                    actual["Width"], 4 if launcher == "开始诊断.cmd" else actual["NativeWidth"]
+                )
+                self.assertEqual(actual["Latest"], latest)
+                self.assertEqual(actual["Pml"], args[0] if args else "")
+                self.assertIn("结果　未观察到本次游戏启动。", actual["Report"])
+
+    def test_system_dll_alone_does_not_identify_the_cause(self):
+        package = self.build_installer_directory("diagnostic evidence")
+        script = self.root / "policy-report.ps1"
+        output = self.root / "policy-report.json"
+        script.write_text(
+            r"""param($Report, $Output)
+$ErrorActionPreference = 'Stop'
+. $Report
+$snapshot = [pscustomobject]@{
+    Id = 42; Exe = 'D:\Game\isaac-ng.exe'; Started = [DateTime]::UtcNow; Complete = $true
+    Modules = @('C:\Windows\SysWOW64\winmm.dll', 'D:\Game\language_unlocker.dll')
+    Install = @{ State = 'Match'; Evidence = 'The installed loader matches the manifest.' }
+    Launch = @{ PreferSystem32 = 'OFF' }; LogLines = @()
+}
+$reports = @{}
+foreach ($policy in 'ON', 'OFF', 'UNKNOWN') {
+    $snapshot.Launch.PreferSystem32 = $policy
+    $reports[$policy] = @(New-StartupReport $null @($snapshot) @() @() $null '' -TraceOnly)
+}
+[IO.File]::WriteAllText($Output, ($reports | ConvertTo-Json))
+"""
+        )
+        result = powershell(
+            script, windows_path(package / "startup-diagnostics/Report.ps1"), windows_path(output)
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        reports = json.loads(output.read_bytes())
+        for state in ("ON", "OFF", "UNKNOWN"):
+            with self.subTest(policy=state):
+                (finding,) = (line for line in reports[state] if line.startswith("结果　"))
+                if state == "ON":
+                    self.assertIn("最符合现有证据", finding)
+                    self.assertIn("系统目录优先", finding)
+                else:
+                    self.assertIn("原因待确认", finding)
+                self.assertNotIn("language_unlocker", finding)
+
+    def test_packaged_launchers_preserve_exit_code_after_pause(self):
+        launchers = self.build_installer_directory("launchers with spaces")
         wrapper = self.root / "run-launcher.ps1"
         wrapper.write_text("param([string]$Launcher)\n& $Launcher\nexit $LASTEXITCODE\n")
         for code in (0, 7):

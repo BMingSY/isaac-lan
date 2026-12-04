@@ -37,15 +37,9 @@ A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理
 
 从 Steam 库重新启动游戏并选择存档。打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
-如果仍找不到入口，让游戏停在主菜单，在开始菜单中打开 **Windows PowerShell (x86)**，粘贴下面的命令查看游戏加载的 DLL 路径。[微软 PowerShell 命令说明](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.management/get-process?view=powershell-5.1)
+如果仍找不到入口，双击解压目录里的 **`开始诊断.cmd`**。游戏已停在菜单时，工具会直接检查这次启动。要查明 Windows 如何选择 `winmm.dll`，先退出游戏再双击，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。
 
-```powershell
-Get-Process isaac-ng -Module |
-    Where-Object { $_.ModuleName -in 'winmm.dll', 'isaac_lan_probe.dll' } |
-    Select-Object -ExpandProperty FileName
-```
-
-正常时会列出两份 `winmm.dll`，一份在游戏目录，一份在 Windows 系统目录，还会列出 `isaac_lan_probe.dll`。如果只列出系统目录下的 `winmm.dll`，说明这次启动跳过了 Isaac LAN 加载器。反馈时可附上命令输出。
+打开的中文报告会列出结果、依据和处理办法。同时看到游戏目录和系统目录的 `winmm.dll`，以及联机主体 `isaac_lan_probe.dll`，是正常的加载结果。需要反馈时可发送 `诊断报告.txt`。要重读本机上次录制，双击 **`重新分析已有记录.cmd`**，也可以把已有的 `startup.pml` 拖到这个入口上。
 
 ## Q：切换忏悔和忏悔＋需要重装吗？
 

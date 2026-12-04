@@ -9,6 +9,7 @@ import re
 from zipfile import ZipFile
 
 import pefile
+import startup_diagnostics_package
 from extension_package import LOADER_ABI
 from game_profiles import (
     DEFAULT_BACKEND,
@@ -23,23 +24,27 @@ from game_profiles import (
 BINARIES = {"winmm.dll", "isaac_lan_probe.dll", "isaac_lan_check.exe"}
 PAYLOAD_FILES = BINARIES | {"game-profile.json", "payload.json"}
 STEAM_LOG_TOOLS = {"Collect-Steam-Logs.cmd", "collect_steam_logs.ps1"}
-SHARED_FILES = STEAM_LOG_TOOLS | {
-    "Install.cmd",
-    "Uninstall.cmd",
-    "install.ps1",
-    "install.py",
-    "README.md",
-    "README.en.md",
-    "LICENSE",
-    "FAQ.md",
-    "payload.json",
-    "licenses/MinHook-LICENSE.txt",
-    "licenses/imgui-LICENSE.txt",
-    "licenses/miniz-LICENSE.txt",
-    "licenses/zstd-LICENSE.txt",
-    "licenses/ENet-LICENSE.txt",
-    "licenses/GameNetworkingSockets-LICENSE.txt",
-}
+SHARED_FILES = (
+    STEAM_LOG_TOOLS
+    | startup_diagnostics_package.FILES
+    | {
+        "Install.cmd",
+        "Uninstall.cmd",
+        "install.ps1",
+        "install.py",
+        "README.md",
+        "README.en.md",
+        "LICENSE",
+        "FAQ.md",
+        "payload.json",
+        "licenses/MinHook-LICENSE.txt",
+        "licenses/imgui-LICENSE.txt",
+        "licenses/miniz-LICENSE.txt",
+        "licenses/zstd-LICENSE.txt",
+        "licenses/ENet-LICENSE.txt",
+        "licenses/GameNetworkingSockets-LICENSE.txt",
+    }
+)
 LEGACY_FILES = SHARED_FILES | PAYLOAD_FILES
 
 
@@ -189,6 +194,10 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
             directories = {b: root + f"backends/{b}/" for b in backends}
         if allow_legacy and not any(root + name in names for name in STEAM_LOG_TOOLS):
             expected = expected - STEAM_LOG_TOOLS
+        if allow_legacy and not any(
+            root + name in names for name in startup_diagnostics_package.FILES
+        ):
+            expected = expected - startup_diagnostics_package.FILES
         if allow_legacy and root + "LICENSE" not in names:
             # Published installers predating the project license had only the Chinese README.
             expected = expected - {"LICENSE", "README.en.md"}
@@ -214,6 +223,9 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
         launchers = {"Install.cmd": b"install.ps1", "Uninstall.cmd": b"install.ps1"}
         if "Collect-Steam-Logs.cmd" in expected:
             launchers["Collect-Steam-Logs.cmd"] = b"collect_steam_logs.ps1"
+        for name in startup_diagnostics_package.LAUNCHERS:
+            if name in expected:
+                launchers[name] = rb"%~dp0startup-diagnostics\Capture.ps1"
         for name, script in launchers.items():
             contents = zipped.read(root + name)
             if b"\r\n" not in contents or script not in contents:
