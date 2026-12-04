@@ -48,13 +48,19 @@ A：脚本会输出 `Isaac LAN [错误类别]`、具体原因和 `Next step` 处
 
 ## ARM64 设备使用 Proton 时，装好 Mod 后启动黑屏怎么办？
 
-在 Steam 库中打开《以撒的结合》的「属性 → 通用 → 启动选项」，使用下面这行再启动游戏。
+在安卓 **DroidDeck** 上，如果游戏停在 Steam 标志或退回游戏库，打开 DroidDeck 中《以撒的结合》的启动设置，选择「组件 → FEX 预设 → 稳定性（Stability）」。使用「性能 + TSO」预设时，即使在 Steam 启动项中设置了 `STEAM_FEX_MULTIBLOCK=0`，多基本块翻译仍会开启。[DroidDeck 的 FEX 预设](https://github.com/Droid-Deck/DroidDeck/blob/ed763ecb9b1c3f1c7183acb1c6594eb1c429b84c/app/src/main/java/com/droiddeck/launcher/core/FexPreset.kt#L14-L18)
+
+选好「稳定性」后，在 Steam 库中打开本游戏的「属性 → 通用 → 启动选项」，填入下面这行以加载 Isaac LAN。
+
+```text
+WINEDLLOVERRIDES="winmm=n,b" %command%
+```
+
+在其他使用 FEX 的 ARM64 Proton 环境中，用下面这行启动游戏，同时关闭多基本块翻译并加载 Isaac LAN。
 
 ```text
 STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 ```
-
-如果已经设置了 `WINEDLLOVERRIDES="winmm=n,b" %command%`，只需在原启动选项最前面加上 `STEAM_FEX_MULTIBLOCK=0` 和一个空格。这个设置会为以撒关闭 FEX 的多基本块翻译，避免 Mod 初始化完成后仍卡在游戏入口。
 
 ## 如何邀请 Steam 好友，遇到问题怎么收集日志？
 
@@ -67,9 +73,10 @@ STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理 → 浏览本地文件」。
 
 1. 找到 `isaac-ng.exe`，查看同一目录下有没有 `winmm.dll`。如果缺少，重新运行安装包里的 `Install.cmd`，选择这里的 `isaac-ng.exe`。
-2. 如果 `winmm.dll` 已经在游戏目录，右键 `isaac-ng.exe`，打开「属性 → 兼容性」，尝试勾选 **「禁用全屏优化」** 并点击「应用」。[微软全屏优化设置说明](https://devblogs.microsoft.com/directx/demystifying-full-screen-optimizations/)
+2. 右键 `isaac-ng.exe`，打开「属性 → 兼容性」，检查 **「禁用全屏优化」**，再打开「更改所有用户的设置」检查同一项。在哪一处已勾选，就在哪一处取消勾选并保存。
+3. 在 Steam 客户端左上角选择「Steam → 退出」，等客户端完全关闭后重新打开 Steam。也可以直接重启电脑。
 
-从 Steam 库重新启动游戏并选择存档。打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
+从 Steam 库启动游戏，选择存档后打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
 如果仍找不到入口，双击解压目录里的 **`Diagnose-Startup.cmd`**。游戏已停在菜单时，工具会直接检查这次启动。要查明 Windows 如何选择 `winmm.dll`，先退出游戏再双击，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。
 
