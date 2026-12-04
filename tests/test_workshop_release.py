@@ -361,12 +361,26 @@ def test_replace_notes_updates_both_languages_and_preserves_base_description(rel
             assert steam.metadata[language][field] == before[language][field]
 
 
-def test_reviewed_guide_reaches_pages_mod_and_downloaded_instructions(release):
+@pytest.mark.parametrize(
+    "wording, instructions",
+    [
+        ("联机 & 安装\n选择 <game> 目录。", "联机 & 安装\n选择 <game> 目录。"),
+        (
+            "[h2]Windows 安装[/h2]\n[b]Install.cmd[/b]\n\n[h2]Proton[/h2]\n"
+            "[olist]\n[*]运行命令\n[code]echo [b]\n[*]literal[/code]\n[*]启动游戏\n[/olist]\n\n"
+            "[list]\n[*][url=https://example.org/issues]反馈[/url]\n[/list]",
+            "Windows 安装\nInstall.cmd\n\nProton\n1. 运行命令\necho [b]\n[*]literal\n"
+            "2. 启动游戏\n\n- 反馈 (https://example.org/issues)",
+        ),
+    ],
+)
+def test_reviewed_guide_reaches_pages_mod_and_downloaded_instructions(
+    release, wording, instructions
+):
     steam, archive, notes, output = release
     for value in steam.metadata.values():
         value["description"] = "Isaac LAN v0.4.1\n\nNotes\n\n-----\n\nOld guide"
     guide = notes.with_name("guide.txt")
-    wording = "联机 & 安装\n选择 <game> 目录。"
     guide.write_text(wording + "\n", encoding="utf-8")
     workshop.prepare(
         steam, archive, notes, output, "v0.4.2", replace_notes_version="v0.4.1", guide=guide
@@ -377,8 +391,20 @@ def test_reviewed_guide_reaches_pages_mod_and_downloaded_instructions(release):
             "Isaac LAN v0.4.2\n\n[b]BUG修复[/b]\n\n- 修复崩溃。",
             wording,
         ]
-    assert ET.parse(steam.base / "metadata.xml").findtext("description") == wording
-    assert (steam.base / "安装说明.txt").read_text(encoding="utf-8") == wording + "\n"
+    assert ET.parse(steam.base / "metadata.xml").findtext("description") == instructions
+    assert (steam.base / "安装说明.txt").read_text(encoding="utf-8") == instructions + "\n"
+
+
+def test_format_only_edit_after_guide_review_stops_publication(release):
+    steam, archive, notes, output = release
+    guide = notes.with_name("guide.txt")
+    guide.write_text("[h2]Windows[/h2]", encoding="utf-8")
+    workshop.prepare(steam, archive, notes, output, "v0.4.2", prepend_notes=True, guide=guide)
+    (output / "reviewed-guide.txt").write_text("[b]Windows[/b]\n", encoding="utf-8")
+    steam.calls.clear()
+    with pytest.raises(ValueError, match="Reviewed Workshop guide changed"):
+        workshop.publish(steam, output)
+    assert steam.calls == []
 
 
 def test_reviewed_guide_cannot_update_download_without_pages(release):

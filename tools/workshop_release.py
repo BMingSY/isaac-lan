@@ -60,6 +60,41 @@ def steam_notes(text):
     )
 
 
+def plain_guide(text):
+    """Keep commands and URLs readable outside the Workshop BBCode renderer."""
+    counters = []
+
+    def render(match):
+        if match["code"] is not None:
+            return match["code"]
+        if match["url"] is not None:
+            return f"{match['label']} ({match['url']})"
+        if match["list"]:
+            counters.append(0 if match["list"] == "olist" else None)
+        elif match["end"]:
+            if not counters:
+                return match[0]
+            counters.pop()
+        elif match["item"]:
+            if not counters:
+                return match[0]
+            if counters[-1] is None:
+                return "- "
+            counters[-1] += 1
+            return f"{counters[-1]}. "
+        return ""
+
+    return re.sub(
+        r"\[code\](?P<code>.*?)\[/code\]"
+        r"|\[url=(?P<url>https?://[^\]\n]+)\](?P<label>[^\n]*?)\[/url\]"
+        r"|^\[(?P<list>o?list)\](?:\n|$)|^\[/(?P<end>o?list)\](?:\n|$)"
+        r"|^(?P<item>\[\*\])|\[/?(?:h[1-3]|b)\]",
+        render,
+        text,
+        flags=re.DOTALL | re.MULTILINE,
+    ).rstrip("\n")
+
+
 def windows_path(path):
     path = Path(path).resolve()
     if os.name == "nt":
@@ -235,15 +270,16 @@ def prepare(
     if count != 1:
         raise ValueError("Expected one Workshop metadata version")
     if guide_text is not None:
+        instructions = plain_guide(guide_text)
         updated, count = re.subn(
             r"<description>.*?</description>",
-            lambda _: f"<description>{escape(guide_text)}</description>",
+            lambda _: f"<description>{escape(instructions)}</description>",
             updated,
             flags=re.DOTALL,
         )
-        if count != 1 or ET.fromstring(updated).findtext("description") != guide_text:
+        if count != 1 or ET.fromstring(updated).findtext("description") != instructions:
             raise ValueError("Expected one Workshop metadata description")
-        (content / "安装说明.txt").write_bytes((guide_text + "\n").encode("utf-8"))
+        (content / "安装说明.txt").write_bytes((instructions + "\n").encode("utf-8"))
     (content / "metadata.xml").write_bytes(updated.encode("utf-8"))
     if preview is not None:
         shutil.copy2(preview, content / "preview.png")
@@ -286,6 +322,9 @@ def prepare(
             manifest["presentation"]["replace_notes_version"] = replace_notes_version
         if guide_text is not None:
             manifest["presentation"]["guide_sha256"] = digest(content / "安装说明.txt")
+            guide_copy = output / "reviewed-guide.txt"
+            guide_copy.write_bytes((guide_text + "\n").encode("utf-8"))
+            manifest["presentation"]["reviewed_guide_sha256"] = digest(guide_copy)
         if preview_upload is not None:
             upload_copy = output / f"upload-preview{preview_upload.suffix.lower()}"
             shutil.copy2(preview_upload, upload_copy)
@@ -332,6 +371,15 @@ def load_prepared(output):
                 or ET.parse(output / "content/metadata.xml").findtext("description") != guide_text
             ):
                 raise ValueError("Prepared Workshop guide differs from reviewed wording")
+            if "reviewed_guide_sha256" in presentation:
+                reviewed = output / "reviewed-guide.txt"
+                markup = reviewed.read_text(encoding="utf-8").rstrip("\n")
+                if (
+                    digest(reviewed) != presentation["reviewed_guide_sha256"]
+                    or plain_guide(markup) != guide_text
+                ):
+                    raise ValueError("Reviewed Workshop guide changed")
+                guide_text = markup
         expected_languages = LANGUAGES if updates_notes else ("english",)
         if set(presentation["descriptions"]) != set(expected_languages):
             raise ValueError("Prepared description languages changed")

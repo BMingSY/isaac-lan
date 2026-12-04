@@ -41,7 +41,7 @@ python tools/workshop_release.py prepare \
 
 常规发版使用 `--replace-notes-version`，版本号必须与现有段落一致，不能同时传入 `--prepend-notes`。工具检查两种语言的介绍均以该版本标题开头，并具有 `-----` 分隔的项目介绍。任一语言的版本或结构不匹配时停止准备，核查并准备修正后的完整文本，不以 prepend 堆叠内容或发布部分修改。
 
-更新项目介绍和安装说明时，将完整文案保存到[工坊指南](https://github.com/BMingSY/isaac-lan/blob/main/package/workshop-guide.txt)，与发布说明一并审阅。在 `prepare` 命令中添加 `--guide package/workshop-guide.txt`，两种语言分隔线后的介绍、Mod 的 `metadata.xml` 描述和下载目录中的 `安装说明.txt` 均采用该文案。常规发版沿用远端原文，可省略此参数。
+更新项目介绍和安装说明时，将完整文案保存到[工坊指南](https://github.com/BMingSY/isaac-lan/blob/main/package/workshop-guide.txt)，与发布说明一并审阅。在 `prepare` 命令中添加 `--guide package/workshop-guide.txt`，两种语言的页面会保留指南中的 Steam BBCode 排版。Mod 的 `metadata.xml` 描述和下载目录中的 `安装说明.txt` 使用同一文案的纯文本，保留列表编号、命令和链接地址。常规发版沿用远端原文，可省略此参数。
 
 用户明确要求更换封面时，在 `prepare` 命令中追加 `--preview docs/assets/steam-workshop-cover.png`。准备结果包含两种语言的完整介绍；指定封面时还包含其哈希，发布前核对与已确认文案、原介绍和指定图片一致。
 
