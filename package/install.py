@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import struct
@@ -613,6 +614,16 @@ def main():
     try:
         result = install(Path(__file__).resolve().parent, args.game_directory, args.mode)
         print(json.dumps(result, ensure_ascii=False))
+        if (
+            args.mode == "Install"
+            and sys.platform == "linux"
+            and platform.machine().lower() in ("aarch64", "arm64")
+        ):
+            print(
+                "Steam > Properties > General > Launch Options (ARM64 Proton)\n"
+                'STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%',
+                file=sys.stderr,
+            )
     except (ValueError, OSError, KeyError, struct.error) as error:
         parser.exit(1, error_message(error) + "\n")
 
