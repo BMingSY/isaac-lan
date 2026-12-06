@@ -26,8 +26,9 @@ struct Game {
     unsigned fadeAction, fadeAlpha, restartHeldFrames;
 };
 // Register edition-specific native entries in the same transaction as the shared session hooks.
-using SessionHooks = native_hooks::Group<15>;
-bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks);
+using SessionHooks = native_hooks::Group<16>;
+using OwnsSteamLobby = bool (*)(std::uint64_t);
+bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby ownsSteamLobby);
 void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept;
 struct Bindings {
     std::uint32_t manager, game;
@@ -42,6 +43,7 @@ struct Bindings {
     unsigned completionDefinitions = 0, playerRoster = 0, playerController = 0, difficulty = 0;
     unsigned progressTryUnlock = 0, progressIncreaseCounter = 0;
     void (*enableCrimeMode)(std::uintptr_t image, void* seeds) = nullptr;
+    bool (*clearFileSelectSteamInvite)(std::uintptr_t image, std::uint64_t lobby) = nullptr;
 };
 extern const Bindings bindings;
 } // namespace isaac::engine::native_session

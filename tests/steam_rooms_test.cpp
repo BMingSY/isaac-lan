@@ -17,7 +17,7 @@ struct Platform {
     std::vector<Id> list, left, requests, members{me, friendId};
     std::string localLocation;
     std::map<std::string, int> estimates;
-    unsigned relayStarts = 0, locationWrites = 0;
+    unsigned relayStarts = 0, locationWrites = 0, listRequests = 0;
     bool routeAvailable = true;
     unsigned routeAttempts = 0;
     std::chrono::steady_clock::time_point now{};
@@ -91,7 +91,10 @@ Api makeApi() {
         platform.expected = id;
         return 2;
     };
-    a.list = [](void*) -> Call { return 3; };
+    a.list = [](void*) -> Call {
+        ++platform.listRequests;
+        return 3;
+    };
     a.completed = [](void*, Call, bool*) { return platform.ready; };
     a.result = [](void*, Call, void* result, int, int type, bool*) {
         if (type == createResult)
@@ -513,6 +516,43 @@ void guestNetworkRecovery() {
     require(!guest.recovering() && !guest.canRejoin() && !guest.active(),
             "Restored lobby membership bypassed revoked seat admission");
 }
+void browserRefresh() {
+    using namespace std::chrono_literals;
+    platform = {};
+    Rooms rooms(
+        makeApi(),
+        [](Api&, Id, Logger) -> std::shared_ptr<Transport> { return std::make_shared<Route>(); },
+        [] { return platform.now; });
+    auto poll = [&] { rooms.poll({"version", "fingerprint"}, true, {}, nullptr); };
+    platform.ready = true;
+    poll();
+    require(rooms.create(), "Could not prepare room metadata");
+    poll();
+    rooms.leave();
+    require(rooms.browse(), "Could not open empty browser");
+    poll();
+    require(rooms.rooms().empty(), "Unexpected initial listing");
+    platform.owner = friendId;
+    platform.data[roomId]["il_host"] = std::to_string(friendId);
+    platform.list = {roomId};
+    platform.now += 6s;
+    poll();
+    require(platform.listRequests == 1, "Requested a list without an open browser");
+    rooms.rooms();
+    rooms.rooms();
+    require(platform.listRequests == 2, "Empty browser did not issue exactly one refresh");
+    poll();
+    require(rooms.rooms().size() == 1, "Room published after the first search stayed hidden");
+    platform.now += 6s;
+    require(rooms.rooms().size() == 1 && !rooms.busy() && platform.listRequests == 3,
+            "An in-flight refresh hid or disabled the visible room");
+    require(rooms.join(roomId), "Could not select a room during a refresh");
+    poll();
+    require(rooms.active(), "Refresh displaced the join result");
+    rooms.leave();
+    platform.now += 6s;
+    require(rooms.rooms().empty() && platform.listRequests == 3, "Closed browser kept searching");
+}
 void browserLatency() {
     platform = {};
     Rooms rooms(makeApi(), [](Api&, Id, Logger) -> std::shared_ptr<Transport> {
@@ -580,5 +620,6 @@ int main(int argc, char** argv) {
                     {{"rooms", contracts},
                      {"overlay-rejoin", overlayRejoin},
                      {"guest-network-recovery", guestNetworkRecovery},
+                     {"browser-refresh", browserRefresh},
                      {"browser-latency", browserLatency}});
 }

@@ -182,6 +182,8 @@ inline constexpr std::uint32_t progressTryUnlock = 0x53eeb0;
 inline constexpr std::uint32_t progressIncreaseCounter = 0x53efd0;
 inline constexpr std::uint32_t recordCompletionBoundary = 0x57166d;
 inline constexpr std::uint32_t officialLobbyMemberChange = 0x6441e0;
+inline constexpr std::uint32_t officialLobbyInvite = 0x518570;
+inline constexpr std::uint32_t fileSelectSetLobby = 0x5f3770;
 inline constexpr std::uint32_t runtimeNetStartGame = 0x56ea00;
 inline constexpr std::uint32_t managerSave = 0x56eec0;
 inline constexpr std::uint32_t managerDeleteSave = 0x56f120;
@@ -337,6 +339,7 @@ inline constexpr std::uint32_t entity = entry::entityRTTIName - name;
 inline constexpr std::uint32_t npc = entry::npcRTTIName - name;
 } // namespace rtti
 namespace globals {
+inline constexpr std::uint32_t steamLobbyVtable = 0x7c3420;
 inline constexpr std::uint32_t inputManager = 0x880068;
 inline constexpr std::uint32_t renderer = 0x89f950;
 inline constexpr std::uint32_t menuManager = 0x89b9a4;

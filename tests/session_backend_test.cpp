@@ -129,6 +129,7 @@ void __cdecl unrelated() {
 void __cdecl replacement() {
     events.emplace_back("unrelated-hook");
 }
+constexpr std::uint64_t modLobbyId = 0x186000100000123ULL;
 #ifndef ISAAC_LAN_TEST_REPENTANCE
 struct MemberNotice {
     const void* reference;
@@ -159,6 +160,44 @@ void lobbyMembers() {
                                                              {reference.data(), &member, left}},
             "Only resolved official lobby events should reach the original handler with their "
             "arguments");
+}
+using LobbyRef = std::array<const void*, 3>;
+std::vector<std::pair<const LobbyRef*, void*>> nativeInvites;
+void __cdecl nativeLobbyInvite(const LobbyRef* lobby, void* context) {
+    nativeInvites.emplace_back(lobby, context);
+}
+unsigned releasedLobbies;
+void __attribute__((fastcall)) setFileLobby(void* fileSelect, void*, LobbyRef replacement) {
+    auto& pending = field<LobbyRef>(fileSelect, 0x698);
+    require(pending[1] && pending[2] && !replacement[1] && !replacement[2],
+            "File selection must release the owning reference through its setter");
+    pending[1] = pending[2] = nullptr;
+    ++releasedLobbies;
+}
+void lobbyInvites() {
+    std::array<unsigned char, 0x1000> menus{};
+    std::array<unsigned char, 0x18> lobby{};
+    auto& pending = field<LobbyRef>(menus.data(), 0x2f4 + 0x698);
+    const int owner = 1;
+    pending = {nullptr, lobby.data(), &owner};
+    field<void*>(image, backend::globals::menuManager) = menus.data();
+    field<std::uint64_t>(lobby.data(), 0x10) = modLobbyId;
+    auto notify = entry<decltype(&nativeLobbyInvite)>(backend::entry::officialLobbyInvite);
+    notify(&pending, &lobby);
+    require(!session::clearFileSelectSteamInvite(modLobbyId), "Claimed a non-Steam lobby");
+    field<void*>(lobby.data()) = image + backend::globals::steamLobbyVtable;
+    field<std::uint64_t>(lobby.data(), 0x10) = modLobbyId + 1;
+    notify(&pending, menus.data());
+    require(!session::clearFileSelectSteamInvite(modLobbyId), "Released a different Steam lobby");
+    field<std::uint64_t>(lobby.data(), 0x10) = modLobbyId;
+    notify(&pending, menus.data());
+    require(nativeInvites == decltype(nativeInvites){{&pending, &lobby}, {&pending, menus.data()}},
+            "Running-game invite routing lost a native event or forwarded the Mod's lobby");
+    require(session::clearFileSelectSteamInvite(modLobbyId) &&
+                !session::clearFileSelectSteamInvite(modLobbyId) && releasedLobbies == 1,
+            "Save selection did not transfer the matching invite exactly once");
+    field<void*>(image, backend::globals::menuManager) = nullptr;
+    require(!session::clearFileSelectSteamInvite(modLobbyId), "Cleared a missing save menu");
 }
 #endif
 bool isolatedUnlock = false;
@@ -374,6 +413,7 @@ session::Callbacks handlers() {
         .largeFloor = nullptr,
         .deleteThis = nullptr,
         .rewardChallenge = nullptr,
+        .ownsSteamLobby = [](std::uint64_t id) { return id == modLobbyId; },
     };
 }
 void prepare() {
@@ -413,6 +453,8 @@ void prepare() {
     patch(backend::entry::progressSaveCloud, persistCloud);
     patch(backend::entry::progressSaveFile, persistFile);
     patch(backend::entry::officialLobbyMemberChange, nativeMemberChange);
+    patch(backend::entry::officialLobbyInvite, nativeLobbyInvite);
+    patch(backend::entry::fileSelectSetLobby, setFileLobby);
 #endif
     patch(backend::entry::recordCompletionBoundary, completionOriginal);
     patch(backend::entry::progressTryUnlock, nativeUnlock);
@@ -806,6 +848,7 @@ int main() {
     prepare();
 #ifndef ISAAC_LAN_TEST_REPENTANCE
     lobbyMembers();
+    lobbyInvites();
 #endif
     completion();
     hooks();

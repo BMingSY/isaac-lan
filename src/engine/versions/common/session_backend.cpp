@@ -199,7 +199,7 @@ bool installHooks(std::uintptr_t base, const Callbacks& handlers) {
            hooks.add(base + binding.entry.executeMenu, menuHook, originalMenu) &&
            hooks.add(base + binding.entry.serializeProgress, serializeHook, originalSerialize) &&
            hooks.add(base + binding.progressTryUnlock, unlockHook, originalUnlock) &&
-           native_session::addVersionHooks(base, hooks) &&
+           native_session::addVersionHooks(base, hooks, handlers.ownsSteamLobby) &&
            hooks.add(base + binding.entry.start, startHook, originalStart) &&
            hooks.add(base + binding.entry.executeStart, executeStartHook, originalExecuteStart) &&
            hooks.add(base + binding.entry.update, updateHook, originalUpdate) &&
@@ -226,6 +226,10 @@ bool install(std::uintptr_t base, const Callbacks& handlers) {
 }
 bool managerReady() {
     return image && manager();
+}
+bool clearFileSelectSteamInvite(std::uint64_t lobby) {
+    return lobby && installed && binding.clearFileSelectSteamInvite &&
+           binding.clearFileSelectSteamInvite(image, lobby);
 }
 bool gameReady() {
     return image && game();
