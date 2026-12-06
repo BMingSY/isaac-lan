@@ -293,10 +293,6 @@ function registry.enable(id, enabled)
     end
     return true
 end
-function registry.isEnabled(id)
-    local entry = definitions[id]
-    return entry ~= nil and entry.enabled and entry.state == "active"
-end
 function registry.status()
     local result = {}
     for id, entry in pairs(definitions) do
