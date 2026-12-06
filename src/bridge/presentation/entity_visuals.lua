@@ -24,36 +24,44 @@ return function(fields)
             )
         end
         local function observe(prior, entity, value, now, captured)
-            local visual = { at = captured or now, received = now }
             local sprite = value[E.sprite]
-            if
-                sprite
-                and (
-                    locomotion[sprite[S.animation]] or sprite[S.animation]:match("^RegularTear%d+$")
-                )
-            then
-                visual.animation, visual.frame = sprite[S.animation], sprite[S.frame]
-                visual.path = sprite[S.path]
-                local same = prior
-                    and prior.animation == visual.animation
-                    and prior.path == visual.path
-                visual.length = same and prior.length
-                    or native.sprite_animation_length(entity:GetSprite())
-                visual.speed = entity:GetSprite().PlaybackSpeed
-            end
+            local animation = sprite and sprite[S.animation]
+            local animate = animation
+                and (locomotion[animation] or animation:match("^RegularTear%d+$"))
             local tear = value[E.type] == tearType and entity:ToTear()
-            if
-                tear
+            local airborne = tear
                 and (value[E.variant] == variants.BLUE or value[E.variant] == variants.BLOOD)
                 and tear.TearFlags == normalFlags
                 and tear.WaitFrames == 0
                 and tear.Height < groundHeight
-            then
+            if not animate and not airborne then
+                return nil
+            end
+            -- Preserve the displayed trajectory before replacing its authority sample.
+            local previousHeight = airborne and prior and prior.height and height(prior, now)
+            local visual = prior or {}
+            if animate then
+                local path = sprite[S.path]
+                local source
+                if visual.animation ~= animation or visual.path ~= path then
+                    source = entity:GetSprite()
+                    visual.length = native.sprite_animation_length(source)
+                end
+                visual.animation, visual.path, visual.frame = animation, path, sprite[S.frame]
+                -- A single-frame animation always presents frame zero.
+                visual.speed = visual.length > 1 and (source or entity:GetSprite()).PlaybackSpeed
+                    or 0
+            else
+                visual.animation = nil
+            end
+            visual.at, visual.received = captured or now, now
+            visual.height, visual.presentedHeight = nil, nil
+            if airborne then
                 visual.height, visual.falling, visual.acceleration =
                     tear.Height, tear.FallingSpeed, tear.FallingAcceleration
                 visual.correction = 0
-                if prior and prior.height then
-                    visual.correction = height(prior, now) - height(visual, now)
+                if previousHeight then
+                    visual.correction = previousHeight - height(visual, now)
                 end
             end
             return visual

@@ -65,7 +65,23 @@ return function(fields)
             end
             local prior = motion[v[Entity.id]]
             local actor = v[Entity.type] == deps.playerType
-            local position, velocity = vec(v[Entity.position]), vec(v[Entity.velocity])
+            local coordinates, speed = v[Entity.position], v[Entity.velocity]
+            local position, velocity
+            local previousTrack = registered and prior and prior.track
+            if
+                previousTrack
+                and previousTrack.stationary
+                and prior.velocity.X == 0
+                and prior.velocity.Y == 0
+                and speed[1] == 0
+                and speed[2] == 0
+                and coordinates[1] == previousTrack.x
+                and coordinates[2] == previousTrack.y
+            then
+                position, velocity = previousTrack.target, prior.velocity
+            else
+                position, velocity = vec(coordinates), vec(speed)
+            end
             local m = prior or {}
             m.target, m.display, m.velocity, m.at, m.tick =
                 position, m.display or position, velocity, now, tick
@@ -83,7 +99,7 @@ return function(fields)
                 not not v[Entity.npc]
             )
             if not actor and motionPresentation.trackVisual then
-                m.visual = motionPresentation.trackVisual(m.visual, e, v, now)
+                m.visual = motionPresentation.trackVisual(registered and m.visual, e, v, now)
             end
             motion[v[Entity.id]] = m
         end

@@ -532,6 +532,17 @@ void checkOrderAndFailures() {
         require(setters == std::vector<std::string>({"size", "damage", "color", "height", "scale"}),
                 "Native setters were skipped, reordered or used the wrong calling convention");
     }
+    const auto restored = entity;
+    entity = initial;
+    setters.clear();
+    auto truncated = bytes;
+    truncated.pop_back();
+    rejects([&] { call(adapter::run<2>, {entitySprite(), p, Value::s(truncated)}); },
+            "Truncated tuple after a successful restore was accepted");
+    require(entity == initial && setters.empty(),
+            "Failed decode after a valid tuple changed state");
+    call(adapter::run<2>, {entitySprite(), p, Value::s(bytes)});
+    require(entity == restored, "Valid tuple failed to restore drift after a rejected snapshot");
     reset(5);
     const auto shop = plan(5, names({"Price", "ShopItemId"}));
     for (int id : {INT32_MIN, -100, -2, 7, 100, INT32_MAX}) {

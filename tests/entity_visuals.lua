@@ -1,7 +1,7 @@
 local root = assert(arg[1])
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local E, S = fields.entity, fields.sprite
-local reads, writes = 0, 0
+local reads, writes, spriteReads, length = 0, 0, 0, 8
 local sprite = { name = "Idle", frame = 2, PlaybackSpeed = 1 }
 function sprite:GetAnimation()
     return self.name
@@ -19,6 +19,7 @@ end
 local entity =
     { Height = -23, FallingSpeed = 0.5, FallingAcceleration = 0, TearFlags = 0, WaitFrames = 0 }
 function entity:GetSprite()
+    spriteReads = spriteReads + 1
     return sprite
 end
 function entity:ToTear()
@@ -31,7 +32,7 @@ local presentation = dofile(root .. "/src/bridge/presentation/entity_visuals.lua
     {
         sprite_animation_length = function()
             reads = reads + 1
-            return 8
+            return length
         end,
     },
     dofile(root .. "/src/bridge/presentation/tear_motion.lua")(function() end),
@@ -72,7 +73,8 @@ assert(sprite.frame == 7, "Display crossed an unconfirmed animation boundary")
 sprite.name, value[E.sprite][S.animation] = "Attack", "Attack"
 local before = writes
 entity.TearFlags = 1
-visual = presentation.observe(nil, entity, value, 4, 4)
+visual = presentation.observe(visual, entity, value, 4, 4)
+assert(not visual)
 local height = entity.Height
 presentation.present(visual, entity, 4.1)
 assert(
@@ -84,4 +86,13 @@ value[E.sprite][S.path] = "replacement.anm2"
 local beforeReads = reads
 presentation.observe(visual, entity, value, 5, 5)
 assert(reads == beforeReads + 1, "Entity/animation replacement reused a stale length")
+value[E.type], length = 5, 1
+value[E.sprite][S.path], value[E.sprite][S.frame] = "coin.anm2", 0
+visual = presentation.observe(visual, entity, value, 6, 6)
+local beforeSpriteReads = spriteReads
+assert(presentation.observe(visual, entity, value, 7, 7) == visual)
+assert(spriteReads == beforeSpriteReads, "Static coin re-read native animation properties")
+sprite.frame = 1
+presentation.present(visual, entity, 7)
+assert(sprite.frame == 0, "Static coin did not correct its local frame")
 print("PASS bounded animation/altitude, authority handoff, replacement and gameplay isolation")

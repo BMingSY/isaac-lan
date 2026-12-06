@@ -4,6 +4,8 @@ local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local trace, shared, scope, fail, waiting, epoch, roomIndex = {}, {}, nil, nil, false, 1, 84
 local current, restoredCurrent = { 0, 1 }, nil
 local reclaimWave = false
+local pickup, pickupState
+local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local function record(name)
     trace[#trace + 1] = name
     assert(fail ~= name, "failure at " .. name)
@@ -39,14 +41,18 @@ player.ToPlayer = function()
 end
 local vector
 vector = function(value)
-    return setmetatable({ value[1], value[2] }, {
+    return setmetatable({ value[1], value[2], X = value[1], Y = value[2] }, {
         __mul = function(a, b)
             return vector({ a[1] * b, a[2] * b })
         end,
     })
 end
-local createReplica =
-    dofile(root .. "/src/bridge/sync/replica.lua")(dofile(root .. "/src/bridge/sync/fields.lua"))
+local movement = dofile(root .. "/src/bridge/presentation/motion.lua")(fields)(nil, nil, {
+    vector = function(x, y)
+        return vector({ x, y })
+    end,
+})
+local createReplica = dofile(root .. "/src/bridge/sync/replica.lua")(fields)
 local decodes, refreshItems = 0, nil
 local pointers = {}
 local replica = createReplica({
@@ -140,9 +146,7 @@ local replica = createReplica({
         reset = noop,
     },
     motion = {
-        track = function()
-            return {}
-        end,
+        track = movement.track,
         reset = function()
             record("motion-reset")
         end,
@@ -198,6 +202,9 @@ local replica = createReplica({
         assert(scope == "room")
         assert(restoredCurrent[1] == current[1] and restoredCurrent[2] == current[2])
         record("entities")
+        if pickupState then
+            context.apply(pickup, pickupState, context.ref(pickupState[fields.entity.id]) == pickup)
+        end
         if reclaimWave then
             context.reclaim()
         end
@@ -391,7 +398,6 @@ for _, half in ipairs({ false, true, true }) do
     assert(replica.apply(packet(5), 5, 0, half))
     assert(shared.greed == 2, "Native room cleanup advanced the authoritative Greed wave")
 end
-local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local changed = codec.decode(packet(6))
 local inventory = changed[9][1][fields.actor.inventory]
 inventory[fields.inventory.items] = { { 1, 1 }, { 2, 1 } }
@@ -434,6 +440,28 @@ assert(
     replica.apply(packet(34), 34, 0) and #pointers == pointerCount + 2,
     "Expired reference was retained"
 )
+local E = fields.entity
+pickup = {}
+local function acceptPickup(tick, x, speed)
+    pickupState =
+        { [E.id] = 124, [E.type] = 5, [E.position] = { x, 0 }, [E.velocity] = { speed, 0 } }
+    assert(replica.apply(packet(tick), tick, 0))
+    local _, _, motion = replica.present("", 0)
+    return motion[124].target, motion[124].velocity
+end
+local anchor, stopped = acceptPickup(35, 20, 0)
+local sameAnchor, sameSpeed = acceptPickup(36, 20, 0)
+assert(sameAnchor == anchor and sameSpeed == stopped, "Unchanged pickup rebuilt its vectors")
+-- A second apply at the same tick can update the model before the motion track advances.
+acceptPickup(36, 30, 0)
+assert(acceptPickup(37, 20, 0).X == 20, "Reused an unconfirmed pickup position")
+local moving, velocity = acceptPickup(38, 21, 1)
+assert(moving.X == 21 and velocity.X == 1, "Stationary pickup failed to resume motion")
+pickup = {}
+local replacement = acceptPickup(39, 21, 0)
+assert(replacement ~= moving)
+roomIndex = roomIndex + 1
+assert(acceptPickup(40, 21, 0) ~= replacement, "Pickup anchor survived a room change")
 replica.reset()
 local resetTick, resetActors, resetMotion = replica.present("", 0)
 assert(resetTick == -1 and #resetActors == 0 and next(resetMotion) == nil)

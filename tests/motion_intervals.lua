@@ -133,6 +133,7 @@ local still = state.track
 assert(still.stationary and motion.sample(still, 7) == still.target)
 accept(7, 1, 20, 0)
 assert(state.track == still and state.track.stationary)
+assert(still.tick == 1 and still.received == 7 and still.at == 7)
 accept(8, 2, 20, 60)
 assert(not state.track.stationary)
 close(render(8 + 1 / 60), 21)

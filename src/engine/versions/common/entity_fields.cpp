@@ -31,10 +31,19 @@ struct Node {
     unsigned count = 0, next = 0;
     bool array = false;
 };
+using Values = std::array<std::array<std::uint32_t, std::size(properties::colorOffsets)>, maxNodes>;
+// Common entity property tuples fit in this prefix. Larger records use the ordinary decoder.
+constexpr unsigned maxCachedFieldBytes = 256;
+struct PackedFields {
+    std::array<std::uint8_t, maxCachedFieldBytes> bytes{};
+    std::size_t size = 0;
+    Values values{};
+};
 struct Plan {
     std::uint32_t magic = planMagic;
     unsigned type = 0, used = 0;
     std::array<Node, maxNodes> nodes{};
+    PackedFields lastPacked;
 };
 template <class T> T& at(Address address, unsigned offset) {
     return *reinterpret_cast<T*>(address + offset);
@@ -77,10 +86,10 @@ unsigned compile(lua_State* L, int value, Plan& plan, unsigned depth) {
     node.next = plan.used;
     return index;
 }
-const Plan& checkedPlan(lua_State* L, int index) {
+Plan& checkedPlan(lua_State* L, int index) {
     if (api.type(L, index) != LuaType::userdata || api.rawLength(L, index) != sizeof(Plan))
         throw std::runtime_error("Invalid entity field plan handle");
-    const auto& plan = *static_cast<const Plan*>(api.toUserdata(L, index));
+    auto& plan = *static_cast<Plan*>(api.toUserdata(L, index));
     if (plan.magic != planMagic || !plan.used || plan.used > maxNodes || !plan.nodes[0].array ||
         (plan.type != properties::spriteType && !properties::supported(plan.type)))
         throw std::runtime_error("Invalid entity field plan handle");
@@ -286,7 +295,6 @@ void writeReal(Address entity, const properties::Field& field, float value) {
         throw std::runtime_error("Pickup setter requires an integer field");
     }
 }
-using Values = std::array<std::array<std::uint32_t, std::size(properties::colorOffsets)>, maxNodes>;
 std::int64_t packedInteger(state_codec::Reader& reader, state_codec::Tag tag) {
     if (tag == state_codec::Tag::int32)
         return std::bit_cast<std::int32_t>(static_cast<std::uint32_t>(reader.integer(4)));
@@ -350,6 +358,25 @@ void validatePacked(state_codec::Reader& reader, const Plan& plan, unsigned inde
     default:
         throw std::runtime_error("Only numeric entity fields can be packed");
     }
+}
+void decodePacked(Plan& plan, std::span<const std::uint8_t> bytes, Values& values) {
+    auto& cached = plan.lastPacked;
+    const bool small = !bytes.empty() && bytes.size() <= cached.bytes.size();
+    if (!small || cached.size != bytes.size() ||
+        !std::equal(bytes.begin(), bytes.end(), cached.bytes.begin())) {
+        state_codec::Reader reader(bytes);
+        if (small)
+            cached.size = 0;
+        validatePacked(reader, plan, 0, small ? cached.values : values);
+        reader.finish();
+        if (!small)
+            return;
+        std::copy(bytes.begin(), bytes.end(), cached.bytes.begin());
+        cached.size = bytes.size();
+    }
+    // Native setters may run callbacks. Each apply owns its decoded values even if a
+    // nested restore changes the plan's most recent tuple.
+    std::copy_n(cached.values.begin(), plan.used, values.begin());
 }
 void validate(lua_State* L, const Plan& plan, unsigned index, int value, Values& values) {
     const auto& node = plan.nodes[index];
@@ -538,7 +565,7 @@ template <int Operation> int run(lua_State* L) {
             if (!plan->nodes[0].array)
                 throw std::runtime_error("Entity field root must be an array");
         } else {
-            const auto& plan = checkedPlan(L, 2);
+            auto& plan = checkedPlan(L, 2);
             if (sprite != (plan.type == properties::spriteType))
                 throw std::runtime_error("Native field plan domain mismatch");
             const auto entity = sprite ? checkedSprite(L) : checkedEntity(L, plan);
@@ -568,10 +595,8 @@ template <int Operation> int run(lua_State* L) {
                     const auto bytes = api.toString(L, 3, &size);
                     if (size > maxPackedBytes)
                         throw std::runtime_error("Packed entity field size exceeded");
-                    state_codec::Reader reader(
-                        {reinterpret_cast<const std::uint8_t*>(bytes), size});
-                    validatePacked(reader, plan, 0, values);
-                    reader.finish();
+                    decodePacked(plan, {reinterpret_cast<const std::uint8_t*>(bytes), size},
+                                 values);
                 } else
                     validate(L, plan, 0, 3, values);
                 apply(plan, entity, values);

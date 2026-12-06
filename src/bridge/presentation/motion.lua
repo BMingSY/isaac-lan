@@ -62,6 +62,20 @@ return function(fields)
             local x, y = position.X, position.Y
             local vx, vy = velocity.X * (rate or 1), velocity.Y * (rate or 1)
             local at = captured or now
+            if
+                prior
+                and prior.stationary
+                and x == prior.x
+                and y == prior.y
+                and vx == 0
+                and vy == 0
+            then
+                -- A repeated anchor needs its new timestamps, even after a stalled view.
+                prior.target, prior.tick, prior.at, prior.received = position, tick, at, now
+                prior.npc, prior.damping, prior.correctionTime = npc, 0, CORRECTION_TIME
+                prior.correctionSpeed, prior.correctionDistance = nil, 0
+                return prior
+            end
             local damping, braking = 0, false
             if npc and prior and prior.npc then
                 local interval = (tick - prior.tick) / (rate or 1)
