@@ -1,20 +1,26 @@
 import csv
 import io
 
+import pytest
+
 from testing.input_response import measure, passed
 
 
-def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp_path):
+@pytest.mark.parametrize("injected", [False, True])
+def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp_path, injected):
     source = io.StringIO()
     fields = (
         "time,tick,capture,raw_x,raw_y,sent_x,sent_y,preview_x,preview_y,"
         "x,y,before_vx,before_vy,after_vx,after_vy,correction_step"
     ).split(",")
+    if injected:
+        fields.extend(("edge", "injected_ms"))
     writer = csv.DictWriter(source, fieldnames=fields)
     writer.writeheader()
     velocity, position = 0.0, 300.0
     for frame in range(820):
-        direction = -(frame // 11 % 2)
+        edge = frame // 11
+        direction = (1, -1, 0)[edge % 3] if injected else -(edge % 2)
         velocity = velocity * 0.88 + direction * 30
         position += velocity / 60
         writer.writerow(
@@ -37,6 +43,11 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
                 after_vx=velocity,
                 after_vy=0,
                 correction_step=0,
+                **(
+                    {"edge": edge, "injected_ms": round(edge * 11 / 60 * 1000) - 9}
+                    if injected
+                    else {}
+                ),
             )
         )
     csv_path, log_path = tmp_path / "response.csv", tmp_path / "log.txt"
@@ -57,3 +68,21 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
     assert not passed({**result, "max_correction_speed": 300})
     assert not passed({**result, "max_release_excess": 5})
     assert not passed({**result, "correction_samples": 0})
+    if injected:
+        assert result["injected_edges"] == 74
+        assert result["injection_to_preview_p95_ms"] == result["injection_to_preview_max_ms"] == 9
+        assert result["reversals"] == result["reversals_with_visible_movement"] == 25
+        assert result["max_injection_to_reversed_movement_ms"] > 9
+        assert result["releases"] == 25
+        assert result["max_release_frame_displacement"] > 0
+        assert result["max_release_excess"] == 0
+        assert not passed({**result, "reversals_with_visible_movement": 0})
+        assert passed({**result, "input_samples_per_render": 0.5, "max_input_to_send_ms": 17}, 30)
+        rows = list(csv.DictReader(io.StringIO(source.getvalue())))
+        rows[22]["edge"] = "3"
+        with csv_path.open("w") as f:
+            changed = csv.DictWriter(f, fieldnames=fields)
+            changed.writeheader()
+            changed.writerows(rows)
+        with pytest.raises(AssertionError, match="Missing injected input edge"):
+            measure(csv_path)

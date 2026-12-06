@@ -9,7 +9,7 @@ import subprocess
 import time
 
 from testing.gameplay import build
-from testing.input_response import measure as response_measure
+from testing.input_response import measure as response_measure, passed as response_passed
 from check_local_movement import measure as movement_measure
 from check_state_motion import measure as motion_measure
 from check_mirror_camera import check as camera_measure
@@ -135,17 +135,7 @@ end
         if "input-response" in args.cases:
             response = response_measure(client / "lan-test-digest-response.csv")
             report["response"] = response
-            assert (
-                response["max_input_to_send_ms"] <= (34 if args.client_input_hz == 30 else 0)
-                and response["max_input_to_preview_ms"] == 0
-            ), response
-            assert abs(response["input_samples_per_render"] - args.client_input_hz / 60) <= 0.05, (
-                response
-            )
-            assert (
-                response["acceleration_transitions_responding_same_frame"]
-                >= 0.9 * response["acceleration_transitions"]
-            ), response
+            assert response_passed(response, args.client_input_hz), response
         if "local-movement" in args.cases:
             movement = movement_measure(client / "lan-test-digest-local-movement.csv")
             report["movement"] = movement

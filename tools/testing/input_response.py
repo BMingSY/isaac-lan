@@ -28,6 +28,10 @@ def measure(path):
     acceleration_transitions = 0
     acceleration_responses = 0
     correction_speeds, release_excess = [], []
+    injected_preview, turn_movement = [], []
+    reversals = 0
+    has_injection = "injected_ms" in rows[0]
+    assert ("edge" in rows[0]) == has_injection, "Incomplete injected input columns"
     for i, row in enumerate(rows):
         raw = (row["raw_x"], row["raw_y"])
         preview = (row["preview_x"], row["preview_y"])
@@ -41,8 +45,15 @@ def measure(path):
             # The fixture logs millisecond timestamps; allow their rounding,
             # not an additional render frame of positional correction.
             correction_speeds.append(row["correction_step"] / (dt + TIMESTAMP_RESOLUTION_SECONDS))
-        if raw == (previous["raw_x"], previous["raw_y"]):
+        old = previous["raw_x"], previous["raw_y"]
+        if has_injection:
+            assert row["edge"] - previous["edge"] == int(raw != old), "Missing injected input edge"
+        if raw == old:
             continue
+        if has_injection:
+            assert (
+                round(previous["time"] * 1000) <= row["injected_ms"] <= round(row["time"] * 1000)
+            ), "Injected input timestamp outside its render interval"
         for later in rows[i : i + 5]:
             if (later["sent_x"], later["sent_y"]) == raw:
                 send_delays.append((later["time"] - row["time"]) * 1000)
@@ -62,19 +73,34 @@ def measure(path):
         for later in rows[i : i + 5]:
             if (later["preview_x"], later["preview_y"]) == raw:
                 delays.append((later["time"] - row["time"]) * 1000)
+                if has_injection:
+                    latency = round(later["time"] * 1000) - row["injected_ms"]
+                    assert latency >= 0, "Preview precedes the injected input"
+                    injected_preview.append(latency)
                 break
         else:
             delays.append(math.inf)
+            if has_injection:
+                injected_preview.append(math.inf)
         dx, dy = row["x"] - previous["x"], row["y"] - previous["y"]
         if raw != (0, 0):
             transition_steps.append(dx * raw[0] + dy * raw[1])
-            for j in range(i, min(i + 5, len(rows))):
+            reversal = has_injection and old[0] * raw[0] + old[1] * raw[1] < 0
+            reversals += int(reversal)
+            movement_delay = math.inf
+            # Keep the historical five-sample movement metric. An injected reversal
+            # can coast for longer, up to the next change of direction.
+            for j in range(i, len(rows) if reversal else min(i + 5, len(rows))):
                 a, b = rows[j - 1], rows[j]
-                if (b["x"] - a["x"]) * raw[0] + (b["y"] - a["y"]) * raw[1] > 0.1:
-                    movement_delays.append((b["time"] - row["time"]) * 1000)
+                if reversal and b["edge"] != row["edge"]:
                     break
-            else:
-                movement_delays.append(math.inf)
+                if (b["x"] - a["x"]) * raw[0] + (b["y"] - a["y"]) * raw[1] > 0.1:
+                    if j < i + 5:
+                        movement_delay = (b["time"] - row["time"]) * 1000
+                    if reversal:
+                        turn_movement.append(round(b["time"] * 1000) - row["injected_ms"])
+                    break
+            movement_delays.append(movement_delay)
         else:
             releases.append(math.hypot(dx, dy))
             if "after_vx" in previous and "correction_step" in row:
@@ -85,7 +111,22 @@ def measure(path):
                     max(0, math.hypot(dx, dy) - coasting - row["correction_step"])
                 )
     assert len(delays) >= 30, "Start/turn/release changes not exercised"
+    injection = {}
+    if has_injection:
+        assert injected_preview and reversals and releases, "Turns and releases are required"
+        injection = {
+            "injected_edges": len(injected_preview),
+            "injection_to_preview_p95_ms": sorted(injected_preview)[
+                math.ceil(len(injected_preview) * 0.95) - 1
+            ],
+            "injection_to_preview_max_ms": max(injected_preview),
+            "reversals": reversals,
+            "reversals_with_visible_movement": len(turn_movement),
+            "max_injection_to_reversed_movement_ms": max(turn_movement, default=None),
+            "releases": len(releases),
+        }
     return {
+        **injection,
         "render_samples": len(rows),
         "transitions": len(delays),
         "frames_with_unsent_input": unsent,
@@ -109,12 +150,13 @@ def measure(path):
     }
 
 
-def passed(result):
+def passed(result, input_hz=60):
     return (
         result["preview_mismatched_frames"] == 0
         and result["max_input_to_preview_ms"] == 0
-        and result["max_input_to_send_ms"] == 0
-        and 0.95 <= result["input_samples_per_render"] <= 1.05
+        and result["max_input_to_send_ms"] <= (34 if input_hz == 30 else 0)
+        and abs(result["input_samples_per_render"] - input_hz / 60) <= 0.05
+        and result.get("reversals_with_visible_movement") == result.get("reversals")
         and result["acceleration_transitions"] >= 30
         and result["acceleration_transitions_responding_same_frame"]
         >= 0.9 * result["acceleration_transitions"]

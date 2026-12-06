@@ -20,6 +20,10 @@ end
 local frame = _IsaacLanFrame
 local renders, linked, chosen, finished = 0, false, false, false
 local movementRenders, captureCount = 0, 0
+-- XInput D-pad masks issued to the isolated physical device.
+local up, down, left, right = 1, 2, 4, 8
+local phases = { right, 0, left, 0, down, 0, up, 0, right, left, 0 }
+local held, changedAt, edge = 0, 0, 0
 local sent, preview, previewSequence = Vector(0, 0), Vector(0, 0), 0
 local beforeVelocity, afterVelocity = Vector(0, 0), Vector(0, 0)
 local correctionStep = 0
@@ -69,7 +73,7 @@ if not host then
 end
 if out then
     out:write(
-        "time,frame,tick,capture,sequence,sent_x,sent_y,raw_x,raw_y,preview_x,preview_y,x,y,before_vx,before_vy,after_vx,after_vy,correction_step\n"
+        "time,frame,tick,capture,sequence,sent_x,sent_y,raw_x,raw_y,preview_x,preview_y,x,y,before_vx,before_vy,after_vx,after_vy,correction_step,edge,injected_ms\n"
     )
 end
 local function direction(bytes)
@@ -98,8 +102,10 @@ function _IsaacLanFrame()
     if not host and s.prepared and s.verified >= 60 and s.verified < 500 then
         movementRenders = movementRenders + 1
         -- Odd durations sweep the phase between 60 Hz input and 30 Hz simulation.
-        local phases = { 8, 0, 4, 0, 2, 0, 1, 0, 8, 4, 0 }
         buttons = phases[math.floor(movementRenders / 11) % #phases + 1]
+    end
+    if held ~= buttons then
+        held, changedAt, edge = buttons, Isaac.GetTime(), edge + 1
     end
     native.test_gamepad(buttons)
     if s.phase == 4 or s.phase == 9 then
@@ -189,17 +195,14 @@ Isaac.AddCallback(
         if finished or host or not _IsaacLanStatus().prepared or not native.rooms_ready() then
             return
         end
-        -- ViewScope reads native bindings without consuming press edges.
-        local raw = Vector(
-            Input.GetActionValue(ButtonAction.ACTION_RIGHT, 1)
-                - Input.GetActionValue(ButtonAction.ACTION_LEFT, 1),
-            Input.GetActionValue(ButtonAction.ACTION_DOWN, 1)
-                - Input.GetActionValue(ButtonAction.ACTION_UP, 1)
-        )
+        -- Observe the independently injected control, including turns, releases and
+        -- changes missed by the game's input sampler or local prediction.
+        local rawX = held == right and 1 or held == left and -1 or 0
+        local rawY = held == down and 1 or held == up and -1 or 0
         local p = Isaac.GetPlayer(native.rooms_heads()["1"])
         out:write(
             string.format(
-                "%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+                "%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n",
                 Isaac.GetTime() / 1000,
                 renders,
                 _IsaacLanStatus().verified,
@@ -207,8 +210,8 @@ Isaac.AddCallback(
                 previewSequence,
                 sent.X,
                 sent.Y,
-                raw.X,
-                raw.Y,
+                rawX,
+                rawY,
                 preview.X,
                 preview.Y,
                 p.Position.X,
@@ -217,7 +220,9 @@ Isaac.AddCallback(
                 beforeVelocity.Y,
                 afterVelocity.X,
                 afterVelocity.Y,
-                correctionStep
+                correctionStep,
+                edge,
+                changedAt
             )
         )
     end
