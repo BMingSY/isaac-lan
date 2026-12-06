@@ -13,10 +13,12 @@ struct Listing {
 };
 class Rooms {
     using Clock = std::chrono::steady_clock;
-    enum class Op { none, create, join, list };
+    enum class Op { none, create, join, list, restoreMembership };
     using OpenTransport = decltype(&Transport::open);
+    using Now = Clock::time_point (*)();
     Api api;
     OpenTransport openTransport = Transport::open;
+    Now clockNow = Clock::now;
     std::atomic<Id> requested{0};
     InviteCallback invitations{joinRequested, requested},
         presenceInvitations{presenceJoinRequested, requested};
@@ -39,9 +41,11 @@ class Rooms {
     Id lobby = 0, host = 0, target = 0, targetHost = 0, inspecting = 0, invitation = 0;
     Clock::time_point retryAt{}, deadline{}, inviteUntil{}, inspectAt{}, publishAt{}, logAt{};
     Clock::time_point estimateAt{}, requestLocationAt{};
+    Clock::time_point membershipUntil{}, nextMembershipAt{}, recoveryUntil{}, nextRouteAt{};
     int publishedMembers = 0;
     std::string publishedLocation, publishedAdmission, connectValue, previousConnect;
     std::shared_ptr<Transport> transport;
+    std::shared_ptr<Transport> recoveryRoute;
     std::vector<Listing> listings;
     std::string error;
     BuildIdentity build;
@@ -56,15 +60,18 @@ class Rooms {
     void finishCall();
     void cancelCall();
     void reap();
+    bool awaitingEntry(Id id) const;
     Id enteredLobby(Op action, Call call, bool failed, int* response = nullptr);
     void dropLobby();
-    bool checkOwner();
+    bool checkOwner(Clock::time_point now);
+    void pollRecovery(Clock::time_point now);
+    void finishMembership(Id entered, int response);
     void inspect(Id id);
     bool publish();
 
   public:
     Rooms() = default;
-    Rooms(Api ready, OpenTransport open);
+    Rooms(Api ready, OpenTransport open, Now now = Clock::now);
     Rooms(const Rooms&) = delete;
     Rooms& operator=(const Rooms&) = delete;
     ~Rooms();
@@ -76,6 +83,10 @@ class Rooms {
     bool join(Id id);
     bool accept();
     void disconnectGuest(std::string reason = {});
+    bool beginRecovery();
+    bool recovering() const {
+        return recoveryUntil != Clock::time_point{};
+    }
     bool canRejoin() const {
         return lobby && host != api.local && !transport;
     }

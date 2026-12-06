@@ -1084,6 +1084,9 @@ int poll(lua_State* L) {
         rejoinAt.reset();
         guestRecovery = false;
         session->abort(steamRooms.failure());
+    } else if (!session && guestRecovery && !steamRooms.recovering()) {
+        guestRecovery = false;
+        input::leaveLan();
     }
     if (session) {
         session->poll();
@@ -1175,7 +1178,7 @@ int poll(lua_State* L) {
     lua.setField(L, -2, "steamCreated");
     lua.pushBoolean(L, steamRooms.isPublic());
     lua.setField(L, -2, "steamPublic");
-    if (steamRooms.invited() && !rejoinAt) {
+    if (steamRooms.invited() && !rejoinAt && !steamRooms.recovering()) {
         lua.pushBoolean(L, steamRooms.invitedToCurrent() || lostSteamGuestAtMenu());
         lua.setField(L, -2, "steamInviteRejoin");
         lua.pushBoolean(L, backend::managerReady() && backend::gameReady() &&
@@ -1766,17 +1769,19 @@ int close(lua_State* L) {
     const bool retry = guestExit && canRecover &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
+    const bool steamRetry = retry && session->route() && steamRooms.beginRecovery();
     guestRecovery = gameExit && canRecover && (guestRecovery || retry);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
     const bool keep = gameExit && session &&
                       (returning || restartState.exiting ||
-                       session->phase() == lan::Phase::waiting || guestRecovery);
+                       session->phase() == lan::Phase::waiting || (guestRecovery && !steamRetry));
     if (returning || (gameExit && !restartState.exiting &&
                       (guestExit || (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
-    rejoinAt =
-        retry ? std::optional{InputClock::now() + std::chrono::milliseconds(250)} : std::nullopt;
+    rejoinAt = retry && !steamRetry
+                   ? std::optional{InputClock::now() + std::chrono::milliseconds(250)}
+                   : std::nullopt;
     // MC_PRE_GAME_EXIT runs before native Exit finishes saving/restoring its
     // co-op state. Keep the local baseline and serializer guard alive through
     // that tail; clearing them here lets shared progress be written afterward.
@@ -1803,7 +1808,10 @@ int close(lua_State* L) {
         if (!guestExit || !steamRooms.canRejoin())
             steamRooms.leave();
         session.reset();
-        input::leaveLan();
+        // The restored Steam session launches from the menu without a new user action
+        // to enable virtual controllers. Keep them through the automatic handoff.
+        if (!steamRetry)
+            input::leaveLan();
     }
     state = nullptr;
     launch = {};
