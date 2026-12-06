@@ -1943,16 +1943,6 @@ int beginFloor(lua_State* L) {
     lua.pushBoolean(L, ready);
     return 1;
 }
-int setConnections(lua_State* L) {
-    const auto mask = lua.checkInteger(L, 1);
-    if (mask < 1 || mask > lan::allPlayersMask || !(mask & 1)) {
-        lua.pushBoolean(L, false);
-        return 1;
-    }
-    setConnected(static_cast<unsigned>(mask));
-    lua.pushBoolean(L, true);
-    return 1;
-}
 int connections(lua_State* L) {
     lua.pushInteger(L, connectedMask);
     return 1;
@@ -3969,7 +3959,6 @@ bool bind(lua_State* L, HMODULE module) {
     function("actor_ghost", actorGhost);
     function("rooms_revive_player", revivePlayer);
     function("rooms_coop_revive", coopRevive);
-    function("rooms_set_connected", setConnections);
     function("rooms_connected", connections);
     function("rooms_begin_floor", beginFloor);
     function("rooms_begin_cinematic", beginCinematic);

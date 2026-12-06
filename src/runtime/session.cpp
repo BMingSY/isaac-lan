@@ -1864,29 +1864,6 @@ int bridgeFailure(lua_State* L) {
     lua.pushBoolean(L, needsExit);
     return 1;
 }
-int exitEngine(lua_State* L) {
-    const bool save = lua.checkInteger(L, 1) != 0;
-    if (!view.gated || !session || session->phase() != lan::Phase::running) {
-        lua.pushBoolean(L, false);
-        return 1;
-    }
-    rooms::requestExit(save);
-    authorizedExit = true;
-    lua.pushBoolean(L, true);
-    return 1;
-}
-int savedState(lua_State* L) {
-    if (lua.getTop(L) == 0) {
-        const auto bytes = save::encode(executableImage);
-        lua.pushLString(L, reinterpret_cast<const char*>(bytes.data()), bytes.size());
-        return 1;
-    }
-    std::size_t size = 0;
-    const char* bytes = lua.checkString(L, 1, &size);
-    lua.pushBoolean(
-        L, save::decode(executableImage, {reinterpret_cast<const std::uint8_t*>(bytes), size}));
-    return 1;
-}
 int progressState(lua_State* L) {
     if (lua.getTop(L) == 0) {
         lan::Writer bytes(lan::Message::world);
@@ -2511,8 +2488,6 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_fail", bridgeFailure);
     function("net_progress", progressState);
     function("progress_values", progressValues);
-    function("net_engine_exit", exitEngine);
-    function("net_saved_state", savedState);
     function("net_resume", resumeSession);
     function("net_restore_rooms", restoreRooms);
     function("net_saved_info", savedInfo);
