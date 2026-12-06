@@ -1,15 +1,36 @@
 #pragma once
+#include "engine/save.h"
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <cstring>
 #include <new>
 #include <span>
+#include <string_view>
 #include <vector>
 
 // Shared x86 MSVC stream ABI, audited separately in Repentance+ and Repentance.
 // Entry addresses, GameState layout and reader arity stay in each backend.
 namespace isaac::engine::native_save {
 inline constexpr std::size_t limit = 8 * 1024 * 1024;
+struct FormatVersions {
+    unsigned oldest, newest;
+};
+inline bool supportsFormat(std::span<const std::uint8_t> bytes, FormatVersions versions) {
+    constexpr std::string_view prefix = "ISAACNG_GSR";
+    constexpr auto headerLength = prefix.size() + 4; // Four decimal digits followed by NUL.
+    if (bytes.size() < headerLength + 1 + sizeof(std::uint32_t) || bytes.size() > limit ||
+        bytes[headerLength] != 0)
+        return false;
+    const std::string_view header(reinterpret_cast<const char*>(bytes.data()), headerLength);
+    if (!header.starts_with(prefix))
+        return false;
+    unsigned version{};
+    const auto end = header.data() + header.size();
+    const auto parsed = std::from_chars(header.data() + prefix.size(), end, version);
+    return parsed.ec == std::errc{} && parsed.ptr == end && version >= versions.oldest &&
+           version <= versions.newest;
+}
 struct Stream {
     const void* const* vtable;
     std::vector<std::uint8_t> bytes;
@@ -137,7 +158,7 @@ template <class Write> std::vector<std::uint8_t> encode(std::uintptr_t& field, W
 }
 template <class Clear, class Read>
 bool decode(std::uintptr_t& field, std::span<const std::uint8_t> bytes, Clear clear, Read read) {
-    if (bytes.size() < 20 || bytes.size() > limit)
+    if (!save::supportsFormat(bytes))
         return false;
     Stream stream{table, {bytes.begin(), bytes.end()}};
     Context context{&stream};

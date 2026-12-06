@@ -16,6 +16,9 @@ std::uintptr_t& streamField(std::uintptr_t gameState) {
     return *reinterpret_cast<std::uintptr_t*>(gameState + backend::layout::gameState::stream);
 }
 } // namespace
+bool supportsFormat(std::span<const std::uint8_t> bytes) {
+    return stream::supportsFormat(bytes, {.oldest = 131, .newest = 146});
+}
 std::vector<std::uint8_t> encode(std::uintptr_t image) {
     return encodeAt(image, state(image));
 }

@@ -33,6 +33,12 @@ int main() {
         store.write(archive);
         require(store.read()->roster == archive.roster && store.read()->encode() == legacy,
                 "The host must retain identities without sending them in checkpoints");
+        const auto saved = store.read();
+        const auto upgraded = isaac::lan::Archive::decode(saved->encodeCheckpoint("updated-build"));
+        require(upgraded.fingerprint == "updated-build" && upgraded.game == saved->game &&
+                    !upgraded.roster &&
+                    store.read()->encodeForStorage() == archive.encodeForStorage(),
+                "Continuing after an update must only retag the outgoing checkpoint");
         auto invalid = archive;
         invalid.roster->players[1] = invalid.roster->players[0];
         bool rejected = false;

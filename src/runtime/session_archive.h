@@ -16,21 +16,24 @@ struct Archive {
     static constexpr unsigned legacyCharacters = 4;
     // Checkpoints are delivered to all peers. Keep reconnect identities on the host.
     std::vector<std::uint8_t> encode() const {
-        return encode(nullptr);
+        return encodeCheckpoint(fingerprint);
+    }
+    std::vector<std::uint8_t> encodeCheckpoint(std::string_view sessionFingerprint) const {
+        return encode(nullptr, sessionFingerprint);
     }
     std::vector<std::uint8_t> encodeForStorage() const {
-        return encode(roster ? &*roster : nullptr);
+        return encode(roster ? &*roster : nullptr, fingerprint);
     }
 
   private:
-    std::vector<std::uint8_t> encode(const PlayerRoster* owners) const {
+    std::vector<std::uint8_t> encode(const PlayerRoster* owners, std::string_view build) const {
         Writer w(Message::snapshot);
         if (locations.size() < 2 || locations.size() > maxPlayers)
             throw std::runtime_error("Invalid saved player count");
         if (owners && !owners->valid(locations.size()))
             throw std::runtime_error("Invalid saved player identities");
         w.string(owners ? "IsaacLAN/save/10" : "IsaacLAN/save/9");
-        w.string(fingerprint);
+        w.string(build);
         w.string(settings.seed);
         w.u8(settings.difficulty);
         w.u16(settings.rules.id);

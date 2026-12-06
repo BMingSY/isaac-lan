@@ -688,10 +688,13 @@ function _IsaacLanCommand(action, value)
         assert(native.net_retry_save(), "联机存档保存失败")
         savedPlayers, savedOptions = native.net_saved_info()
     elseif action == "resume" then
-        assert(
-            native.net_resume(),
-            "无法续玩：请确认原队伍已到齐，并使用原联机方式和匹配的游戏构建"
-        )
+        local ok, reason = native.net_resume()
+        if reason == "game_format" then
+            error("当前游戏版本无法读取这份联机存档")
+        elseif reason == "archive" then
+            error("无法读取联机存档")
+        end
+        assert(ok, "无法续玩，请确认原队伍已到齐并使用原联机方式")
     elseif action == "control" then
         assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")
     elseif action == "reconnect" then

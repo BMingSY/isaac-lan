@@ -268,7 +268,7 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 联机拦截 `Manager::SaveGame` 的文件写入时仍执行 `Game::CaptureState`。采集包含原生玩家离房清理，调用方随后恢复进房临时效果；两者必须配对。捕获结果只保存在原生 GameState 中，单人存档由会话备份保护，联机退出写入独立会话存档。个人进度合并完成后，`session::persistProgress` 按原生顺序调用 `Progress::SaveCloud`（RVA `0x53e380`）和 `Progress::SaveFile`（RVA `0x53e9a0`），两者均为 `thiscall void(Manager+0x14)`，由原生打开并关闭流；不能直接调用需要已打开流的 `Serialize`。该接口只保存当前存档槽的进度，不分配角色或写入局内存档。
 
-存档编解码共用后端的 [x86 内存流](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_stream.h)，忏悔＋默认状态为 `Manager+0xfcc`，临时流字段为 `GameState+0x1ff4c`。读取入口 `0x5e4280` 为 `thiscall bool(GameState*, Context*, bool)`，联机传入 `false`；此参数不能套用于忏悔。解码期间[临时清空四个存档文件名槽](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_file_names.h)，阻止原生读档错误清理使用单人文件路径；返回时恢复原生字符串与流指针。输出限制为 8 MiB，短读、越界和写入只读流均使操作失败；部分 GameState 内容不回滚。
+存档编解码共用后端的 [x86 内存流](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_stream.h)，忏悔＋可读取版本号为 155 至 170 的 `ISAACNG_GSR` 存档头，检查头部只读输入字节。默认状态为 `Manager+0xfcc`，临时流字段为 `GameState+0x1ff4c`。读取入口 `0x5e4280` 为 `thiscall bool(GameState*, Context*, bool)`，联机传入 `false`；此参数不能套用于忏悔。解码期间[临时清空四个存档文件名槽](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/save_file_names.h)，阻止原生读档错误清理使用单人文件路径；返回时恢复原生字符串与流指针。输出限制为 8 MiB，短读、越界和写入只读流均使操作失败；部分 GameState 内容不回滚。
 
 忏悔＋在 RVA `0x57166d` 观察游戏通过通关资格检查后、调用 `RecordCharacterCompletion` 前的名单。事件来自 `[EBP+8]`，EDI 为原版选定的角色，EBX 为当前原生名单索引。后端校验名单边界，通过该角色对象的逻辑控制器取得联机席位。事件范围为 0–14，角色为 0–40，难度为 0–3。描述表位于 RVA `0x85e420`，每名角色 18 对计数和成就编号。可写进度下的重复通关同样通知所属席位。观察边界恢复寄存器、标志和浮点状态后继续原生调用，运行层只接收席位和奖励编号。[忏悔＋会话适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)
 

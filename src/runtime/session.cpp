@@ -1890,14 +1890,26 @@ int progressState(lua_State* L) {
 }
 int resumeSession(lua_State* L) {
     const auto saved = readArchive();
-    if (!session || !session->isHost() || !saved || saved->fingerprint != sessionFingerprint ||
-        saved->locations.size() != session->players() || session->rules().id != 0 ||
-        saved->settings.rules.transient) {
+    if (!saved || !save::supportsFormat(saved->game)) {
+        lua.pushBoolean(L, false);
+        lua.pushString(L, saved ? "game_format" : "archive");
+        return 2;
+    }
+    if (!session || !session->isHost() || saved->locations.size() != session->players() ||
+        session->rules().id != 0 || saved->settings.rules.transient) {
         lua.pushBoolean(L, false);
         return 1;
     }
     auto settings = saved->settings;
-    settings.snapshot = saved->encode();
+    try {
+        settings.snapshot = saved->encodeCheckpoint(sessionFingerprint);
+    } catch (const std::exception& error) {
+        if (logger)
+            logger("session_resume=FAILED " + std::string(error.what()));
+        lua.pushBoolean(L, false);
+        lua.pushString(L, "archive");
+        return 2;
+    }
     lua.pushBoolean(L, session->start(settings, saved->roster));
     return 1;
 }
