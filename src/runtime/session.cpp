@@ -3,6 +3,7 @@
 #include "runtime/session.h"
 #include "runtime/session_state.h"
 #include "runtime/session_store.h"
+#include "runtime/local_player_id.h"
 #include "runtime/input_schedule.h"
 #include "compat/challenges/external.h"
 #include "compat/challenges/aim_rotation.h"
@@ -29,7 +30,6 @@
 #include "engine/session_backend.h"
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <chrono>
 #include <optional>
 #include <random>
@@ -1005,8 +1005,14 @@ int host(lua_State* L) {
         return 1;
     }
     newSession(fingerprint);
-    lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
-                                     personalAccess()));
+    try {
+        const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
+        lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
+                                         personalAccess(), {}, id));
+    } catch (const std::exception& error) {
+        fail(error.what());
+        lua.pushBoolean(L, false);
+    }
     return 1;
 }
 int join(lua_State* L) {
@@ -1020,21 +1026,9 @@ int join(lua_State* L) {
     }
     newSession(fingerprint);
     try {
-        const auto path = archivePath().parent_path() / L"player-id.txt";
-        std::string identity;
-        std::ifstream file(path);
-        if (file)
-            file >> identity;
-        const bool joined = session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
-                                          identity, mods, personalAccess());
-        if (joined && identity.empty()) {
-            std::filesystem::create_directories(path.parent_path());
-            std::ofstream out(path, std::ios::trunc);
-            out << session->identity() << '\n';
-            if (!out)
-                throw std::runtime_error("Cannot preserve local rejoin identity");
-        }
-        lua.pushBoolean(L, joined);
+        const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
+        lua.pushBoolean(L, session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
+                                         id, mods, personalAccess()));
     } catch (const std::exception& error) {
         fail(error.what());
         lua.pushBoolean(L, false);
@@ -1927,7 +1921,7 @@ int resumeSession(lua_State* L) {
     }
     auto settings = saved->settings;
     settings.snapshot = saved->encode();
-    lua.pushBoolean(L, session->start(settings));
+    lua.pushBoolean(L, session->start(settings, saved->roster));
     return 1;
 }
 int restoreRooms(lua_State* L) {
@@ -1949,12 +1943,17 @@ int savedInfo(lua_State* L) {
     lua.pushInteger(L, saved ? saved->settings.rules.options : 0);
     return 2;
 }
-lan::Archive captureCheckpoint() {
+lan::Archive captureArchiveMetadata() {
     lan::Archive archive;
     archive.fingerprint = sessionFingerprint;
     archive.settings = session->settings().metadata();
     archive.settings.progress = readProgress();
     archive.locations = rooms::captureLocations();
+    archive.roster = session->playerRoster();
+    return archive;
+}
+lan::Archive captureCheckpoint() {
+    auto archive = captureArchiveMetadata();
     if (archive.locations.size() != session->players())
         throw std::runtime_error("Cannot capture every player's floor location");
     for (unsigned slot = 1; slot < archive.locations.size(); ++slot)
@@ -2005,12 +2004,7 @@ void beforeExit(bool save) {
     saves.exitingArchive.reset();
     if (!saves.exitingHost || !save || saves.exitingTransient)
         return;
-    lan::Archive archive;
-    archive.fingerprint = sessionFingerprint;
-    archive.settings = session->settings().metadata();
-    archive.settings.progress = readProgress();
-    archive.locations = rooms::captureLocations();
-    saves.exitingArchive = std::move(archive);
+    saves.exitingArchive = captureArchiveMetadata();
 }
 void afterExit(bool save) {
     if (!saves.networkRun)
@@ -2414,9 +2408,9 @@ void updateCheckpoints() {
         const auto began = InputClock::now();
         const auto checkpoint = captureCheckpoint();
         const auto captured = InputClock::now();
-        auto settings = checkpoint.settings;
-        settings.snapshot = checkpoint.encode();
         if (rejoin) {
+            auto settings = checkpoint.settings;
+            settings.snapshot = checkpoint.encode();
             if (logger)
                 logger("checkpoint_capture bytes=" + std::to_string(settings.snapshot.size()) +
                        " capture_ms=" +
@@ -2431,7 +2425,8 @@ void updateCheckpoints() {
             publishingRejoin = false;
         }
         if (floorSave) {
-            const auto bytes = SessionStore(archivePath()).writeFloor(settings.snapshot);
+            const auto bytes =
+                SessionStore(archivePath()).writeFloor(checkpoint.encodeForStorage());
             if (logger)
                 logger("floor_save=COMPLETE stage=" + std::to_string(view.autosaveFloor->first) +
                        " bytes=" + std::to_string(bytes));

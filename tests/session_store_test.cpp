@@ -24,15 +24,47 @@ int main() {
         archive.settings.characters = {0, 1, 0, 0};
         archive.locations = {{0, 84, 10.f, 20.f}, {0, 85, 20.f, 30.f}};
         archive.game = {1, 2, 3};
+        const auto legacy = archive.encode();
         store.write(archive);
-        require(store.read()->encode() == archive.encode(), "Persisted archive differs");
+        require(!store.read()->roster && store.read()->encode() == legacy,
+                "Legacy archive differs");
+        archive.roster = isaac::lan::PlayerRoster{isaac::lan::IdentitySource::localFile,
+                                                  {std::string(32, 'a'), std::string(32, 'b')}};
+        store.write(archive);
+        require(store.read()->roster == archive.roster && store.read()->encode() == legacy,
+                "The host must retain identities without sending them in checkpoints");
+        auto invalid = archive;
+        invalid.roster->players[1] = invalid.roster->players[0];
+        bool rejected = false;
+        try {
+            store.write(invalid);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        require(rejected && store.read()->roster == archive.roster, "Invalid roster replaced save");
+        auto bytes = archive.encodeForStorage();
+        auto& guestId = archive.roster->players[1];
+        auto at = std::search(bytes.begin(), bytes.end(), guestId.begin(), guestId.end());
+        require(at != bytes.end(), "Disk archive has no guest ID");
+        *at = 'z';
+        isaac::lan::Writer checksum(isaac::lan::Message::snapshot);
+        checksum.u64(isaac::lan::snapshotHash(std::span(bytes).first(bytes.size() - 8)));
+        std::copy(checksum.bytes.end() - 8, checksum.bytes.end(), bytes.end() - 8);
+        rejected = false;
+        try {
+            isaac::lan::Archive::decode(bytes);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        require(rejected, "Disk reader accepted a malformed player identity");
         archive.game = {4, 5};
         store.write(archive);
         require(store.read()->game == archive.game, "Existing archive was not replaced");
         const auto floor = path.parent_path() / "session.floor.bin";
         archive.game = {6, 7};
-        store.writeFloor(archive.encode());
-        require(store.read()->game == archive.game && std::filesystem::exists(path),
+        store.writeFloor(archive.encodeForStorage());
+        require(store.read()->game == archive.game && store.read()->roster == archive.roster &&
+                    std::filesystem::exists(path),
                 "Floor checkpoint did not take precedence over the manual save");
         std::filesystem::create_directory(floor.string() + ".tmp");
         auto next = archive;

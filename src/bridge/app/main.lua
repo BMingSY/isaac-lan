@@ -690,7 +690,7 @@ function _IsaacLanCommand(action, value)
     elseif action == "resume" then
         assert(
             native.net_resume(),
-            "无法续玩：请检查人数、加入顺序、游戏版本和存档是否一致"
+            "无法续玩：请确认原队伍已到齐，并使用原联机方式和匹配的游戏构建"
         )
     elseif action == "control" then
         assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")

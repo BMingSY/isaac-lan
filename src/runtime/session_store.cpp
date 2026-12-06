@@ -40,7 +40,7 @@ std::filesystem::path SessionStore::floorPath() const {
     return std::filesystem::path(path).replace_extension(".floor.bin");
 }
 std::size_t SessionStore::write(const lan::Archive& archive) const {
-    return writeBytes(archive.encode());
+    return writeBytes(archive.encodeForStorage());
 }
 std::size_t SessionStore::writeBytes(const std::vector<std::uint8_t>& bytes) const {
     // Both commits are atomic. Even if the process exits between them, Continue

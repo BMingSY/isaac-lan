@@ -1,5 +1,6 @@
 #pragma once
 #include "core/room_options.h"
+#include "net/player_roster.h"
 #include "net/protocol.h"
 #include "runtime/saved_location.h"
 #include <bit>
@@ -11,12 +12,24 @@ struct Archive {
     Start settings;
     std::vector<rooms::SavedLocation> locations;
     std::vector<std::uint8_t> game;
+    std::optional<PlayerRoster> roster;
     static constexpr unsigned legacyCharacters = 4;
+    // Checkpoints are delivered to all peers. Keep reconnect identities on the host.
     std::vector<std::uint8_t> encode() const {
+        return encode(nullptr);
+    }
+    std::vector<std::uint8_t> encodeForStorage() const {
+        return encode(roster ? &*roster : nullptr);
+    }
+
+  private:
+    std::vector<std::uint8_t> encode(const PlayerRoster* owners) const {
         Writer w(Message::snapshot);
         if (locations.size() < 2 || locations.size() > maxPlayers)
             throw std::runtime_error("Invalid saved player count");
-        w.string("IsaacLAN/save/9");
+        if (owners && !owners->valid(locations.size()))
+            throw std::runtime_error("Invalid saved player identities");
+        w.string(owners ? "IsaacLAN/save/10" : "IsaacLAN/save/9");
         w.string(fingerprint);
         w.string(settings.seed);
         w.u8(settings.difficulty);
@@ -38,6 +51,11 @@ struct Archive {
             w.u32(std::bit_cast<std::uint32_t>(p.x));
             w.u32(std::bit_cast<std::uint32_t>(p.y));
         }
+        if (owners) {
+            w.u8(static_cast<std::uint8_t>(owners->source));
+            for (const auto& id : owners->players)
+                w.string(id);
+        }
         w.blob(game);
         w.u64(snapshotHash(w.bytes));
         // The file reader limits the whole archive, including progression,
@@ -46,6 +64,8 @@ struct Archive {
             throw std::runtime_error("Saved session exceeds archive size limit");
         return w.bytes;
     }
+
+  public:
     static Archive decode(std::span<const std::uint8_t> bytes) {
         if (bytes.size() < 8 || bytes.size() > maxSnapshotSize)
             throw std::runtime_error("Invalid saved session size");
@@ -59,7 +79,7 @@ struct Archive {
         if (format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4" &&
             format != "IsaacLAN/save/5" && format != "IsaacLAN/save/6" &&
             format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8" &&
-            format != "IsaacLAN/save/9")
+            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10")
             throw std::runtime_error("Unsupported saved session");
         Archive out;
         out.fingerprint = r.string();
@@ -71,7 +91,8 @@ struct Archive {
         out.settings.rules.difficulty = r.u8();
         const auto transient = r.u8();
         out.settings.rules.transient = transient != 0;
-        const bool personalAwards = format == "IsaacLAN/save/9";
+        const bool hasRoster = format == "IsaacLAN/save/10";
+        const bool personalAwards = format == "IsaacLAN/save/9" || hasRoster;
         const bool expanded = format == "IsaacLAN/save/8" || personalAwards;
         if (format == "IsaacLAN/save/6" || format == "IsaacLAN/save/7" || expanded)
             out.settings.rules.options = roomOptions::normalize(r.u64());
@@ -110,6 +131,14 @@ struct Archive {
                 std::abs(p.y) > 10000)
                 throw std::runtime_error("Invalid saved player location");
             out.locations.push_back(p);
+        }
+        if (hasRoster) {
+            auto& owners = out.roster.emplace();
+            owners.source = static_cast<IdentitySource>(r.u8());
+            for (unsigned i = 0; i < players; ++i)
+                owners.players.push_back(r.string());
+            if (!owners.valid(players))
+                throw std::runtime_error("Invalid saved player identities");
         }
         out.game = r.blob();
         r.finish();
