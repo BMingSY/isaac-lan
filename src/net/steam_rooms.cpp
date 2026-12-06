@@ -14,6 +14,7 @@ constexpr char protocolKey[] = "il_protocol", versionKey[] = "il_version", build
 constexpr std::string_view reservedPrefix = "rejoin,";
 constexpr int maxListings = 50, equal = 0, worldwide = 3;
 constexpr auto callTimeout = std::chrono::seconds(25);
+constexpr auto listRefreshInterval = std::chrono::seconds(5);
 constexpr auto recoveryTimeout = std::chrono::seconds(90), retryInterval = std::chrono::seconds(2);
 constexpr auto estimateInterval = std::chrono::seconds(1),
                locationRequestInterval = std::chrono::seconds(10);
@@ -107,11 +108,11 @@ std::string Rooms::field(Id id, const char* key) const {
     const auto* value = api.get(api.match, id, key);
     return value ? value : "";
 }
-bool Rooms::ours(Id id) const {
-    return id && field(id, marker) == kind;
+bool Rooms::ownsLobby(Id id) const {
+    return bound && id && field(id, marker) == kind;
 }
 bool Rooms::compatible(Id id) const {
-    return ours(id) && field(id, protocolKey) == std::to_string(build.protocol) &&
+    return ownsLobby(id) && field(id, protocolKey) == std::to_string(build.protocol) &&
            field(id, versionKey) == build.version && field(id, buildKey) == build.fingerprint;
 }
 bool Rooms::allowsJoin(Id id, bool invited) const {
@@ -139,11 +140,13 @@ bool Rooms::create() {
     return start(Op::create, api.create(api.match, privateLobby, maxPlayers));
 }
 bool Rooms::browse() {
+    if (op == Op::list)
+        return true;
     if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid())
         return false;
-    listings.clear();
-    estimateAt = requestLocationAt = {};
-    api.initRelay(api.networkingUtils);
+    if (nextListAt == Clock::time_point{})
+        api.initRelay(api.networkingUtils);
+    nextListAt = clockNow() + listRefreshInterval;
     api.filter(api.match, marker, kind, equal);
     api.filter(api.match, protocolKey, std::to_string(build.protocol).c_str(), equal);
     api.filter(api.match, versionKey, build.version.c_str(), equal);
@@ -155,6 +158,8 @@ bool Rooms::browse() {
 }
 const std::vector<Listing>& Rooms::rooms() {
     const auto now = clockNow();
+    if (nextListAt != Clock::time_point{} && now >= nextListAt && !pending && !invitation)
+        browse();
     if (listings.empty() || now < estimateAt)
         return listings;
     estimateAt = now + estimateInterval;
@@ -174,7 +179,7 @@ const std::vector<Listing>& Rooms::rooms() {
     return listings;
 }
 bool Rooms::join(Id id) {
-    if (!available() || lobby || pending || !id ||
+    if (!available() || lobby || (pending && op != Op::list) || !id ||
         (id != invitation && std::none_of(listings.begin(), listings.end(),
                                           [id](const auto& room) { return room.id == id; })))
         return false;
@@ -193,6 +198,8 @@ bool Rooms::join(Id id) {
                                                                : "房间已关闭或版本不兼容";
         return false;
     }
+    if (op == Op::list)
+        cancelCall();
     target = id;
     targetHost = parseId(field(id, hostKey));
     targetInvited = id == invitation;
@@ -434,6 +441,7 @@ void Rooms::finishCall() {
     const Call call = std::exchange(pending, 0);
     const auto action = std::exchange(op, Op::none);
     if (action == Op::list) {
+        nextListAt = clockNow() + listRefreshInterval;
         unsigned count{};
         if (failed || !api.result(api.utils, call, &count, sizeof(count), listResult, &failed) ||
             failed) {
@@ -441,6 +449,8 @@ void Rooms::finishCall() {
             error = "无法获取公开房间";
             return;
         }
+        listings.clear();
+        estimateAt = {};
         for (unsigned i = 0; i < std::min<unsigned>(count, maxListings); ++i) {
             auto id = api.byIndex(api.match, i);
             if (compatible(id) && field(id, openKey) == "1") {
@@ -489,6 +499,7 @@ void Rooms::finishCall() {
     joinOpen = creating || field(lobby, openKey) == "1";
     if (creating)
         publishedAdmission = "1";
+    nextListAt = {};
     listings.clear();
 }
 void Rooms::updatePresence(bool playing) {
@@ -550,7 +561,7 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
         inspect(id);
     if (inspecting && now >= inspectAt) {
         inspectAt = now + std::chrono::milliseconds(250);
-        if (ours(inspecting)) {
+        if (ownsLobby(inspecting)) {
             invitation = std::exchange(inspecting, 0);
             event("invite_recognized");
         } else if (now >= inviteUntil) {
@@ -642,6 +653,7 @@ void Rooms::leave() {
         event(hosting() ? "left role=host" : "left role=client");
     cancelCall();
     dropLobby();
+    nextListAt = requestLocationAt = {};
     listings.clear();
     error.clear();
 }

@@ -34,7 +34,7 @@ __attribute__((naked)) void isaac_lan_repentance_completion() {
                          "%esp\n\t" ISAAC_LAN_NATIVE_BRANCH_RESTORE);
 }
 }
-bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks) {
+bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby) {
     return hooks.add(image + backend::entry::recordCompletionBoundary,
                      isaac_lan_repentance_completion, originalRecordCompletion);
 }

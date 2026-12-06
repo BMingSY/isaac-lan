@@ -1052,6 +1052,8 @@ int poll(lua_State* L) {
     steamRooms.poll({ISAAC_LAN_VERSION, lan::runtimeFingerprint(fingerprint, luaVersion)},
                     !session || session->phase() == lan::Phase::lobby,
                     session ? session->accountSeats() : std::span<const std::string>{}, logger);
+    if (backend::clearFileSelectSteamInvite(steamRooms.invited()) && logger)
+        logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
     if (steamRooms.active() && !session) {
         newSession(fingerprint);
@@ -2052,7 +2054,8 @@ bool install(std::uintptr_t image, void (*log)(const std::string&), void (*halfU
                                     executeStart, startGame, update, consoleUpdate, consoleCommand,
                                     controls, executeMenu, requestRestart, completionAward,
                                     [] { return saves.localProgress.has_value(); }, largeFloor,
-                                    deleteThis, rewardChallenge});
+                                    deleteThis, rewardChallenge,
+                                    [](std::uint64_t id) { return steamRooms.ownsLobby(id); }});
 }
 void configureNetwork(unsigned hz) {
     inputHz = hz;

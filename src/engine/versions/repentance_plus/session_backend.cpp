@@ -3,6 +3,7 @@
 #include "engine/versions/repentance_plus/menu_state.h"
 #include "engine/versions/common/session_bindings.h"
 #include "engine/versions/common/branch_frame.h"
+#include <cstring>
 
 namespace isaac::engine::native_session {
 namespace {
@@ -22,6 +23,38 @@ struct LobbyReference {
     const void* owner;
 };
 static_assert(offsetof(LobbyReference, lobby) == 4 && sizeof(LobbyReference) == 12);
+const void* steamLobbyVtable;
+OwnsSteamLobby ownsSteamLobby;
+std::uint64_t steamLobbyId(const LobbyReference* reference) {
+    if (!reference || !reference->lobby ||
+        *static_cast<const void* const*>(reference->lobby) != steamLobbyVtable)
+        return 0;
+    std::uint64_t id;
+    std::memcpy(&id, static_cast<const std::byte*>(reference->lobby) + layout::steamLobby::id,
+                sizeof(id));
+    return id;
+}
+using LobbyInvite = void(__cdecl*)(const LobbyReference*, void*);
+LobbyInvite originalLobbyInvite;
+void __cdecl lobbyInvite(const LobbyReference* reference, void* context) {
+    const auto id = steamLobbyId(reference);
+    if (!id || !ownsSteamLobby || !ownsSteamLobby(id))
+        originalLobbyInvite(reference, context);
+}
+bool clearFileSelectSteamInvite(std::uintptr_t image, std::uint64_t id) {
+    auto menus = *reinterpret_cast<std::byte**>(image + backend::globals::menuManager);
+    if (!menus)
+        return false;
+    auto fileSelect = menus + layout::menuManager::fileSelect;
+    auto pending =
+        reinterpret_cast<const LobbyReference*>(fileSelect + layout::fileSelect::pendingLobby);
+    if (steamLobbyId(pending) != id)
+        return false;
+    // Let the widget release its owning reference before the player selects a save.
+    using SetLobby = void(__attribute__((thiscall))*)(void*, LobbyReference);
+    reinterpret_cast<SetLobby>(image + backend::entry::fileSelectSetLobby)(fileSelect, {});
+    return true;
+}
 using MemberChange = void(__stdcall*)(const LobbyReference*, const std::uint64_t*, unsigned);
 MemberChange originalMemberChange;
 void __stdcall memberChange(const LobbyReference* reference, const std::uint64_t* member,
@@ -50,11 +83,14 @@ __attribute__((naked)) void isaac_lan_plus_completion() {
                          "%esp\n\t" ISAAC_LAN_NATIVE_BRANCH_RESTORE);
 }
 }
-bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks) {
+bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby owns) {
+    steamLobbyVtable = reinterpret_cast<const void*>(image + backend::globals::steamLobbyVtable);
+    ownsSteamLobby = owns;
     return hooks.add(image + backend::entry::recordCompletionBoundary, isaac_lan_plus_completion,
                      originalRecordCompletion) &&
            hooks.add(image + backend::entry::officialLobbyMemberChange, memberChange,
-                     originalMemberChange);
+                     originalMemberChange) &&
+           hooks.add(image + backend::entry::officialLobbyInvite, lobbyInvite, originalLobbyInvite);
 }
 constinit const Bindings bindings{
     .manager = backend::globals::manager,
@@ -123,5 +159,6 @@ constinit const Bindings bindings{
     .progressTryUnlock = backend::entry::progressTryUnlock,
     .progressIncreaseCounter = backend::entry::progressIncreaseCounter,
     .enableCrimeMode = enableCrimeMode,
+    .clearFileSelectSteamInvite = clearFileSelectSteamInvite,
 };
 } // namespace isaac::engine::native_session

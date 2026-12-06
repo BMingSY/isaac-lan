@@ -499,7 +499,14 @@ inline constexpr unsigned count = 0x14;
 namespace menuManager {
 inline constexpr unsigned inputBlocked = 0xd;
 inline constexpr unsigned page = 0x40;
+inline constexpr unsigned fileSelect = 0x2f4;
 } // namespace menuManager
+namespace fileSelect {
+inline constexpr unsigned pendingLobby = 0x698;
+}
+namespace steamLobby {
+inline constexpr unsigned id = 0x10;
+}
 namespace mainMenu {
 inline constexpr unsigned selection = 0x4;
 } // namespace mainMenu

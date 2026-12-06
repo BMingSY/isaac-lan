@@ -25,8 +25,10 @@ struct Callbacks {
     bool (*largeFloor)();
     bool (*deleteThis)();
     unsigned (*rewardChallenge)();
+    bool (*ownsSteamLobby)(std::uint64_t);
 };
 bool install(std::uintptr_t image, const Callbacks& callbacks);
+bool clearFileSelectSteamInvite(std::uint64_t lobby);
 bool managerReady();
 bool gameReady();
 bool continueAvailable();

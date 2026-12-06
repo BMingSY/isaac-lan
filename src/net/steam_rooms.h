@@ -40,7 +40,7 @@ class Rooms {
     Call pending = 0;
     Id lobby = 0, host = 0, target = 0, targetHost = 0, inspecting = 0, invitation = 0;
     Clock::time_point retryAt{}, deadline{}, inviteUntil{}, inspectAt{}, publishAt{}, logAt{};
-    Clock::time_point estimateAt{}, requestLocationAt{};
+    Clock::time_point nextListAt{}, estimateAt{}, requestLocationAt{};
     Clock::time_point membershipUntil{}, nextMembershipAt{}, recoveryUntil{}, nextRouteAt{};
     int publishedMembers = 0;
     std::string publishedLocation, publishedAdmission, connectValue, previousConnect;
@@ -49,7 +49,6 @@ class Rooms {
     std::vector<Listing> listings;
     std::string error;
     BuildIdentity build;
-    bool ours(Id id) const;
     bool compatible(Id id) const;
     bool allowsJoin(Id id, bool invited) const;
     void updateAdmission(bool inLobby, std::span<const std::string> seats);
@@ -76,6 +75,7 @@ class Rooms {
     Rooms& operator=(const Rooms&) = delete;
     ~Rooms();
     bool available();
+    bool ownsLobby(Id id) const;
     void poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
               Logger log);
     bool create();
@@ -104,7 +104,7 @@ class Rooms {
     bool visibility();
     void leave();
     bool busy() const {
-        return pending != 0;
+        return pending && (op != Op::list || (listings.empty() && !invitation));
     }
     bool active() const {
         return lobby && transport;
