@@ -14,21 +14,35 @@ namespace backend = isaac::engine::repentance_plus;
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <limits>
+#include <string_view>
 
 namespace {
+using namespace std::string_view_literals;
 constexpr unsigned imageSize = 0x900000, stateSize = 0x21000;
 constexpr std::uintptr_t previousStream = 0x12345678;
 #ifdef ISAAC_LAN_TEST_REPENTANCE
+constexpr auto oldestHeader = "ISAACNG_GSR0131"sv, currentHeader = "ISAACNG_GSR0146"sv;
+constexpr std::array incompatibleHeaders{"ISAACNG_GSR0130"sv, "ISAACNG_GSR0147"sv,
+                                         "ISAACNG_GSR0170"sv, "ISAACNG_GSR146x"sv};
 constexpr std::array<unsigned, 4> nativeFileNames{0x1fa60, 0x1fa78, 0x1fa98, 0x1fab0};
 #else
+constexpr auto oldestHeader = "ISAACNG_GSR0155"sv, currentHeader = "ISAACNG_GSR0170"sv;
+constexpr std::array incompatibleHeaders{"ISAACNG_GSR0154"sv, "ISAACNG_GSR0171"sv,
+                                         "ISAACNG_GSR0146"sv, "ISAACNG_GSR170x"sv};
 constexpr std::array<unsigned, 4> nativeFileNames{0x1fecc, 0x1fee4, 0x1ff1c, 0x1ff34};
 #endif
 constexpr unsigned previousChecksum = 0x13579bdf;
-constexpr std::array<std::uint8_t, 24> payload{'s', 'a', 'v', 'e', 1, 2,  3,  4,  5,  6,  7,  8,
-                                               9,   10,  11,  12,  0, 17, 18, 19, 20, 21, 22, 23};
+constexpr auto savedBytes(std::string_view header) {
+    std::array<std::uint8_t, 24> bytes{};
+    std::copy(header.begin(), header.end(), bytes.begin());
+    bytes.back() = 23;
+    return bytes;
+}
+constexpr auto payload = savedBytes(currentHeader);
 enum class Mode { normal, reject, shortRead, badSeek, overflow, writeOnRead, throwError };
 Mode mode;
 unsigned clears, captures, writes, reads;
@@ -211,13 +225,26 @@ void contract() {
         checkRestored(before);
         mode = Mode::normal;
         clears = reads = 0;
+        require(isaac::save::supportsFormat(savedBytes(oldestHeader)) &&
+                    isaac::save::supportsFormat(encoded),
+                "Supported native save versions were rejected");
+        for (const auto header : incompatibleHeaders)
+            require(!isaac::save::decodeAt(base, reinterpret_cast<std::uintptr_t>(state),
+                                           savedBytes(header)),
+                    "Incompatible native save header was accepted");
+        for (const auto index : {0, 15}) {
+            auto malformed = encoded;
+            malformed[index] = 'X';
+            require(!isaac::save::supportsFormat(malformed),
+                    "Malformed native header was accepted");
+        }
         const std::vector<std::uint8_t> oversized(8 * 1024 * 1024 + 1);
         require(
             !isaac::save::decodeAt(base, reinterpret_cast<std::uintptr_t>(state),
                                    std::span(payload).first(19)) &&
                 !isaac::save::decodeAt(base, reinterpret_cast<std::uintptr_t>(state), oversized),
             "Unbounded save was accepted");
-        require(clears == 0 && reads == 0, "Rejected sizes touched native state");
+        require(clears == 0 && reads == 0, "Rejected headers or sizes touched native state");
         checkRestored(before);
     }
 }

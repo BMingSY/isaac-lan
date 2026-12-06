@@ -17,7 +17,7 @@ BridgeManifest buildManifest(const std::filesystem::path& directory, std::string
     hash.text(extension.finish());
     result.fingerprint = hash.finish();
     // Mods are advisory, including unreadable files. They never enter the
-    // required build identity used for joining or restoring a saved session.
+    // required build identity used by the live session and its checkpoints.
     result.mods.clear();
     try {
         ContentHash mods;

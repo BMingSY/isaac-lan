@@ -255,7 +255,7 @@ StatHUD／HistoryHUD 玩家查询入口为 `0x508370/0x508000`，以 ECX 接收�
 
 ## 存档与进度
 
-[save.cpp](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/save.cpp) 使用游戏的原生序列化格式，不能读取忏悔＋的存档。`Manager`、`Game` 和 `GameState` 都由游戏持有；后端只在同步调用期间借用对象。入口签名和重定位掩码与其他原生入口一起校验。
+[save.cpp](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/save.cpp) 读取版本号为 131 至 146 的 `ISAACNG_GSR` 原生存档。版本检查只读输入字节，在清理 GameState 前完成。`Manager`、`Game` 和 `GameState` 都由游戏持有；后端只在同步调用期间借用对象。入口签名和重定位掩码与其他原生入口一起校验。
 
 | 操作 | 忏悔 ABI | 布局与限制 |
 | --- | --- | --- |
