@@ -59,16 +59,11 @@ return function(fields)
             if prior and tick <= prior.tick then
                 return prior
             end
-            local x, y = position.X, position.Y
-            local vx, vy = velocity.X * (rate or 1), velocity.Y * (rate or 1)
             local at = captured or now
             if
                 prior
-                and prior.stationary
-                and x == prior.x
-                and y == prior.y
-                and vx == 0
-                and vy == 0
+                and rawequal(prior.stillVelocity, velocity)
+                and rawequal(prior.target, position)
             then
                 -- A repeated anchor needs its new timestamps, even after a stalled view.
                 prior.target, prior.tick, prior.at, prior.received = position, tick, at, now
@@ -76,6 +71,8 @@ return function(fields)
                 prior.correctionSpeed, prior.correctionDistance = nil, 0
                 return prior
             end
+            local x, y = position.X, position.Y
+            local vx, vy = velocity.X * (rate or 1), velocity.Y * (rate or 1)
             local damping, braking = 0, false
             if npc and prior and prior.npc then
                 local interval = (tick - prior.tick) / (rate or 1)
@@ -135,6 +132,8 @@ return function(fields)
                     )
                 or nil
             result.stationary = result.vx == 0 and result.vy == 0 and cx == 0 and cy == 0
+            -- Pause can freeze a moving track. Only retain a velocity from an accepted rest pose.
+            result.stillVelocity = result.stationary and velocity or nil
             return result
         end
         local outwardDirections = { Vector(-1, 0), Vector(0, -1), Vector(1, 0), Vector(0, 1) }

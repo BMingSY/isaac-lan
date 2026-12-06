@@ -70,15 +70,13 @@ return function(fields)
             local previousTrack = registered and prior and prior.track
             if
                 previousTrack
-                and previousTrack.stationary
-                and prior.velocity.X == 0
-                and prior.velocity.Y == 0
+                and previousTrack.stillVelocity
                 and speed[1] == 0
                 and speed[2] == 0
                 and coordinates[1] == previousTrack.x
                 and coordinates[2] == previousTrack.y
             then
-                position, velocity = previousTrack.target, prior.velocity
+                position, velocity = previousTrack.target, previousTrack.stillVelocity
             else
                 position, velocity = vec(coordinates), vec(speed)
             end

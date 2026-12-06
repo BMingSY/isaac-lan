@@ -75,11 +75,17 @@ return function(fields)
                 if visual.animation and visual.length > 0 then
                     local sprite = entity:GetSprite()
                     if sprite:GetAnimation() == visual.animation then
-                        local age = math.min(maximumAge, math.max(0, now - visual.at))
-                        -- Never cross an unconfirmed animation boundary or invent an event.
-                        local frame =
-                            math.min(visual.length - 1, visual.frame + age * rate * visual.speed)
-                        local target = math.floor(frame)
+                        local target = 0
+                        if visual.length > 1 then
+                            local age = math.min(maximumAge, math.max(0, now - visual.at))
+                            -- Never cross an unconfirmed animation boundary or invent an event.
+                            target = math.floor(
+                                math.min(
+                                    visual.length - 1,
+                                    visual.frame + age * rate * visual.speed
+                                )
+                            )
+                        end
                         if sprite:GetFrame() ~= target then
                             sprite:SetFrame(visual.animation, target)
                         end
