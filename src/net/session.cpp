@@ -16,9 +16,7 @@
 #include <atomic>
 
 namespace isaac::lan {
-namespace {
-using Clock = std::chrono::steady_clock;
-std::string randomIdentity() {
+std::string newPlayerIdentity() {
     std::array<unsigned char, 16> bytes{};
     if (BCryptGenRandom(nullptr, bytes.data(), bytes.size(), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
         throw std::runtime_error("Cannot create player identity");
@@ -29,12 +27,9 @@ std::string randomIdentity() {
     }
     return result;
 }
-bool validIdentity(const std::string& value) {
-    return value.size() == 32 && std::all_of(value.begin(), value.end(), [](char c) {
-               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-           });
+namespace {
+using Clock = std::chrono::steady_clock;
 }
-} // namespace
 struct Session::Impl {
     Observer observer = nullptr;
     bool debugLogs = false;
@@ -128,6 +123,13 @@ struct Session::Impl {
         io.reset();
         if (winsock)
             WSACleanup();
+    }
+    void setLocalIdentity(const std::string& localId) {
+        identity = route             ? accountIdentity(route->localAccount())
+                   : localId.empty() ? newPlayerIdentity()
+                                     : localId;
+        if (!validPlayerIdentity(identity))
+            throw std::runtime_error("Invalid player identity");
     }
     void shutdown() {
         encodingStage.reset();
@@ -348,19 +350,30 @@ struct Session::Impl {
         }
         return true;
     }
+    void swapLobbySeats(unsigned a, unsigned b) {
+        std::swap(peers[a], peers[b]);
+        std::swap(choices[a], choices[b]);
+        std::swap(identities[a], identities[b]);
+        std::swap(access[a], access[b]);
+        std::swap(latency[a], latency[b]);
+        std::swap(networkLatency[a], networkLatency[b]);
+        std::swap(syncLatency[a], syncLatency[b]);
+        for (auto* channel : {&integration, &communication, &lifecycle}) {
+            std::swap(channel->counts[a], channel->counts[b]);
+            for (auto& message : channel->queue) {
+                if (message.sender == a)
+                    message.sender = b;
+                else if (message.sender == b)
+                    message.sender = a;
+            }
+        }
+    }
     void lobby() {
         unsigned next = 1;
         for (unsigned i = 1; i < maxPlayers; ++i)
             if (peers[i] && peers[i]->accepted) {
-                if (i != next) {
-                    std::swap(peers[i], peers[next]);
-                    std::swap(choices[i], choices[next]);
-                    std::swap(identities[i], identities[next]);
-                    std::swap(access[i], access[next]);
-                    std::swap(latency[i], latency[next]);
-                    std::swap(networkLatency[i], networkLatency[next]);
-                    std::swap(syncLatency[i], syncLatency[next]);
-                }
+                if (i != next)
+                    swapLobbySeats(i, next);
                 ++next;
             }
         playerCount = next;
@@ -496,7 +509,7 @@ struct Session::Impl {
         auto& p = *peers[slot];
         p.mods = r.string();
         const auto declaredAccess = r.access();
-        if (!validIdentity(id) ||
+        if (!validPlayerIdentity(id) ||
             (p.pipe->remoteAccount && accountIdentity(p.pipe->remoteAccount) != id) ||
             std::find(identities.begin(), identities.end(), id) != identities.end())
             throw std::runtime_error("Invalid or duplicate player identity");
@@ -1061,7 +1074,7 @@ struct Session::Impl {
                     const auto declaredAccess = r.access();
                     const auto found =
                         std::find(identities.begin() + 1, identities.begin() + playerCount, id);
-                    if (!validIdentity(id) ||
+                    if (!validPlayerIdentity(id) ||
                         (p.pipe->remoteAccount && accountIdentity(p.pipe->remoteAccount) != id) ||
                         found == identities.begin() + playerCount)
                         throw std::runtime_error("Only original players can rejoin");
@@ -1113,12 +1126,15 @@ Session::Session(std::string version, void (*logger)(const std::string&), Observ
     : impl(std::make_unique<Impl>(std::move(version), logger, observer, debugLogs)) {}
 Session::~Session() = default;
 bool Session::host(std::uint16_t port, const std::string& fingerprint, const std::string& mods,
-                   const LobbyAccess& access, std::shared_ptr<DatagramRoute> route) {
+                   const LobbyAccess& access, std::shared_ptr<DatagramRoute> route,
+                   const std::string& identity) {
     if (!impl->winsock || impl->state != Phase::idle ||
         !BuildIdentity{impl->version, fingerprint}.valid() || !access.valid())
         return false;
     try {
         impl->route = std::move(route);
+        impl->setLocalIdentity(identity);
+        impl->identities[0] = impl->identity;
         impl->listener = impl->io->listenDatagram(port, {impl->version, fingerprint}, impl->route);
         impl->boundPort = impl->listener->port;
         impl->hosting = true;
@@ -1140,11 +1156,7 @@ bool Session::join(const std::string& ip, std::uint16_t port, const std::string&
         return false;
     try {
         impl->route = std::move(route);
-        impl->identity = impl->route        ? accountIdentity(impl->route->localAccount())
-                         : identity.empty() ? randomIdentity()
-                                            : identity;
-        if (!validIdentity(impl->identity))
-            throw std::runtime_error("Invalid player identity");
+        impl->setLocalIdentity(identity);
         if (!impl->route && !validHostAddress(ip))
             throw std::runtime_error("Enter a valid IPv4/IPv6 address or host name");
         impl->fingerprint = fingerprint;
@@ -1178,6 +1190,12 @@ std::span<const std::string> Session::accountSeats() const {
     if (!impl->hosting || !impl->route)
         return {};
     return std::span(impl->identities).subspan(1, impl->playerCount - 1);
+}
+PlayerRoster Session::playerRoster() const {
+    if (!impl->hosting)
+        return {};
+    return {impl->route ? IdentitySource::steamAccount : IdentitySource::localFile,
+            {impl->identities.begin(), impl->identities.begin() + impl->playerCount}};
 }
 bool Session::reconnect() {
     if (impl->hosting || (impl->state != Phase::failed && impl->state != Phase::closed) ||
@@ -1579,7 +1597,7 @@ void Session::finish() {
 void Session::abort(const std::string& reason) {
     impl->fail(reason);
 }
-bool Session::start(const Start& settings) {
+bool Session::start(const Start& settings, const std::optional<PlayerRoster>& savedRoster) {
     if (!impl->hosting || impl->state != Phase::lobby || impl->playerCount < 2 ||
         settings.seed.size() != 8 || settings.difficulty > 3 ||
         settings.snapshot.size() > maxSnapshotSize || settings.rules != impl->runRules ||
@@ -1596,12 +1614,41 @@ bool Session::start(const Start& settings) {
                 return false;
     if ((settings.rules.difficulty != 255 && settings.difficulty != settings.rules.difficulty))
         return false;
-    for (unsigned i = 0; i < impl->playerCount; ++i)
-        if (!impl->access[i].allowsCharacter(settings.characters[i], !settings.snapshot.empty()) ||
+    if (savedRoster && (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount) ||
+                        savedRoster->source != (impl->route ? IdentitySource::steamAccount
+                                                            : IdentitySource::localFile) ||
+                        savedRoster->players.front() != impl->identities[0]))
+        return false;
+    for (unsigned i = 0; i < impl->playerCount; ++i) {
+        auto seat = i;
+        if (savedRoster) {
+            const auto found = std::ranges::find(savedRoster->players, impl->identities[i]);
+            if (found == savedRoster->players.end())
+                return false;
+            seat = static_cast<unsigned>(found - savedRoster->players.begin());
+        }
+        if (!impl->access[i].allowsCharacter(settings.characters[seat],
+                                             !settings.snapshot.empty()) ||
             (settings.rules.character != 65535 &&
-             settings.characters[i] != settings.rules.character))
+             settings.characters[seat] != settings.rules.character))
             return false;
-    impl->integrationRun = randomIdentity();
+    }
+    auto runId = newPlayerIdentity();
+    // All identities, readiness and saved characters matched before moving any peer.
+    // The reliable lobby assignment precedes the checkpoint on the same connection.
+    if (savedRoster && !std::equal(savedRoster->players.begin(), savedRoster->players.end(),
+                                   impl->identities.begin())) {
+        for (unsigned seat = 1; seat < impl->playerCount; ++seat) {
+            const auto found =
+                std::find(impl->identities.begin() + seat,
+                          impl->identities.begin() + impl->playerCount, savedRoster->players[seat]);
+            const auto index = static_cast<unsigned>(found - impl->identities.begin());
+            if (index != seat)
+                impl->swapLobbySeats(seat, index);
+        }
+        impl->lobby();
+    }
+    impl->integrationRun = std::move(runId);
     impl->integrationEpoch = 0;
     impl->syncLatency = {};
     impl->integration.queue.clear();
@@ -1644,7 +1691,7 @@ bool Session::restart(const Start& settings) {
              (slot && (!impl->peers[slot] || !impl->peers[slot]->ready))))
             return false;
     ++impl->integrationEpoch;
-    impl->integrationRun = randomIdentity();
+    impl->integrationRun = newPlayerIdentity();
     impl->setStartSettings(settings);
     impl->startSettings.firstTick = 0;
     impl->startSettings.connected = impl->activeMask;

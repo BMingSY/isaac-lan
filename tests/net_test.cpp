@@ -854,6 +854,95 @@ void accountTransport() {
     wait(returning, [&] { return returning.phase() == Phase::waiting; });
     restore(returning);
 }
+void resumeByIdentity(bool steam) {
+    constexpr unsigned count = 4;
+    std::array<TestSession, count> players;
+    auto bus = std::make_shared<AccountDatagrams::Network>();
+    auto route = [&](unsigned i) -> std::shared_ptr<DatagramRoute> {
+        if (!steam)
+            return {};
+        return std::make_shared<AccountDatagrams>(bus, 100, 100 + i, 100 + i);
+    };
+    auto& host = players[0];
+    PlayerRoster saved{steam ? IdentitySource::steamAccount : IdentitySource::localFile, {}};
+    std::array<LobbyAccess, count> access;
+    for (unsigned i = 0; i < count; ++i) {
+        saved.players.push_back(accountIdentity(100 + i));
+        // All may choose Isaac in the lobby. Only the original owner has the saved character.
+        access[i].characters = {0};
+        access[i].unlockedCharacters = {0, static_cast<std::uint16_t>(i + 1)};
+    }
+    require(host.host(0, "resume", {}, access[0], route(0), saved.players[0]), "Host failed");
+    auto poll = [&] {
+        for (auto& p : players)
+            p.poll();
+    };
+    unsigned joined = 1;
+    for (unsigned i : {3u, 1u, 2u}) {
+        ++joined;
+        require(players[i].join("127.0.0.1", host.port(), "resume", saved.players[i], {}, access[i],
+                                route(i)),
+                "Join failed");
+        until([&] {
+            poll();
+            return host.players() == joined && players[i].players() == joined;
+        });
+        require(players[i].slot() == joined - 1, "Fixture join order");
+    }
+    for (auto& p : players)
+        require(p.choose({0, true}), "Choose failed");
+    until([&] {
+        poll();
+        return std::ranges::all_of(std::span(host.choices()).first(count),
+                                   [](const auto& c) { return c.ready; });
+    });
+    const auto initial = host.playerRoster();
+    Start settings;
+    settings.seed = "YV039KQF";
+    settings.characters = {1, 2, 3, 4};
+    settings.snapshot = {1, 4, 9};
+    settings.progress.emplace().earned.achievements[7] = 1u << 2;
+    auto different = saved;
+    different.players[2] = accountIdentity(250);
+    require(!host.start(settings, different), "Outsider could claim a saved character");
+    different = saved;
+    std::swap(different.players[0], different.players[1]);
+    require(!host.start(settings, different), "Another host could claim the saved game");
+    different = saved;
+    different.source = steam ? IdentitySource::localFile : IdentitySource::steamAccount;
+    require(!host.start(settings, different), "Another transport could claim the saved game");
+    auto unavailable = settings;
+    std::swap(unavailable.characters[2], unavailable.characters[3]);
+    require(!host.start(unavailable, saved) && host.phase() == Phase::lobby &&
+                host.playerRoster() == initial && players[3].slot() == 1,
+            "Refused resume changed the lobby seats");
+    require(host.start(settings, saved), "Original party could not resume");
+    until([&] {
+        poll();
+        return std::ranges::all_of(players,
+                                   [](const auto& p) { return p.phase() == Phase::running; });
+    });
+    require(host.playerRoster() == saved, "Host did not restore seat ownership");
+    for (unsigned i = 0; i < count; ++i) {
+        auto& p = players[i];
+        const auto& run = p.settings();
+        require(p.slot() == i && run.characters[p.slot()] == i + 1 &&
+                    run.snapshot == settings.snapshot && run.progress == settings.progress &&
+                    p.ready(),
+                "Resume changed personal character, rewards, or native snapshot");
+        const auto personal = mergeProgress({}, {}, *run.progress, {1u << p.slot(), 0, {}, {}});
+        require(personal.achievements[7] == (i == 2), "Saved award went to the wrong player");
+    }
+    require(players[2].sendIntegration(0, "restored"), "Restored guest could not send an action");
+    until([&] {
+        poll();
+        if (auto msg = host.takeIntegration()) {
+            require(msg->sender == 2 && msg->bytes == "restored", "Action routed to wrong seat");
+            return true;
+        }
+        return false;
+    });
+}
 void floorRejoin() {
     Group g(2, 0, "127.0.0.1", {}, {1, 23});
     g.ready();
@@ -3855,6 +3944,11 @@ int main(int argc, char** argv) {
          {"inputs-8", [] { inputsAndStates(maxPlayers); }},
          {"simultaneous-joins", simultaneousJoins},
          {"floor-rejoin", floorRejoin},
+         {"resume-seats",
+          [] {
+              resumeByIdentity(false);
+              resumeByIdentity(true);
+          }},
          {"stage-events", stageEvents},
          {"ending-events", endingEvents},
          {"ending-liveness", endingLiveness},

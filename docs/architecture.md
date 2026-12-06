@@ -29,6 +29,6 @@ flowchart LR
 
 - Windows x86 的忏悔和忏悔＋各有一个原生后端。每个后端只支持一个已核验的游戏构建，目录名固定。游戏更新时在所属后端核对入口、ABI 和布局。
 - 所有玩家须使用相同协议和扩展构建。Mod 安装差异仅提示，第三方可通过[状态同步接口](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#mod-状态同步)声明需随世界同步的私有数据。
-- 房主不能迁移。整场续玩要求原人数、原加入顺序；运行中的客机重连按保留的玩家标识恢复。
+- 整场续玩由原房主主持，按存档里的玩家身份恢复原席位。缺少身份记录的旧存档沿用加入顺序。运行中的客机重连使用会话保留的玩家标识。
 
 按修改任务阅读[分层与所有权](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md)、[同步契约](https://github.com/BMingSY/isaac-lan/blob/main/docs/synchronization.md)、[会话恢复](https://github.com/BMingSY/isaac-lan/blob/main/docs/session-lifecycle.md)或[房间与表现](https://github.com/BMingSY/isaac-lan/blob/main/docs/rooms-and-presentation.md)。构建和检查入口见[开发与测试](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md)。

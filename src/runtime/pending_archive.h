@@ -30,7 +30,7 @@ class PendingArchive {
         if (!entry)
             return true;
         try {
-            const auto bytes = entry->archive.encode();
+            const auto bytes = entry->archive.encodeForStorage();
             commit(entry->path, bytes);
             entry.reset();
             failure.clear();
