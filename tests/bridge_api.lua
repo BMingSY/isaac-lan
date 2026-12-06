@@ -261,6 +261,65 @@ assert(callbacks[1][3] == 55 and callbacks[1][4] == -100 and callbacks[1][2](tar
 target.mod:RemoveCallback(99, fn)
 assert(removed[callbacks[1][2]])
 -- Unknown source and same-name impostors never install an adapter.
+do
+    local p = peer(0)
+    local own = assert(load("return 46", "@D:\\game\\mods\\chosen\\scripts\\hud.lua"))
+    local outside = assert(load("return 99", "@D:/game/mods/other/scripts/hud.lua"))
+    local parent = assert(load("return 13", "@mods/chosen/../other/hud.lua"))
+    local rows, observed, removed = {}, {}, {}
+    local mod = {}
+    function mod:AddCallback(id, fn)
+        rows[id] = rows[id] or {}
+        table.insert(rows[id], { Mod = self, Function = fn })
+    end
+    function mod:AddPriorityCallback(id, _, fn)
+        self:AddCallback(id, fn)
+    end
+    function mod:RemoveCallback(_, fn)
+        removed[fn] = true
+    end
+    mod:AddCallback(2, own)
+    mod:AddCallback(3, own)
+    p.env.ModCallbacks = { Render = 2, Update = 3 }
+    p.env.Isaac.GetCallbacks = function(id)
+        assert(id == 2, "unselected callback enumerated")
+        return rows[id] or {}
+    end
+    p.modInfo = {
+        directory = "D:/game/mods/chosen",
+        workshopId = "100",
+        metadataVersion = "1",
+        sourceHash = "",
+    }
+    mod.Name = "selective"
+    p.bridge.registry.observeMod(mod, "@mods/chosen/main.lua")
+    p.api:RegisterAdapter({
+        id = "selective",
+        adapterVersion = 1,
+        modName = mod.Name,
+        targets = { { workshopId = "100" } },
+        callbackIds = { 2, 2 },
+        probe = function()
+            return "ready"
+        end,
+        install = function()
+            return function() end
+        end,
+        dispatch = function(_, record, ...)
+            observed[#observed + 1] = record.script or false
+            return record.original(...)
+        end,
+    })
+    assert(rows[2][1].Function ~= own and rows[2][1].Function() == 46)
+    assert(observed[1] == "scripts/hud.lua" and rows[3][1].Function == own)
+    mod:AddCallback(2, outside)
+    mod:AddCallback(2, parent)
+    mod:AddCallback(3, outside)
+    assert(rows[2][2].Function() == 99 and rows[2][3].Function() == 13)
+    assert(observed[2] == false and observed[3] == false and rows[3][2].Function == outside)
+    mod:RemoveCallback(2, outside)
+    assert(removed[rows[2][2].Function])
+end
 -- Give each registration its own source identity to test version rejection.
 local isolated = peer(0)
 local registry = isolated.bridge.registry

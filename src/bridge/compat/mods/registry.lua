@@ -117,7 +117,7 @@ local function attach(entry, target)
                 return entry.definition.dispatch(target, record, ...)
             end
             return record.original(...)
-        end)
+        end, entry.callbackIds)
     end
     probe(entry)
 end
@@ -166,6 +166,27 @@ function registry.register(definition)
             and (definition.dispatch == nil or type(definition.dispatch) == "function"),
         "invalid_compatibility_handler"
     )
+    local callbackIds
+    if definition.callbackIds ~= nil then
+        assert(
+            type(definition.callbackIds) == "table" and definition.dispatch,
+            "invalid_callback_ids"
+        )
+        callbackIds = {}
+        local count = 0
+        for index, id in pairs(definition.callbackIds) do
+            assert(
+                math.type(index) == "integer"
+                    and index >= 1
+                    and index <= #definition.callbackIds
+                    and math.type(id) == "integer",
+                "invalid_callback_ids"
+            )
+            callbackIds[id] = true
+            count = count + 1
+        end
+        assert(count == #definition.callbackIds, "invalid_callback_ids")
+    end
     for _, target in ipairs(definition.targets) do
         assert(
             type(target.workshopId) == "string"
@@ -183,7 +204,11 @@ function registry.register(definition)
         )
     end
     definition = bridge.copy(definition)
-    local entry = { definition = definition, enabled = native.api_setting(definition.id) ~= false }
+    local entry = {
+        definition = definition,
+        enabled = native.api_setting(definition.id) ~= false,
+        callbackIds = callbackIds,
+    }
     definitions[definition.id] = entry
     setState(
         entry,
