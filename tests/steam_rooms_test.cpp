@@ -8,6 +8,7 @@ using namespace isaac::lan;
 using namespace isaac::lan::steam;
 namespace {
 constexpr Id me = 17, friendId = 23, stranger = 29, roomId = 101, otherRoom = 102;
+class Route;
 struct Platform {
     Id owner = me, expected = 0;
     unsigned enterResponse = 1;
@@ -18,6 +19,9 @@ struct Platform {
     std::map<std::string, int> estimates;
     unsigned relayStarts = 0, locationWrites = 0;
     bool routeAvailable = true;
+    unsigned routeAttempts = 0;
+    std::chrono::steady_clock::time_point now{};
+    std::weak_ptr<Route> lastRoute;
     std::map<Id, std::map<std::string, std::string>> data;
     std::map<std::string, std::string> filters;
     std::map<int, Callback*> callbacks;
@@ -26,6 +30,7 @@ struct Platform {
 class Route final : public Transport {
   public:
     std::set<Id> admitted;
+    State connection = State::connected;
     Id localAccount() const override {
         return me;
     }
@@ -33,7 +38,7 @@ class Route final : public Transport {
         return platform.owner;
     }
     State state() override {
-        return State::connected;
+        return connection;
     }
     std::shared_ptr<DatagramRoute> reconnect() override {
         return {};
@@ -388,6 +393,126 @@ void overlayRejoin() {
                 !lobbyFromConnect("+connect_lobby 18446744073709551616"),
             "Unrelated or malformed rich presence became an invite");
 }
+void guestNetworkRecovery() {
+    using namespace std::chrono_literals;
+    platform = {};
+    platform.ready = true;
+    const auto build = BuildIdentity{"version", "fingerprint"};
+    const std::array seats{accountIdentity(friendId)};
+    {
+        Rooms host(makeApi(), [](Api&, Id, Logger) -> std::shared_ptr<Transport> {
+            return std::make_shared<Route>();
+        });
+        host.poll(build, true, {}, nullptr);
+        require(host.create(), "Could not create recovery lobby");
+        host.poll(build, false, seats, nullptr);
+    }
+    auto api = makeApi();
+    api.local = friendId;
+    auto& route = platform.lastRoute;
+    Rooms guest(
+        api,
+        [](Api&, Id owner, Logger) -> std::shared_ptr<Transport> {
+            require(owner == me, "Retried P2P to a different owner");
+            ++platform.routeAttempts;
+            if (!platform.routeAvailable)
+                return {};
+            auto next = std::make_shared<Route>();
+            next->connection = DatagramRoute::State::connecting;
+            platform.lastRoute = next;
+            return next;
+        },
+        [] { return platform.now; });
+    const auto start = std::chrono::steady_clock::now();
+    platform.now = start;
+    auto poll = [&](auto elapsed) {
+        platform.now = start + elapsed;
+        guest.poll(build, false, {}, nullptr);
+    };
+    auto join = [&](auto elapsed) {
+        std::array<Id, 2> invite{roomId, me};
+        platform.callbacks.at(joinRequested)->event(invite.data());
+        poll(elapsed);
+        require(guest.accept(), "Could not accept original invite");
+        poll(elapsed);
+        require(guest.active() && guest.joiningRun(), "Did not join original running room");
+    };
+    join(0s);
+    require(guest.beginRecovery() && !guest.beginRecovery() && route.expired(),
+            "Old P2P route survived the disconnect");
+    poll(1s);
+    require(!route.expired(), "Recovery did not open a P2P route");
+    route.lock()->connection = DatagramRoute::State::closed;
+    poll(2s);
+    require(!guest.active() && guest.recovering() && route.expired(),
+            "Closed route ended recovery");
+    platform.owner = 0;
+    platform.ready = false;
+    const auto joins = platform.joins;
+    poll(3s);
+    poll(12s);
+    require(guest.recovering() && guest.canRejoin() && platform.joins == joins + 1 &&
+                platform.expected == roomId && !guest.active(),
+            "Lost lobby membership was confused with host departure or joined twice");
+    platform.owner = me;
+    platform.ready = true;
+    platform.routeAvailable = false;
+    poll(18s);
+    const auto unavailable = platform.routeAttempts;
+    platform.routeAvailable = true;
+    poll(19s);
+    require(platform.routeAttempts == unavailable, "Retried an unavailable route without backoff");
+    poll(20s);
+    require(!guest.active() && guest.recovering() && !route.expired(),
+            "Exposed an unfinished route");
+    route.lock()->connection = DatagramRoute::State::connected;
+    poll(21s);
+    poll(22s);
+    require(guest.active() && guest.joiningRun() && !guest.recovering() &&
+                guest.failure().empty() && platform.routeAttempts == unavailable + 1,
+            "Did not reconnect exactly once to the reserved seat");
+
+    require(guest.beginRecovery(), "A subsequent interruption could not start recovery");
+    platform.routeAvailable = false;
+    poll(23s);
+    poll(120s);
+    require(!guest.active() && !guest.recovering() && guest.canRejoin() && !guest.failure().empty(),
+            "Exhausted retries did not return control to the guest");
+    require(guest.beginRecovery(), "Could not retry after timeout");
+    platform.owner = stranger;
+    poll(121s);
+    require(!guest.recovering() && !guest.canRejoin() && guest.failure() == "Steam 房主已离开",
+            "A confirmed owner migration kept the previous target");
+
+    platform.owner = me;
+    platform.routeAvailable = true;
+    join(122s);
+    require(guest.beginRecovery(), "Could not begin cancellable recovery");
+    platform.owner = 0;
+    platform.ready = false;
+    poll(123s);
+    require(guest.busy(), "Missing membership did not request the old lobby");
+    guest.leave();
+    const auto leaves = platform.left.size();
+    platform.ready = true;
+    poll(124s);
+    require(!guest.active() && !guest.canRejoin() && !guest.recovering() &&
+                platform.left.size() == leaves + 1,
+            "Late lobby entry revived a cancelled recovery");
+
+    platform.owner = me;
+    join(125s);
+    require(guest.beginRecovery(), "Could not start seat validation");
+    platform.owner = 0;
+    poll(126s);
+    poll(127s);
+    require(guest.recovering() && !guest.active(), "Entry callback alone confirmed membership");
+    platform.owner = me;
+    platform.data[roomId]["il_open"] = "rejoin," + accountIdentity(stranger) + ",";
+    poll(128s);
+    require(!guest.recovering() && !guest.canRejoin() && !guest.active(),
+            "Restored lobby membership bypassed revoked seat admission");
+}
 void browserLatency() {
     platform = {};
     Rooms rooms(makeApi(), [](Api&, Id, Logger) -> std::shared_ptr<Transport> {
@@ -454,5 +579,6 @@ int main(int argc, char** argv) {
     return runTests(argc, argv,
                     {{"rooms", contracts},
                      {"overlay-rejoin", overlayRejoin},
+                     {"guest-network-recovery", guestNetworkRecovery},
                      {"browser-latency", browserLatency}});
 }
