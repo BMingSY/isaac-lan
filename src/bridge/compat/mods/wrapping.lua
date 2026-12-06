@@ -69,11 +69,46 @@ function wrapping.find(fn, predicate)
     end
     return visit(fn, 0)
 end
-function wrapping.callbacks(target, dispatch)
+-- A callback may be a C function or a closure supplied by another mod. Only
+-- report an ordinary Lua file in the observed target's own mod directory.
+local function callbackScript(directory, fn)
+    if not directory or not debug or not debug.getinfo then
+        return
+    end
+    local info = debug.getinfo(fn, "S")
+    local source = info and info.source
+    if not source or source:sub(1, 1) ~= "@" then
+        return
+    end
+    local file = "/" .. source:sub(2):gsub("\\", "/")
+    local folder, script = file:match("/mods/([^/]+)/(.+%.lua)$")
+    local base = directory:gsub("\\", "/"):match("([^/]+)/?$")
+    if
+        folder
+        and base
+        and folder:lower() == base:lower()
+        and not script:find("[:%c]")
+        and not ("/" .. script .. "/"):find("/%.%./")
+        and not ("/" .. script .. "/"):find("/%./")
+        and not ("/" .. script):find("//", 1, true)
+    then
+        return script
+    end
+end
+function wrapping.callbacks(target, dispatch, callbackIds)
     local cleanups, records = {}, {}
     target.callbacks = records
     local function wrap(id, fn, param, priority)
-        local record = { id = id, original = fn, param = param, priority = priority }
+        if callbackIds and not callbackIds[id] then
+            return fn
+        end
+        local record = {
+            id = id,
+            original = fn,
+            param = param,
+            priority = priority,
+            script = callbackScript(target.directory, fn),
+        }
         record.wrapper = function(...)
             return dispatch(record, ...)
         end
@@ -81,15 +116,19 @@ function wrapping.callbacks(target, dispatch)
         return record.wrapper
     end
     if Isaac.GetCallbacks and ModCallbacks then
-        local seenIds = {}
-        for _, id in pairs(ModCallbacks) do
-            if type(id) == "number" and not seenIds[id] then
-                seenIds[id] = true
-                for _, callback in ipairs(Isaac.GetCallbacks(id)) do
-                    if callback.Mod == target.mod then
-                        callback.Function =
-                            wrap(id, callback.Function, callback.Param, callback.Priority)
-                    end
+        local ids = callbackIds or {}
+        if not callbackIds then
+            for _, id in pairs(ModCallbacks) do
+                if type(id) == "number" then
+                    ids[id] = true
+                end
+            end
+        end
+        for id in pairs(ids) do
+            for _, callback in ipairs(Isaac.GetCallbacks(id)) do
+                if callback.Mod == target.mod then
+                    callback.Function =
+                        wrap(id, callback.Function, callback.Param, callback.Priority)
                 end
             end
         end

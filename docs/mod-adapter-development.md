@@ -14,10 +14,11 @@
 | `install(target, api)` | 探测就绪后安装，返回清理函数或在安装时登记清理 |
 | `authority(api)` | 可选，注册独立主机动作；也必须返回清理函数，不依赖本机安装 UI Mod |
 | `dispatch(target, record, ...)` | 可选，包装目标回调；保留参数与返回值，不处理的路径调用并返回 `record.original(...)` |
+| `callbackIds` | 可选的游戏回调编号数组。设置后，`dispatch` 只包装目标 Mod 已注册和以后注册的这些回调。省略时包装全部回调 |
 
 每个目标必须提供 `workshopId`。`metadataVersion` 和 `sourceHash` 为适配器主动选择的可选约束；内置 EID、Stats+、GoodTrip 适配按实际所需接口探测，不锁定发布版本或源码哈希。加载观察器结合实际 `RegisterMod` 实例、来源目录和元数据确认目标。同名实例分别匹配，已绑定的实例继续使用自己的回调。只存在目录、同名 Mod 或残留全局不会匹配。`target` 包含 `mod`、目录／版本／指纹和该来源加载的模块导出。`RegisterMod` 第二个参数不是 Mod 发布版本。
 
-`workshopId` 为非空字符串；可选 `metadataVersion` 若提供也必须为非空字符串，`sourceHash` 若提供须为恰好 64 个小写十六进制字符。观察目标 `target` 的公开字段为 `mod`、`directory`、`workshopId`、`metadataVersion`、`sourceHash`、`modules`；`modules` 以实际 `require` 名为键保存来自该目录的已观察模块导出。安装阶段另提供 `target.addCleanup(fn)`。使用 `dispatch` 时，`record` 包含 `id`（游戏回调 ID）、`original`、`param`、`priority` 及包装函数 `wrapper`。
+`workshopId` 为非空字符串；可选 `metadataVersion` 若提供也必须为非空字符串，`sourceHash` 若提供须为恰好 64 个小写十六进制字符。观察目标 `target` 的公开字段为 `mod`、`directory`、`workshopId`、`metadataVersion`、`sourceHash`、`modules`；`modules` 以实际 `require` 名为键保存来自该目录的已观察模块导出。安装阶段另提供 `target.addCleanup(fn)`。使用 `dispatch` 时，`record` 包含 `id`（游戏回调 ID）、`original`、`param`、`priority` 及包装函数 `wrapper`。目标 Mod 自身 Lua 文件中的函数另有 `record.script`，值为相对该 Mod 的路径，目录分隔符为 `/`。引擎函数、外部 Mod 的函数或无法识别来源时返回 `nil`。
 
 原生 `api_mod_info(source, false)` 仅读取来源元数据。加载观察器在同名适配器实际匹配时再请求源码指纹，指纹无法读取时返回空字符串。指定 `sourceHash` 的目标仍须完全匹配。源码指纹为 SHA-256：先输入 `Isaac LAN/compat-source-v1` 与零字节，再按相对路径排序输入每个 `.lua` 的相对路径、零字节、文件 SHA-256 的十六进制文本和零字节。`gtconfig.lua`、`eid_config.lua` 是配置文件，不计入源码身份；其余 Lua 包含语言与服务实现。版本和源码变化仍可用于诊断；只有适配器明确提供对应约束时才影响目标匹配。
 
