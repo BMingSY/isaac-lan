@@ -924,6 +924,13 @@ if(MINGW)
     target_link_options(isaac_lan_probe PRIVATE -static-libgcc -static-libstdc++ -Wl,--kill-at)
     target_link_options(isaac_lan_lab PRIVATE -static-libgcc -static-libstdc++ -municode)
     target_compile_options(isaac_lan_probe PRIVATE -Wall -Wextra -Werror)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        # Discard unused ImGui widgets in the release DLL. Simulation and transport keep their
+        # normal optimization settings.
+        target_compile_options(
+            isaac_lan_ui PRIVATE "$<$<CONFIG:Release>:-Os;-ffunction-sections;-fdata-sections>")
+        target_link_options(isaac_lan_probe PRIVATE "$<$<CONFIG:Release>:-Wl,--gc-sections>")
+    endif()
     target_compile_options(isaac_lan_lab PRIVATE -Wall -Wextra -Werror)
     if(BUILD_TESTING)
         target_link_options(isaac_lan_steam_test PRIVATE -static-libgcc -static-libstdc++)
