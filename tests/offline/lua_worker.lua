@@ -149,6 +149,8 @@ local function stateEnvironment()
             ),
             ["compat/items/split_body"] = dofile(root .. "/src/bridge/compat/items/split_body.lua"),
             ["compat/items/flip"] = dofile(root .. "/src/bridge/compat/items/flip.lua"),
+            ["compat/items/incubus"] = dofile(root .. "/src/bridge/compat/items/incubus.lua"),
+            ["compat/routes/mineshaft"] = dofile(root .. "/src/bridge/compat/routes/mineshaft.lua"),
             ["compat/visuals"] = dofile(root .. "/src/bridge/compat/visuals.lua"),
             ["compat/characters/lazarus"] = dofile(
                 root .. "/src/bridge/compat/characters/lazarus.lua"

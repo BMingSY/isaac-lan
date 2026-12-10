@@ -20,6 +20,9 @@ end)
 callback(ModCallbacks.MC_POST_FAMILIAR_RENDER, function(_, familiar, offset)
     if _IsaacLanState then
         _IsaacLanState.renderTether(familiar, offset)
+        if familiar.Variant == FamiliarVariant.INCUBUS then
+            _IsaacLanState.renderIncubus(familiar, offset)
+        end
     end
 end)
 callback(ModCallbacks.MC_POST_RENDER, function()
@@ -41,6 +44,13 @@ local devilCombat = _IsaacLanModules["compat/routes/devil_combat"](
 )
 callback(ModCallbacks.MC_POST_PEFFECT_UPDATE, devilCombat.update)
 local keeper = _IsaacLanModules["compat/characters/keeper"](native, RoomType, PickupVariant)
+local taintedCain = _IsaacLanModules["compat/characters/tainted_cain"](
+    native,
+    Game,
+    PlayerType,
+    RoomType,
+    PickupVariant
+)
 local refreshFlatFileDoors = _IsaacLanModules["compat/items/flat_file"]({
     native = native,
     game = Game,
@@ -290,13 +300,16 @@ callback(ModCallbacks.MC_POST_PICKUP_INIT, function(_, pickup)
     challenge.pickup(pickup)
 end)
 callback(ModCallbacks.MC_POST_PICKUP_UPDATE, function(_, pickup)
+    taintedCain.update(pickup)
     challenge.pickup(pickup)
 end)
 callback(ModCallbacks.MC_PRE_PICKUP_COLLISION, function(_, pickup, collider)
+    taintedCain.collide(pickup, collider)
     keeper.collide(pickup, collider)
     return challenge.collide(pickup, collider)
 end)
 callback(ModCallbacks.MC_POST_NEW_LEVEL, function()
+    taintedCain.reset()
     devilCombat.reset()
     challenge.level()
 end)
@@ -573,6 +586,7 @@ local function prepareCheckpoint()
     end
 end
 callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
+    taintedCain.reset()
     devilCombat.reset()
     friendlyFire.reset()
     roomRules.reset()
@@ -604,6 +618,7 @@ callback(ModCallbacks.MC_POST_UPDATE, function()
     prepareCheckpoint()
 end)
 callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
+    taintedCain.reset()
     devilCombat.reset()
     friendlyFire.reset()
     roomRules.reset()

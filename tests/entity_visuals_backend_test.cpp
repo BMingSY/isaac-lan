@@ -6,10 +6,12 @@
 #include <vector>
 #ifdef ISAAC_LAN_TEST_REPENTANCE
 constexpr unsigned spriteOffset = 0x3c, extraOffset = 0xe18, layerStride = 0x9c;
+constexpr unsigned familiarWeaponOffset = 0xcfc;
 constexpr unsigned bodyVtable = 0x746348, tetherVtable = 0x73fffc;
 constexpr unsigned prepareEntry = 0x13c430, renderEntry = 0x26810;
 #else
 constexpr unsigned spriteOffset = 0x48, extraOffset = 0xee0, layerStride = 0xa0;
+constexpr unsigned familiarWeaponOffset = 0xdc4;
 constexpr unsigned bodyVtable = 0x788c2c, tetherVtable = 0x782034;
 constexpr unsigned prepareEntry = 0x155e70, renderEntry = 0x39470;
 #endif
@@ -23,6 +25,7 @@ struct lua_State {
     std::vector<std::array<std::uintptr_t, 2>> borrowed;
     unsigned metatables = 0, elements = 0, tableSize = 0;
     bool success = false;
+    long long charge = -1;
 };
 namespace {
 namespace visuals = isaac::engine::native_visuals;
@@ -53,6 +56,13 @@ void patch(unsigned char* image, unsigned rva, void* target) {
 void __attribute__((fastcall)) nativePrepare(void* entity, void*) {
     prepared = entity;
     ++prepares;
+}
+struct Weapon {
+    const Address* methods;
+    float charge;
+};
+float __attribute__((fastcall)) chargeBar(Weapon* weapon, void*) {
+    return weapon->charge;
 }
 void __attribute__((fastcall)) nativeRender(void* familiar, void*, const float* offset, int part) {
     require(offset && offset[0] == -32.5f && offset[1] == 17.25f && part == 0,
@@ -94,6 +104,7 @@ void configureLua() {
         return L->output.c_str();
     };
     visuals::lua.pushBoolean = [](lua_State* L, int value) { L->success = value; };
+    visuals::lua.pushInteger = [](lua_State* L, long long value) { L->charge = value; };
     visuals::lua.createTable = [](lua_State* L, int size, int records) {
         require(records == 0, "Body sprites must use an ordered array");
         L->tableSize = size;
@@ -171,6 +182,25 @@ int main() {
         require(bodyCapture(familiar.data()).borrowed.empty() &&
                     tetherCapture(familiar.data()).borrowed.empty(),
                 "Absent familiar component returned native resources");
+        std::array<Address, 8> methods{};
+        methods[7] = reinterpret_cast<Address>(chargeBar);
+        Weapon weapon{methods.data(), 0.375f};
+        auto readCharge = [&] {
+            auto state = argument(familiar.data());
+            visuals::incubusCharge(&state);
+            return state.charge;
+        };
+        field<unsigned>(familiar.data(), 0x2c) = 80;
+        require(readCharge() == 0, "Unarmed Incubus retained a charge bar");
+        field<Address>(familiar.data(), familiarWeaponOffset) = address(&weapon);
+        require(readCharge() == 37, "Incubus lost its own weapon's charge display");
+        weapon.charge = 1.25f;
+        require(readCharge() == 100, "Overcharged weapon exceeded the native display");
+        weapon.charge = std::numeric_limits<float>::quiet_NaN();
+        require(readCharge() == -1, "Non-finite charge reached Lua");
+        field<unsigned>(familiar.data(), 0x2c) = 48;
+        require(readCharge() == -1, "A different familiar was sampled as Incubus");
+        field<Address>(familiar.data(), familiarWeaponOffset) = 0;
 
         std::array<unsigned char, 0x580> body{};
         std::array<std::array<unsigned char, layerStride>, 4> layers{};

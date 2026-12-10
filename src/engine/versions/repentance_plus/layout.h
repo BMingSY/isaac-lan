@@ -457,14 +457,16 @@ namespace crime {
 inline constexpr unsigned active = 0, wanted = 4, starFlash = 0x47c;
 } // namespace crime
 namespace weapon {
+inline constexpr unsigned chargeBarMethod = 7;
 inline constexpr std::array<unsigned, 3> charge{0xc, 0x10, 0x14};
 inline constexpr unsigned kind = 0x30;
 inline constexpr unsigned modifiers = 0x34;
 inline constexpr unsigned maxChargeMethod = 6;
 } // namespace weapon
 namespace familiar {
+inline constexpr unsigned weapon = 0xdc4;
 inline constexpr unsigned extraData = 0xee0;
-}
+} // namespace familiar
 namespace tether {
 inline constexpr unsigned points = 0x8, capacity = 0xc;
 inline constexpr unsigned first = 0x10, count = 0x14, sprite = 0x18, size = 0x158;

@@ -88,6 +88,7 @@ return function(root, native, modules)
         "sync/map_visibility",
         "presentation/battle_royale",
         "compat/items/glitched",
+        "compat/characters/tainted_cain",
         "runtime/restart",
         "runtime/lifecycle_messages",
         "runtime/animation_skip",

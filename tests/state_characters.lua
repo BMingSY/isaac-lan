@@ -8,6 +8,7 @@ local total = config.players
 local fields = assert(_IsaacLanModules["sync/fields"])
 local expectedArrival, arrivals = nil, 0
 local restoredSoul, restoredSkeleton = false, false
+local departingLinks, arrivedLinks
 local function report(s)
     Isaac.DebugString("LAN_NETWORK " .. s)
 end
@@ -113,7 +114,9 @@ function _IsaacLanFrame()
                 Game():GetLevel():GetStage() > initialStage,
                 "Floor transition was not completed"
             )
-            if not host then
+            if host then
+                assert(arrivedLinks, "Forgotten's chain did not arrive through the native door")
+            else
                 assert(
                     restoredSoul and restoredSkeleton,
                     "Both replica form transitions were not observed"
@@ -226,7 +229,6 @@ native.net_gate = function(capture, apply, collect, restore, present, beginFloor
             local moves = {
                 [20] = { 1, other },
                 [80] = { 0, other },
-                [200] = { 1, first },
                 [420] = { 1, other },
                 [520] = { 0, first },
             }
@@ -280,6 +282,53 @@ native.net_gate = function(capture, apply, collect, restore, present, beginFloor
             if t == 700 then
                 assert(switched and returned, "Forgotten did not switch to Soul and back")
                 report("CHARACTERS native form switching and transfers verified")
+            end
+            if t >= 100 and t < 300 and not arrivedLinks then
+                assert(native.rooms_with_player(1, function()
+                    local p = Isaac.GetPlayer(0)
+                    if p:GetPlayerType() ~= PlayerType.PLAYER_THESOUL then
+                        return
+                    end
+                    local count = 0
+                    for _, link in
+                        ipairs(
+                            Isaac.FindByType(
+                                EntityType.ENTITY_EFFECT,
+                                EffectVariant.FORGOTTEN_CHAIN
+                            )
+                        )
+                    do
+                        local body = link.Child and link.Child:ToFamiliar()
+                        if
+                            body
+                            and body.Variant == FamiliarVariant.FORGOTTEN_BODY
+                            and body.Player
+                            and body.Player.ControllerIndex == p.ControllerIndex
+                        then
+                            count = count + 1
+                        end
+                    end
+                    local index = Game():GetLevel():GetCurrentRoomIndex()
+                    if index == other and not departingLinks and count > 0 then
+                        for slot = 0, 7 do
+                            local door = Game():GetRoom():GetDoor(slot)
+                            if door and door.TargetRoomIndex == first then
+                                departingLinks = count
+                                Game():StartRoomTransition(
+                                    first,
+                                    door.Direction,
+                                    RoomTransitionAnim.WALK,
+                                    p,
+                                    -1
+                                )
+                                break
+                            end
+                        end
+                    elseif index == first and departingLinks and count >= departingLinks then
+                        arrivedLinks = true
+                        report("CHARACTERS native soul door retained owned chain links=" .. count)
+                    end
+                end, 1))
             end
         end,
         collect,

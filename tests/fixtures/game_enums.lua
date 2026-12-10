@@ -35,7 +35,7 @@ return {
         FLAG_NO_FLASH_ON_DAMAGE = 33554432,
         FLAG_FRIENDLY = 536870912,
     },
-    FamiliarVariant = { ISAACS_BODY = 48 },
+    FamiliarVariant = { ISAACS_BODY = 48, INCUBUS = 80 },
     PickupVariant = { PICKUP_COLLECTIBLE = 100 },
     PlayerType = {
         PLAYER_ISAAC = 0,
@@ -84,6 +84,7 @@ return {
     EntityCollisionClass = { ENTCOLL_NONE = 0 },
     EffectVariant = { BLOOD_PARTICLE = 5, BLOOD_EXPLOSION = 2, DOGMA_ORB = 172 },
     LevelStage = { STAGE5 = 10, STAGE8 = 13 },
+    LevelStateFlag = { STATE_MINESHAFT_ESCAPE = 22 },
     StageType = { STAGETYPE_ORIGINAL = 0, STAGETYPE_WOTL = 1 },
     RoomType = {
         ROOM_DEFAULT = 1,

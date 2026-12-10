@@ -11,4 +11,7 @@ inline bool escapeFollower(unsigned entityType, int dimension, bool escaping, bo
     return entityType == ids::entity::mothersShadow && dimension == ids::dimension::minesEscape &&
            escaping && lastOccupant;
 }
+inline bool acceptsShadow(int dimension, bool residentShadow) {
+    return dimension == ids::dimension::minesEscape && !residentShadow;
+}
 } // namespace isaac::compat::routes

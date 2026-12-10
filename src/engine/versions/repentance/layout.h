@@ -290,6 +290,7 @@ inline constexpr unsigned rotation = 0x3c4, scale = 0x3c8;
 inline constexpr unsigned minRadius = 0x3a4, maxRadius = 0x3a8;
 } // namespace effect
 namespace familiar {
+inline constexpr unsigned weapon = 0xcfc;
 inline constexpr unsigned player = 0x360;
 inline constexpr unsigned chargeBar = 0xd04;
 
@@ -405,6 +406,7 @@ namespace luaEngine {
 inline constexpr unsigned state = 0x18;
 } // namespace luaEngine
 namespace weapon {
+inline constexpr unsigned chargeBarMethod = 7;
 inline constexpr unsigned kind = 0x2c, modifiers = 0x30, maxChargeMethod = 6;
 inline constexpr std::array<unsigned, 3> charge{0xc, 0x10, 0x14};
 } // namespace weapon

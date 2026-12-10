@@ -866,4 +866,63 @@ do
     callbacks[2](gt)
     assert(player == actor1, "Partial LAN startup left the native Goodtrip UI uninitialized")
 end
+do
+    local p = peer(1)
+    local enums = dofile(root .. "/tests/fixtures/game_enums.lua")
+    p.env.EntityType, p.env.PickupVariant = enums.EntityType, enums.PickupVariant
+    p.modInfo = {
+        workshopId = "3769073098",
+        directory = "eid-online",
+        sourceHash = "online",
+        metadataVersion = "2.30",
+    }
+    local eid = { Name = "EID Online Plus", UseNativeFlipState = true }
+    function eid:EntitySanityCheck(entity)
+        return entity ~= nil
+    end
+    function eid:IsGridEntity(entity)
+        return entity.grid == true
+    end
+    function eid:getEntityData(entity, key)
+        if not self:EntitySanityCheck(entity) or self:IsGridEntity(entity) then
+            return nil
+        end
+        if key == "EID_FlipItemID" and self.UseNativeFlipState then
+            return entity:ToPickup():GetFlipCollectible()
+        end
+        return entity:GetData()[key]
+    end
+    local original = eid.getEntityData
+    p.env.EID = eid
+    local adapter =
+        assert(loadfile(root .. "/src/bridge/compat/mods/eid_online_plus.lua", "t", p.env))()
+    local registry = p.env._IsaacLanModules["compat/mods/registry"]
+    registry.observeMod(eid, "eid-online-source")
+    registry.poll()
+    assert(registry.status()[1].state == "active")
+    local data, pedestal = { EID_Description = "custom" }, { Type = 5, Variant = 100 }
+    function pedestal:ToPickup()
+        return self
+    end
+    function pedestal:GetData()
+        return data
+    end
+    local key = "EID_FlipItemID"
+    assert(eid:getEntityData(pedestal, key) == nil)
+    data[key] = 67
+    assert(eid:getEntityData(pedestal, key) == 67)
+    assert(eid:getEntityData(pedestal, "EID_Description") == "custom")
+    assert(eid:getEntityData(nil, key) == nil and eid:getEntityData({ grid = true }, key) == nil)
+    function pedestal:GetFlipCollectible()
+        return 42
+    end
+    assert(eid:getEntityData(pedestal, key) == 42)
+    eid.UseNativeFlipState = false
+    assert(eid:getEntityData(pedestal, key) == 67)
+    registry.enable(adapter.id, false)
+    assert(
+        eid.getEntityData == original,
+        "Unloading EID Online Plus retained the compatibility wrapper"
+    )
+end
 print("PASS bridge codec, views, lifecycle, action authority, receipts, dedupe and compatibility")

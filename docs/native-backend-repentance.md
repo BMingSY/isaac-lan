@@ -120,6 +120,7 @@ TNT 更新入口为 `0x2ee310`，以 ECX 接收网格、无栈参数，受启动
 | --- | --- |
 | `IsaacsBodyData` | 虚表 RVA `0x746348`，对象 `0x578` 字节；五个 Sprite 从 `+4` 开始、步长 `0x114`，四个身体图层 ID 从 `+0x568` 开始 |
 | `UmbilicalBabyData` | 虚表 RVA `0x73fffc`，对象 `0x158` 字节；deque 映射、容量、首项、数量分别为 `+8/+0xc/+0x10/+0x14`，Sprite 为 `+0x18` |
+| 梦魔蓄力显示 | `Familiar+0xcfc` 的武器虚表第 7 项，`thiscall float(Weapon*)`。借用限于读取期间，百分比遵循共享接口契约 |
 | 绳索绘制 | RVA `0x26810`，`thiscall void(Familiar*, Vector*, int part)`，清栈 8 字节；只借用点、Sprite 和当前房间绘制参数 |
 | Needle 图层准备 | RVA `0x13c430`，`thiscall void(NPC*)`，无栈参数；原生 NPC 渲染在绘制该类型前调用，不推进 AI |
 

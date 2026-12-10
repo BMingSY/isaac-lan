@@ -16,5 +16,7 @@ const Bindings bindings{
      layout::tether::first, layout::tether::count, layout::tether::sprite, layout::tether::size},
     layout::entity::variant,
     layout::pickup::flipSprite,
-    layout::pickup::flipVisible};
+    layout::pickup::flipVisible,
+    layout::familiar::weapon,
+    layout::weapon::chargeBarMethod};
 } // namespace isaac::engine::native_visuals
