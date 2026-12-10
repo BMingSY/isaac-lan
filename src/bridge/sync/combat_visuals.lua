@@ -101,7 +101,9 @@ return function(fields)
                 retain(r[E.held])
             end
             local function opaque(r)
-                return r[E.compatibility] or r[E.tether]
+                local payload = r[E.compatibility]
+                -- Numeric display values carry no entity references.
+                return (payload and type(payload) ~= "number") or r[E.tether]
             end
             -- Compatibility payloads can contain their own attachment IDs.
             for _, actor in ipairs(actors) do

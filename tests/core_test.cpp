@@ -235,6 +235,9 @@ void compatibilityTargets() {
                 "Ludovico ring stayed behind or an ordinary/unowned attack followed");
     require(characters::lazarus(29) && characters::lazarus(38) && !characters::lazarus(0),
             "Lazarus form matching crossed another character");
+    require(characters::forgottenChain(1000, 114) && !characters::forgottenChain(1000, 115) &&
+                !characters::forgottenChain(3, 114),
+            "Forgotten's chain follower matched another effect or familiar");
     require(characters::taintedJacob(37) && characters::taintedJacob(39) &&
                 !characters::taintedJacob(19),
             "Dark Esau owner matching crossed ordinary Jacob");
@@ -584,6 +587,8 @@ void roomTransitionContext() {
                 !escapeFollower(867, 0, true, true) && !escapeFollower(866, 1, true, true) &&
                 !escapeFollower(867, 1, true, false),
             "Escape transfers a dormant Shadow or takes the chase away from a resident player");
+    require(acceptsShadow(1, false) && !acceptsShadow(1, true) && !acceptsShadow(0, false),
+            "Shadow left the shaft or duplicated a resident pursuer");
 }
 void poopState() {
     auto packet = [](unsigned mana, unsigned spell) {

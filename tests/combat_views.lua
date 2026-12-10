@@ -120,6 +120,8 @@ assert(not ids(project({ rows[hidden], tear }, 3, 5000))[hidden])
 assert(ids(project({ rows[hidden], tear }, 4, 5000, 2))[hidden])
 assert(ids(project({ rows[hidden], tear }, 1, 5000, 1, 2))[hidden])
 tear[E.target] = hidden
+tear[E.compatibility] = 73
+assert(#project(rows, 5, 0) < #rows, "A numeric charge display disabled the blood budget")
 assert(ids(project(rows, 5, 0))[hidden], "New incoming link did not override an omission")
 tear[E.compatibility] = { opaque = true }
 assert(project(rows, 6, 0) == rows)

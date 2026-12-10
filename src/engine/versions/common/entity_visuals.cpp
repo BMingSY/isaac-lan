@@ -5,6 +5,7 @@
 #include "compat/game_ids.h"
 #include "net/protocol.h"
 #include "runtime/session.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -80,6 +81,35 @@ unsigned number(lan::Reader& r) {
 }
 Address layer(Address s, unsigned id) {
     return native_sprite::findLayer(s, id);
+}
+int incubusCharge(lua_State* L) {
+    try {
+        const auto familiar = entitySprite(L, 1);
+        if (lua.getTop(L) != 1 ||
+            at<unsigned>(familiar, bindings.entityType) != compat::ids::entity::familiar ||
+            at<unsigned>(familiar, bindings.entityVariant) != compat::ids::familiar::incubus)
+            throw std::runtime_error("Charge display requires an Incubus");
+        const auto weapon = at<Address>(familiar, bindings.familiarWeapon);
+        float amount = 0;
+        if (weapon) {
+            using Query = float(__attribute__((thiscall))*)(void*);
+            const auto methods = at<Address>(weapon, 0);
+            const auto query =
+                methods ? at<Query>(methods, bindings.chargeBarMethod * sizeof(Address)) : nullptr;
+            if (!query)
+                throw std::runtime_error("Missing Incubus weapon charge query");
+            amount = query(reinterpret_cast<void*>(weapon));
+            if (!std::isfinite(amount))
+                throw std::runtime_error("Invalid Incubus charge display");
+        }
+        constexpr int full = 100;
+        lua.pushInteger(L, static_cast<int>(std::clamp(amount, 0.f, 1.f) * full));
+        return 1;
+    } catch (const std::exception& error) {
+        runtime::abort(error.what());
+        lua.pushBoolean(L, false);
+        return 1;
+    }
 }
 int familiarBody(lua_State* L) {
     try {
@@ -256,12 +286,15 @@ bool bind(lua_State* L, HMODULE module, Address base) {
                            isaac::lua::Symbol::getMetatable, isaac::lua::Symbol::setMetatable,
                            isaac::lua::Symbol::checkString, isaac::lua::Symbol::checkNumber,
                            isaac::lua::Symbol::pushLString, isaac::lua::Symbol::pushBoolean,
-                           isaac::lua::Symbol::createTable, isaac::lua::Symbol::rawSetI,
-                           isaac::lua::Symbol::pushClosure, isaac::lua::Symbol::setField}))
+                           isaac::lua::Symbol::pushInteger, isaac::lua::Symbol::createTable,
+                           isaac::lua::Symbol::rawSetI, isaac::lua::Symbol::pushClosure,
+                           isaac::lua::Symbol::setField}))
         return false;
     image = base;
     lua.pushClosure(L, familiarTether, 0);
     lua.setField(L, -2, "familiar_tether");
+    lua.pushClosure(L, incubusCharge, 0);
+    lua.setField(L, -2, "incubus_charge");
     lua.pushClosure(L, familiarBody, 0);
     lua.setField(L, -2, "familiar_body");
     lua.pushClosure(L, renderTether, 0);

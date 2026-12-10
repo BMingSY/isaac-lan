@@ -81,11 +81,13 @@ compat/items/split_body
 compat/items/flip
 compat/items/attack_preview
 compat/items/room_entry
+compat/items/incubus
 compat/items/door_stop
 compat/items/flat_file
 compat/routes/devil_combat
 compat/items/glitched
 compat/routes/crawlspace
+compat/routes/mineshaft
 compat/routes/dice_floor
 compat/routes/greed
 compat/routes/boss_rush
@@ -97,6 +99,7 @@ compat/characters/forgotten
 compat/characters/isaac
 compat/characters/blue_baby
 compat/characters/keeper
+compat/characters/tainted_cain
 sync/effect_classes
 api/codec
 api/state
@@ -124,6 +127,7 @@ compat/mods/observation
 compat/mods/registry
 compat/mods/stats_plus
 compat/mods/eid
+compat/mods/eid_online_plus
 compat/mods/goodtrip/authority
 compat/mods/goodtrip/client
 runtime/session

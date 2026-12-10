@@ -60,6 +60,17 @@ end, PlayerType)
 local poop = assert(modules["compat/characters/blue_baby"])(native, PlayerType)
 local glitched = assert(modules["compat/items/glitched"])(native)
 local craftingBag = assert(modules["compat/items/crafting_bag"])(native, CollectibleType)
+local incubus = assert(modules["compat/items/incubus"])(
+    native,
+    EntityType,
+    FamiliarVariant,
+    Sprite,
+    Game,
+    Isaac.WorldToScreen,
+    Options,
+    Vector,
+    RenderMode
+)
 local temporaryEffects = component("sync/temporary_effects")
 local keeper = assert(modules["compat/characters/keeper"])(native, RoomType, PickupVariant)
 state.encode, state.decode = encode, decode
@@ -75,7 +86,8 @@ local entityCodec = component("sync/entity_codec")(
             return Isaac.GetRoomEntities()
         end),
         assert(modules["compat/items/split_body"])(native, EntityType, FamiliarVariant),
-        assert(modules["compat/items/flip"])(native, EntityType, PickupVariant)
+        assert(modules["compat/items/flip"])(native, EntityType, PickupVariant),
+        incubus
     ),
     assert(modules["sync/entity_links"])(native, function()
         return Isaac.GetRoomEntities()
@@ -108,6 +120,15 @@ function _IsaacLanRoomLeaving()
 end
 function _IsaacLanRoomEntered(door)
     assert(roomPlacement.arrive(door), "Cannot find a safe room arrival")
+    modules["compat/routes/mineshaft"](
+        Game(),
+        door,
+        Isaac.GetRoomEntities,
+        Isaac.Spawn,
+        EntityType.ENTITY_MOTHERS_SHADOW,
+        LevelStateFlag.STATE_MINESHAFT_ESCAPE,
+        Vector
+    )
     modules["compat/bosses/rotgut"](Game(), Isaac.GetPlayer, RoomType.ROOM_DUNGEON)
     modules["runtime/room_entry"](
         Game():GetRoom(),
@@ -457,6 +478,7 @@ function state.present(input, sequence, detail)
 end
 state.actorPose = replica.actorPose
 state.renderTether = tethers.render
+state.renderIncubus = incubus.render
 function state.render()
     if state.lastTick ~= nil and native.api_info().ready == 1 and _IsaacLanStatus().pause == 0 then
         attacks.render()

@@ -33,7 +33,11 @@ inline constexpr unsigned dogma = 950;
 inline constexpr unsigned beast = 951;
 inline constexpr unsigned genericProp = 960;
 } // namespace entity
+namespace familiar {
+inline constexpr unsigned incubus = 80;
+} // namespace familiar
 namespace effect {
+inline constexpr unsigned forgottenChain = 114;
 inline constexpr unsigned waterSplash = 99;
 inline constexpr unsigned pickupGhost = 191;
 } // namespace effect

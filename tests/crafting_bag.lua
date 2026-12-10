@@ -261,6 +261,7 @@ local function environment()
     modules["compat/bosses/held_bombs"] = dofile(root .. "/src/bridge/compat/bosses/held_bombs.lua")
     modules["compat/items/split_body"] = module("compat/items/split_body")
     modules["compat/items/flip"] = module("compat/items/flip")
+    modules["compat/items/incubus"] = module("compat/items/incubus")
     modules["compat/visuals"] = dofile(root .. "/src/bridge/compat/visuals.lua")
     modules["compat/bosses/dogma"] = function()
         return {}

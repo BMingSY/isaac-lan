@@ -300,9 +300,49 @@ local function hush(t)
         end
     end
 end
+local knifeRoom, teleportTick, checkedTeleport
+local function splitEscape(t)
+    local party = native.rooms_positions()
+    local first, second = party["0"], party["1"]
+    if not knifeRoom then
+        assert(second.dimension == 1)
+        knifeRoom = second.index
+        assert(native.rooms_move(0, knifeRoom, second.dimension, -1))
+    elseif
+        not teleportTick
+        and first.index == knifeRoom
+        and second.index ~= knifeRoom
+        and second.dimension == 1
+    then
+        actor(0, function(p)
+            assert(#Isaac.FindByType(EntityType.ENTITY_MOTHERS_SHADOW) == 1)
+            p:UseCard(Card.CARD_FOOL, UseFlag.USE_NOANIM)
+        end)
+        teleportTick = t
+    elseif teleportTick and t > teleportTick + 32 then
+        assert(first.dimension == 0 and second.dimension == 1, "Fool did not split the party")
+        actor(0, function()
+            assert(
+                #Isaac.FindByType(EntityType.ENTITY_MOTHERS_SHADOW) == 0,
+                "Shadow followed the Fool out of the shaft"
+            )
+        end)
+        actor(1, function()
+            local shadows = Isaac.FindByType(EntityType.ENTITY_MOTHERS_SHADOW)
+            assert(
+                #shadows == 1 and not shadows[1]:IsDead(),
+                "Escape lost its pursuer after the Fool"
+            )
+        end)
+        checkedTeleport = true
+        report("CHECKED native Fool left a single Shadow with the escaping player")
+    end
+end
 local function mines(t)
     if abyssProbe then
         abyssProbe.observe(t)
+    elseif knife and not checkedTeleport then
+        splitEscape(t)
     end
     if knife then
         actor(1, function()
@@ -345,7 +385,9 @@ local function mines(t)
                 end
                 sample.previous = tracked.Position
             end
-            if t - sample.start > 50 then
+            if
+                t - sample.start > 50 and (position.index ~= knifeRoom or t - sample.start > 150)
+            then
                 assert(tracked, "Mother's Shadow disappeared after leaving the knife room")
                 assert(sample.motion > 10, "Mother's Shadow did not chase in this room")
             end
@@ -478,6 +520,7 @@ local function mines(t)
                         count = count + 1
                     end
                     assert(count >= 2 and chaseMotion > 20, "Shadow did not chase across rooms")
+                    assert(abyssProbe or checkedTeleport, "Party teleport was not exercised")
                     report("CHECKED chase_rooms=" .. count .. " movement_ticks=" .. chaseMotion)
                     checkpoint.complete = true
                     mark("done", t)
@@ -485,13 +528,16 @@ local function mines(t)
                 end
             end
         end)
-    elseif step == "tunnel" and t - stepAt > 60 then
+    elseif step == "tunnel" then
         actor(1, function(p)
             local room = Game():GetRoom()
             local position = native.rooms_positions()["1"]
             if knife and shadow and position.dimension == 0 and position.index == cartRoom then
                 assert(p:HasCollectible(627), "Native shaft return lost knife piece 2")
                 beginWalk(p, "return-walk", t)
+                return
+            end
+            if t - stepAt <= 60 then
                 return
             end
             for _, e in ipairs(Isaac.GetRoomEntities()) do

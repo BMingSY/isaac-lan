@@ -12,6 +12,7 @@ struct Bindings {
         unsigned dataVtable, points, capacity, first, count, sprite, size;
     } tether;
     unsigned entityVariant, flipSprite, flipVisible;
+    unsigned familiarWeapon, chargeBarMethod;
 };
 extern const Bindings bindings;
 } // namespace isaac::engine::native_visuals

@@ -1043,6 +1043,7 @@ std::vector<Address> followers(Address player, const Room& room, bool departingF
             jacobs.push_back(occupant);
     for (auto entity : candidates) {
         const auto type = at<unsigned>(entity, layout.entity.type);
+        const auto variant = at<unsigned>(entity, layout.entity.variant);
         const auto parent = at<Address>(entity, layout.entity.parent);
         const bool tear = type == compat::ids::entity::tear;
         const auto attachment =
@@ -1068,20 +1069,23 @@ std::vector<Address> followers(Address player, const Room& room, bool departingF
                 reinterpret_cast<void*>(player));
             ownedPursuer = true;
         }
-        if ((type == 3 && at<Address>(entity, layout.familiar.player) == player) ||
+        if ((type == compat::ids::entity::familiar &&
+             at<Address>(entity, layout.familiar.player) == player) ||
+            // Each chain link points to the same Forgotten body through Child.
+            // Parent instead points to the previous link, or is null at the root.
+            (compat::characters::forgottenChain(type, variant) &&
+             owned(at<Address>(entity, layout.entity.child))) ||
             (type == compat::ids::entity::effect && layout.player.crimeGun &&
              at<Address>(player, layout.player.crimeGun) == entity) ||
             (type == 8 && (owned(at<Address>(entity, layout.entity.parent)) ||
                            owned(at<Address>(entity, layout.entity.spawner)))) ||
             compat::items::roomFollower(
-                type, at<unsigned>(entity, layout.entity.variant), owned(attachment),
-                at<unsigned>(entity, layout.entity.subtype),
+                type, variant, owned(attachment), at<unsigned>(entity, layout.entity.subtype),
                 tear ? at<std::uint64_t>(entity, layout.tear.flagsHigh) : 0) ||
             ownedPursuer ||
             (departingFloor &&
-             compat::items::floorFollower(type, at<unsigned>(entity, layout.entity.variant),
-                                          at<Address>(player, layout.player.redemptionEffect) ==
-                                              entity)) ||
+             compat::items::floorFollower(
+                 type, variant, at<Address>(player, layout.player.redemptionEffect) == entity)) ||
             compat::routes::escapeFollower(
                 type, room.key.dimension,
                 (at<unsigned>(game(), layout.game.levelFlags) & (1u << 22)) != 0, lastOccupant))
@@ -3204,6 +3208,26 @@ struct RoomTransfer {
         }
         if (from == to)
             return;
+        // A Shadow belongs to the shaft. When parties reunite, the destination's
+        // resident pursuer keeps its state and target.
+        if (from->key.dimension == compat::ids::dimension::minesEscape) {
+            const auto shadow = [](Address entity) {
+                return at<unsigned>(entity, layout.entity.type) ==
+                       compat::ids::entity::mothersShadow;
+            };
+            std::erase_if(companions, [&](Address entity) {
+                if (!shadow(entity))
+                    return false;
+                const auto list = to->pointer + layout.room.entities + layout.entityList.enemyArray;
+                bool residentShadow = false;
+                if (!created) {
+                    const std::span residents(at<Address*>(list, layout.entityList.data),
+                                              at<unsigned>(list, layout.entityList.count));
+                    residentShadow = std::any_of(residents.begin(), residents.end(), shadow);
+                }
+                return !compat::routes::acceptsShadow(to->key.dimension, residentShadow);
+            });
+        }
         for (auto player : actors) {
             moveEntity(player, *from, *to);
             location[player] = to;
@@ -3211,7 +3235,8 @@ struct RoomTransfer {
         for (auto entity : companions)
             if (!created || !taintedJacobPursuer(entity)) {
                 moveEntity(entity, *from, *to);
-                if (at<unsigned>(entity, layout.entity.type) == 867) {
+                if (at<unsigned>(entity, layout.entity.type) ==
+                    compat::ids::entity::mothersShadow) {
                     using Persistent = void(__attribute__((thiscall))*)(void*, void*);
                     engine<Persistent>(bindings.entry.engineRoomsAddPersistent)(
                         reinterpret_cast<void*>(to->pointer + layout.room.entities),

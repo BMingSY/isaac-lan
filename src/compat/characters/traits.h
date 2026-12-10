@@ -11,6 +11,9 @@ inline bool lazarus(int kind) {
 inline bool forgotten(int kind) {
     return kind == ids::player::forgotten || kind == ids::player::soul;
 }
+inline bool forgottenChain(unsigned type, unsigned variant) {
+    return type == ids::entity::effect && variant == ids::effect::forgottenChain;
+}
 inline bool taintedJacob(int kind) {
     return kind == ids::player::jacobB || kind == ids::player::jacobSecondB;
 }
