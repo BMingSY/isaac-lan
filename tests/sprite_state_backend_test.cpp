@@ -175,6 +175,41 @@ lua_State applyPose(NativeSprite& object, const std::string& packet, bool useLoc
     require(sprite::state(&L) == 1, "Sprite restore return count changed");
     return L;
 }
+void checkAuthoredTracks() {
+    NativeSprite host, guest;
+    host.animate(0, {7, 7, 11}, {8, 14, 14});
+    guest.animate(0, {11, 7, 7}, {14, 14, 8});
+    guest.cursors[0].fill(0);
+
+    host.animate(1, {2, 7, 11}, {8, 14, 6});
+    guest.animate(1, {2, 7, 11}, {8, 14, 6});
+    host.animationLayers[1][0][2] = 0;
+    host.nullLayers[1][1][3] = 0;
+    host.cursors[1] = {isaac::core::animation_pose::maxFrames, -1, 3};
+    host.nullCursors[1] = {4, -2, 6};
+    guest.cursors[1].fill(0);
+
+    const Snapshot before(host);
+    replica = false;
+    lastError.clear();
+    const auto packet = capture(host).output;
+    require(!packet.empty() && lastError.empty() && before.matches(host),
+            "An unusable animation track aborted Sprite capture or changed the host");
+    replica = true;
+    for (int replay = 0; replay < 2; ++replay) {
+        require(applyPose(guest, packet).success && guest.cursors[0] == std::array{3, 0, 2} &&
+                    guest.nullCursors[0] == std::array{5, -1, 4},
+                "Repeated tracks did not use the mapped render layer and first attachment");
+        require(guest.cursors[1] == std::array{0, -1, 3} &&
+                    guest.nullCursors[1] == std::array{4, -1, 6},
+                "Unusable cursors overwrote the local track or discarded valid overlay tracks");
+    }
+    host.cursors[1][0] = 0;
+    host.nullCursors[1][1] = -1;
+    guest.cursors[1][0] = 2;
+    require(applyPose(guest, capture(host).output).success && guest.cursors[1][0] == 0,
+            "A valid cursor was not synchronized after a skipped sample");
+}
 void configureLua() {
     sprite::lua.checkInteger = [](lua_State* L, int) { return L->integer; };
     sprite::lua.toBoolean = [](lua_State* L, int index) { return int(index == 3 && L->top == 3); };
@@ -410,6 +445,7 @@ int main() {
                 "Animation Reset violated its thiscall ABI");
         field<Address>(host.object.data(), 0x38) = 0;
         require(capture(host).output.empty(), "Missing host frame arrays were read during capture");
+        checkAuthoredTracks();
         frameArrays.clear();
         VirtualFree(image, 0, MEM_RELEASE);
         std::cout << "Sprite native layouts, atomic validation, ownership and fixed bytes passed\n";

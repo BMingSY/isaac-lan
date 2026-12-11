@@ -58,6 +58,31 @@ unsigned layerId(Address layer) {
         throw std::runtime_error("Invalid native Sprite layer ID");
     return id;
 }
+template <std::size_t N>
+unsigned captureLayers(std::array<pose::Layer, N>& result, Address entries, Address cursors,
+                       unsigned size, unsigned frameCountOffset, Address layerMap = 0) {
+    if (size && (!entries || !cursors))
+        throw std::runtime_error("Missing native animation frame array");
+    std::bitset<N> seen;
+    unsigned written = 0;
+    for (unsigned order = 0; order < size; ++order) {
+        const auto entry = entries + order * bindings.animationLayer.stride;
+        const auto id = at<unsigned>(entry, bindings.animationLayer.id);
+        if (id >= N)
+            throw std::runtime_error("Invalid native animation layer ID");
+        // The wire carries one cursor per ID. Use the native render map or
+        // the first matching attachment definition.
+        if ((layerMap && at<int>(layerMap, id * sizeof(int)) != static_cast<int>(order)) ||
+            seen[id])
+            continue;
+        seen.set(id);
+        const auto frames = count(entry, frameCountOffset, pose::maxFrames);
+        const auto cursor = at<int>(cursors, order * sizeof(int));
+        if (pose::validCursor(cursor, frames))
+            result[written++] = {static_cast<std::uint16_t>(id), cursor};
+    }
+    return written;
+}
 void captureAnimation(lan::Writer& w, Address state) {
     pose::State value;
     const auto data = at<Address>(state, bindings.animation.data);
@@ -67,33 +92,15 @@ void captureAnimation(lan::Writer& w, Address state) {
         value.playing = at<bool>(state, bindings.animation.playing);
         value.events = at<unsigned>(state, bindings.animation.events);
         value.previousEvents = at<unsigned>(state, bindings.animation.previousEvents);
-        value.layerCount = count(data, bindings.data.layerCount, pose::maxLayers);
-        value.nullCount = count(data, bindings.data.nullCount, pose::maxNullLayers);
-        if ((value.layerCount && (!at<Address>(data, bindings.data.layers) ||
-                                  !at<Address>(state, bindings.animation.layerFrames))) ||
-            (value.nullCount && (!at<Address>(data, bindings.data.nulls) ||
-                                 !at<Address>(state, bindings.animation.nullFrames))))
-            throw std::runtime_error("Missing native animation frame array");
-        for (unsigned i = 0; i < value.layerCount; ++i) {
-            const auto entry =
-                at<Address>(data, bindings.data.layers) + i * bindings.animationLayer.stride;
-            const auto id = at<unsigned>(entry, bindings.animationLayer.id);
-            if (id >= pose::maxLayers)
-                throw std::runtime_error("Invalid native animation layer ID");
-            value.layers[i] = {
-                static_cast<std::uint16_t>(id),
-                at<int>(at<Address>(state, bindings.animation.layerFrames), i * sizeof(int))};
-        }
-        for (unsigned i = 0; i < value.nullCount; ++i) {
-            const auto entry =
-                at<Address>(data, bindings.data.nulls) + i * bindings.animationLayer.stride;
-            const auto id = at<unsigned>(entry, bindings.animationLayer.id);
-            if (id >= pose::maxNullLayers)
-                throw std::runtime_error("Invalid native attachment layer ID");
-            value.nulls[i] = {
-                static_cast<std::uint16_t>(id),
-                at<int>(at<Address>(state, bindings.animation.nullFrames), i * sizeof(int))};
-        }
+        value.layerCount =
+            captureLayers(value.layers, at<Address>(data, bindings.data.layers),
+                          at<Address>(state, bindings.animation.layerFrames),
+                          count(data, bindings.data.layerCount), bindings.animationLayer.frameCount,
+                          data + bindings.data.layerMap);
+        value.nullCount = captureLayers(value.nulls, at<Address>(data, bindings.data.nulls),
+                                        at<Address>(state, bindings.animation.nullFrames),
+                                        count(data, bindings.data.nullCount, pose::maxNullLayers),
+                                        bindings.animationLayer.nullFrameCount);
     }
     pose::write(w, value);
 }
@@ -128,26 +135,28 @@ void applyAnimation(const pose::State& value, Address state) {
     const auto nulls = at<Address>(data, bindings.data.nulls);
     const auto frames = at<Address>(state, bindings.animation.nullFrames);
     const auto localCount = count(data, bindings.data.nullCount, pose::maxNullLayers);
-    if (localCount && (!nulls || !frames))
+    if (!localCount)
+        return;
+    if (!nulls || !frames)
         throw std::runtime_error("Missing native attachment frame array");
-    for (unsigned i = 0; i < localCount; ++i)
-        at<int>(frames, i * sizeof(int)) = -1;
+    std::array<int, pose::maxNullLayers> cursorById;
+    cursorById.fill(-1);
     for (unsigned i = 0; i < value.nullCount; ++i) {
-        const auto [id, frameIndex] = value.nulls[i];
-        unsigned order = i;
-        if (order >= localCount || at<unsigned>(nulls + order * bindings.animationLayer.stride,
-                                                bindings.animationLayer.id) != id) {
-            for (order = 0; order < localCount; ++order)
-                if (at<unsigned>(nulls + order * bindings.animationLayer.stride,
-                                 bindings.animationLayer.id) == id)
-                    break;
+        const auto [id, cursor] = value.nulls[i];
+        cursorById[id] = cursor;
+    }
+    for (unsigned order = 0; order < localCount; ++order) {
+        const auto entry = nulls + order * bindings.animationLayer.stride;
+        const auto id = at<unsigned>(entry, bindings.animationLayer.id);
+        int cursor = -1;
+        if (id < cursorById.size()) {
+            const auto limit =
+                count(entry, bindings.animationLayer.nullFrameCount, pose::maxFrames);
+            if (pose::validCursor(cursorById[id], limit))
+                cursor = cursorById[id];
+            cursorById[id] = -1;
         }
-        if (order == localCount)
-            continue;
-        const auto limit = count(nulls + order * bindings.animationLayer.stride,
-                                 bindings.animationLayer.nullFrameCount, pose::maxFrames);
-        if (pose::validCursor(frameIndex, limit))
-            at<int>(frames, order * sizeof(int)) = frameIndex;
+        at<int>(frames, order * sizeof(int)) = cursor;
     }
 }
 
