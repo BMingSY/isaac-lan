@@ -1,6 +1,7 @@
 -- Source messages keep the existing Chinese menu. The original game's LAN
 -- pages choose their translation from Options.Language, including live changes.
 local english = {
+    ["同步"] = "Sync",
     ["跳过 "] = "Skip ",
     ["联机模式"] = "Online",
     ["局域网联机"] = "LAN Co-op",
