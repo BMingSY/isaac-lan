@@ -224,6 +224,23 @@ IPv6 的定向检查为 `net.ipv6-addresses`、`net.ipv6-inputs`、`net.ipv6-rej
 
 指定 `--host`、`--client`、`--build`、`--output` 和独立 `--port`，以 `--heap-check --record` 保留异常与双端画面。默认 `--case full` 按生产时钟执行缩圈；`--case flow` 提前淘汰一名玩家，不修改生产计时。两者均验证正常额外生命、保留迷宫诅咒时的普通 Boss／妈腿定点入口、跨轮复活机清理且保留其他机器，以及妈腿失败续局，并交替展开／收起原生地图供双端画面检查。`--winner client` 验证客机胜者的奖励与结算权限。
 
+### 测试产物盘点与归档
+
+[`manage_test_runs.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/manage_test_runs.py) 默认只读扫描 `test-runs`。按类型、UTC 月份和结果汇总，列出最大目录、归档候选和保留副本。`--json` 输出完整目录明细、文件逻辑大小、可获取时的磁盘占用和保护原因。嵌套套件单独统计，每个文件只计一次。
+
+```sh
+python tools/manage_test_runs.py
+python tools/manage_test_runs.py --json > /tmp/isaac-runs.json
+```
+
+只考虑至少 7 天前完成的成功实机记录，可用 `--min-age-days` 调整。脚本对 `tested-probe.dll` 和 `tested-loader.dll` 比较 SHA-256。录像按场景脚本、游戏和构建、Mod、席位与网络设置分组，忽略启动端口，按席位保留同组最新的一份。旧录像只包含已有 MKV 或帧表与表内编号 PNG，独立截图和日志留在原处。失败、结果不完整、有转储、链接或运行标记的记录不进入候选。路径或命令中带版本号、发布验收、性能对照、手测或反馈标识的目录受保护。自定义命名的重要验收或对照目录可放置 `.keep` 保护整棵子树。
+
+核对预览后，保持根目录和年龄参数一致，指定尚不存在的归档目录和预览返回的确认值。优先选择其他磁盘，同盘移动不能释放磁盘空间。工具重新盘点，逐文件复制并校验，写出包含相对路径和哈希的 `archive.json`，再次核对清单后才移除已归档的源文件。清单变更须重新预览。归档目录保持原有相对路径，恢复时按清单复制回原位置。
+
+```sh
+python tools/manage_test_runs.py --archive-to "$ARCHIVE_DIR" --confirm "$PREVIEW_DIGEST"
+```
+
 ### 用例与执行工具
 
 [`engine_test.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/engine_test.py) 提供统一发现、计划和执行入口；套件保留各自的参数与验收条件：
