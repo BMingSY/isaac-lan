@@ -860,15 +860,15 @@ function _IsaacLanFrame()
     return s
 end
 local function bossDoor(room, target)
+    local level = Game():GetLevel()
     for slot = 0, 7 do
         local door = room:GetDoor(slot)
-        if
-            door
-            and door:IsOpen()
-            and door.TargetRoomIndex >= 0
-            and (not target or door.TargetRoomIndex == target)
-        then
-            return door.TargetRoomIndex
+        if door and door:IsOpen() and door.TargetRoomIndex >= 0 then
+            local desc = level:GetRoomByIdx(door.TargetRoomIndex, -1)
+            local canonical = desc and desc.Data and desc.SafeGridIndex
+            if canonical and (not target or canonical == target) then
+                return canonical
+            end
         end
     end
 end
