@@ -69,8 +69,8 @@ return function(Phase, Command, endpoint, characters, text)
             ui.ruleReturn, ui.listScroll = nil, nil
             return true
         elseif ui.page == "modSettings" then
-            ui.page, ui.selection, ui.listScroll = "lan", ui.modReturn or 1, nil
-            ui.modReturn = nil
+            ui.page, ui.selection, ui.listScroll = "lan", 1, nil
+            ui.modFocus = "modSettings"
             return true
         elseif ui.page == "challenges" then
             ui.page, ui.selection, ui.listScroll = "lan", 3, nil
@@ -308,6 +308,7 @@ return function(Phase, Command, endpoint, characters, text)
                 row(text("%s：%s", setting.name, setting.value), function()
                     setting.change(1)
                 end, true, setting.change)
+                rows[#rows].modKey = setting.key
             end
             row(text("返回"), function()
                 back(ui)
@@ -516,8 +517,10 @@ return function(Phase, Command, endpoint, characters, text)
             if #settings > 0 then
                 local index = #rows + 1
                 row(text("Mod 设置"), function()
-                    ui.page, ui.selection, ui.listScroll, ui.modReturn = "modSettings", 1, 1, index
+                    ui.page, ui.selection, ui.listScroll = "modSettings", 1, 1
+                    ui.modFocus = settings[1].key
                 end)
+                rows[index].modKey = "modSettings"
             end
             if status.transport == "steam" then
                 local index = #rows + 1

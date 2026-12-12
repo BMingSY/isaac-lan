@@ -288,6 +288,44 @@ local function draw(key, visible, mx, my, clicked)
     end
     return result
 end
+do
+    local registry = dofile(root .. "/src/bridge/api/menu_settings.lua")(noop)
+    _IsaacLanModules["api/public"].menuSettings = registry
+    local function register(id, onChange)
+        return registry.register("example", {
+            id = id,
+            name = id,
+            choices = { "On", "Off" },
+            onChange = onChange,
+        })
+    end
+    local oldHost, oldSlot = status.hosting, status.slot
+    status.hosting, status.slot = 0, 1
+    local remove = register("first", noop)
+    local calls = 0
+    register("second", function()
+        calls = calls + 1
+        error("disabled by test")
+    end)
+    _IsaacLanMenuOpen(true)
+    draw()
+    for _ = 1, 3 do
+        draw(40)
+    end
+    draw(13)
+    draw(40)
+    remove()
+    draw(13)
+    assert(calls == 0 and #commands == 0, "Reordered settings consumed a stale confirm")
+    draw(13)
+    assert(calls == 1 and #registry.entries == 0)
+    draw(13)
+    assert(labels["离开房间"] and #commands == 0, "Fell through to the lobby")
+    draw(13)
+    assert(not commands[1] or commands[1][1] ~= "close", "Disabled setting selected Leave")
+    commands = {}
+    status.hosting, status.slot = oldHost, oldSlot
+end
 _IsaacLanMenuOpen(true)
 draw()
 draw(40)
@@ -709,7 +747,12 @@ do
             remove()
             assert(rows()[index].label == "离开房间")
         end
-        assert(page.page == "lan" and page.selection == index and value == 1)
+        assert(
+            page.page == "lan"
+                and page.selection == 1
+                and page.modFocus == "modSettings"
+                and value == 1
+        )
     end
 end
 do
