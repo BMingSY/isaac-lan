@@ -22,7 +22,7 @@ return function(native, Phase, replace)
                 end
                 local textWidth = font:GetStringWidthUTF8(label) * 0.6
                 local x = math.floor(math.max(1, math.min(width - textWidth - 1, hud.x + 12)))
-                local y = math.floor(math.max(1, math.min(height - 9, hud.y - 13)))
+                local y = math.floor(math.max(1, math.min(height - 9, hud.y - 17)))
                 if not replace or not replace(slot + 1, x, y, 0.6, network, sync) then
                     font:DrawStringScaledUTF8(label, x, y, 0.6, 0.6, white, 0, false)
                 end

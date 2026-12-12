@@ -70,13 +70,13 @@ draw()
 assert(#draws == 3)
 for i, slot in ipairs({ "1", "2", "3" }) do
     assert(draws[i].text == status["network" .. slot] .. " ms")
-    assert(draws[i].x == huds[slot].x + 12 and draws[i].y == huds[slot].y - 13)
+    assert(draws[i].x == huds[slot].x + 12 and draws[i].y == huds[slot].y - 17)
 end
 -- Claim just guest 2; the rest keep their normal label, coordinates and order.
 local called = {}
 replace = function(owner, x, y, scale, network, sync)
     local hud = huds[tostring(owner - 1)]
-    assert(x == hud.x + 12 and y == hud.y - 13 and scale == 0.6)
+    assert(x == hud.x + 12 and y == hud.y - 17 and scale == 0.6)
     assert(network == status["network" .. (owner - 1)] and sync == status["sync" .. (owner - 1)])
     called[#called + 1] = owner
     return owner == 2
@@ -111,7 +111,7 @@ assert(draws[1].text == "Ping 50 ms / 同步 —")
 -- Local-view reordering and room/floor changes provide fresh native anchors.
 huds["1"] = { x = 140.5, y = 20.5 }
 draw()
-assert(draws[1].x == 152 and draws[1].y == 7)
+assert(draws[1].x == 152 and draws[1].y == 3)
 width, height = 640, 360
 huds["1"] = { x = 639, y = 2 }
 status.network1, status.sync1 = 65534, 65534
