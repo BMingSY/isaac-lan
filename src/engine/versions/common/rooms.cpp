@@ -3215,17 +3215,24 @@ struct RoomTransfer {
                 return at<unsigned>(entity, layout.entity.type) ==
                        compat::ids::entity::mothersShadow;
             };
+            const auto& lists = layout.entityList;
+            const auto hasShadow = [&](unsigned offset) {
+                const auto list = to->pointer + layout.room.entities + offset;
+                const std::span residents(at<const Address*>(list, lists.data),
+                                          at<unsigned>(list, lists.count));
+                return std::any_of(residents.begin(), residents.end(), shadow);
+            };
+            // The invulnerable pursuer can be absent from the enemy list.
+            bool residentShadow =
+                !created && (hasShadow(lists.firstArray) || hasShadow(lists.persistentArray) ||
+                             hasShadow(lists.renderArray));
             std::erase_if(companions, [&](Address entity) {
                 if (!shadow(entity))
                     return false;
-                const auto list = to->pointer + layout.room.entities + layout.entityList.enemyArray;
-                bool residentShadow = false;
-                if (!created) {
-                    const std::span residents(at<Address*>(list, layout.entityList.data),
-                                              at<unsigned>(list, layout.entityList.count));
-                    residentShadow = std::any_of(residents.begin(), residents.end(), shadow);
-                }
-                return !compat::routes::acceptsShadow(to->key.dimension, residentShadow);
+                if (!compat::routes::acceptsShadow(to->key.dimension, residentShadow))
+                    return true;
+                residentShadow = true;
+                return false;
             });
         }
         for (auto player : actors) {

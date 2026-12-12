@@ -3,6 +3,9 @@ local enter = dofile(root .. "/src/bridge/compat/routes/mineshaft.lua")
 local current = { SafeGridIndex = 74, ListIndex = 30 }
 local shaft = { Data = {}, ListIndex = 30 }
 local escaping, residents = false, {}
+local function pointerHash(entity)
+    return entity.id
+end
 local level = {
     GetStateFlag = function(_, flag)
         assert(flag == 22)
@@ -42,6 +45,7 @@ local function start(door)
         position = at
         residents[#residents + 1] = {
             Type = kind,
+            id = #residents + 1,
             Exists = function()
                 return true
             end,
@@ -49,12 +53,29 @@ local function start(door)
                 return false
             end,
         }
-    end, 867, 22, { Zero = 0 })
+    end, 867, 22, { Zero = 0 }, pointerHash)
     return position
 end
 assert(not start(2), "A peaceful mineshaft acquired a pursuer")
 escaping = true
 assert(start(2) == "door" and not start(2), "Room entry duplicated the resident Shadow")
+local resident = residents[1]
+local duplicate = {
+    id = 2,
+    Type = resident.Type,
+    Exists = resident.Exists,
+    IsDead = resident.IsDead,
+    Remove = function(self)
+        self.Exists = function()
+            return false
+        end
+    end,
+}
+residents[2], residents[3] = resident, duplicate
+assert(
+    not start(2) and resident:Exists() and not duplicate:Exists(),
+    "Reentry retained a second Shadow"
+)
 residents[1].IsDead = function()
     return true
 end

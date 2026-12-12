@@ -301,6 +301,69 @@ local function hush(t)
     end
 end
 local knifeRoom, teleportTick, checkedTeleport
+
+local function roomShadows()
+    local seen, count, seed = {}, 0, nil
+    for _, entity in ipairs(Isaac.GetRoomEntities()) do
+        if
+            entity.Type == EntityType.ENTITY_MOTHERS_SHADOW
+            and entity:Exists()
+            and not entity:IsDead()
+        then
+            local key = GetPtrHash(entity)
+            if not seen[key] then
+                seen[key] = true
+                count, seed = count + 1, entity.InitSeed
+            end
+        end
+    end
+    return count, seed
+end
+local aheadRoom, reunionStep, reunionTick, residentSeed = nil, 0, 0, nil
+local reunionMoves = { { 0, true }, { 1, false }, { 0, false }, { 1, true } }
+local reunionCycles = 5
+local reunionTotal = reunionCycles * #reunionMoves
+local checkedReunion = false
+local function reunion(t, party)
+    if t < reunionTick + 14 then
+        return true
+    end
+    local function movement(index)
+        local move = reunionMoves[(index - 1) % #reunionMoves + 1]
+        return move[1], move[2] and aheadRoom or knifeRoom
+    end
+    if reunionStep > 0 then
+        local slot, target = movement(reunionStep)
+        local pos = party[tostring(slot)]
+        if pos.dimension ~= 1 or pos.index ~= target then
+            assert(t - reunionTick < 85, "Reunion transition did not finish")
+            return true
+        end
+        actor(slot, function()
+            local count, seed = roomShadows()
+            assert(count == 1, "Reunion room had " .. count .. " living Shadows")
+            assert(not residentSeed or residentSeed == seed, "Reunion replaced its resident Shadow")
+        end)
+    end
+    if reunionStep == reunionTotal then
+        checkedReunion = true
+        report("CHECKED repeated escape splits and reunions transfers=" .. reunionStep)
+        return false
+    end
+    reunionStep, reunionTick = reunionStep + 1, t
+    local slot, target = movement(reunionStep)
+    residentSeed = nil
+    local other = party[tostring(1 - slot)]
+    if other.dimension == 1 and other.index == target then
+        actor(1 - slot, function()
+            local count, seed = roomShadows()
+            assert(count == 1, "Reunion destination did not have its own Shadow")
+            residentSeed = seed
+        end)
+    end
+    assert(native.rooms_move(slot, target, 1, -1))
+    return true
+end
 local function splitEscape(t)
     local party = native.rooms_positions()
     local first, second = party["0"], party["1"]
@@ -308,6 +371,18 @@ local function splitEscape(t)
         assert(second.dimension == 1)
         knifeRoom = second.index
         assert(native.rooms_move(0, knifeRoom, second.dimension, -1))
+    elseif
+        not checkedReunion
+        and (
+            aheadRoom
+            or first.index == knifeRoom and second.index ~= knifeRoom and second.dimension == 1
+        )
+    then
+        aheadRoom = aheadRoom or second.index
+        if reunion(t, party) then
+            stepAt = t
+            return true
+        end
     elseif
         not teleportTick
         and first.index == knifeRoom
@@ -341,8 +416,8 @@ end
 local function mines(t)
     if abyssProbe then
         abyssProbe.observe(t)
-    elseif knife and not checkedTeleport then
-        splitEscape(t)
+    elseif knife and not checkedTeleport and splitEscape(t) then
+        return
     end
     if knife then
         actor(1, function()
@@ -354,9 +429,10 @@ local function mines(t)
                 Game():GetLevel():GetStateFlag(escapeFlag),
                 "Knife pickup did not start the native mineshaft escape"
             )
+            assert(roomShadows() <= 1, "Host escape view duplicated Mother's Shadow")
             local tracked
             for _, e in ipairs(Isaac.GetRoomEntities()) do
-                if e.Type == 867 and not e:IsDead() then
+                if e.Type == 867 and e:Exists() and not e:IsDead() then
                     tracked = e
                     break
                 end
@@ -685,6 +761,9 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             else
                 local p = Isaac.GetPlayer(assert(native.rooms_heads()["1"]))
                 local position = native.rooms_positions()["1"]
+                if position.dimension == 1 and route == "knife" then
+                    assert(roomShadows() <= 1, "Replica escape view duplicated Mother's Shadow")
+                end
                 local name = position.dimension == 1 and "shaft"
                     or p:HasCollectible(627) and "return"
                 if name then
