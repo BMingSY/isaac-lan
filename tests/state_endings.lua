@@ -381,6 +381,7 @@ local function fight(t)
     local boundedTears = campaign
         or victoryLapTest
         or victoryNoTest
+        or cases[caseIndex] == "lamb"
         or cases[caseIndex] == "ascent" and not homeOnly
     actor(1, function(p)
         protect(p)
@@ -500,8 +501,8 @@ local function fight(t)
                         )
                         -- Keep attacking living native targets, including
                         -- linked segments with non-positive displayed HP.
-                        -- First-floor routes use bounded collision damage
-                        -- so bosses complete their own death/loot sequence.
+                        -- Use bounded collision damage for encounters with
+                        -- linked phases so they finish their native transitions.
                         tear.CollisionDamage = (boundedTears or e.Type == 918) and 100 or 1000000
                     else
                         e:TakeDamage(1000000, DamageFlag.DAMAGE_IGNORE_ARMOR, EntityRef(p), 0)
