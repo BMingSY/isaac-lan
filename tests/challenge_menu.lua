@@ -1012,6 +1012,42 @@ assert(#renderedMarks == 2 and renderedMarks[1][1] == 0 and renderedMarks[2][1] 
 assert(
     labels["房间规则：无"] and not labels["[ ] 队友伤害"] and labels["载入上次规则"]
 )
+do
+    local count = #commands
+    status.savedPlayers = 3
+    for _ = 1, 6 do
+        draw(40)
+    end
+    local warning = "上次联机需要 3 名玩家"
+    assert(not labels[warning])
+    draw(13)
+    assert(labels[warning] and #commands == count, "Disabled rules must explain the save size")
+    status.savedOptions = 0
+    draw(38)
+    assert(not labels[warning], "Moving away left an obsolete warning")
+    draw(40)
+    draw(32)
+    assert(labels[warning] and labels["继续上次联机"] and #commands == count)
+    status.savedPlayers = 2
+    draw()
+    assert(not labels[warning], "Matching party size retained a warning")
+    status.eligible0, status.eligible1 = true, true
+    local dispatch = _IsaacLanCommand
+    _IsaacLanCommand = function(action)
+        assert(action == "resume")
+        error("请与上次的队友一起续玩")
+    end
+    draw(13)
+    assert(labels["请与上次的队友一起续玩"])
+    status.ready1 = 0
+    draw()
+    assert(not labels["请与上次的队友一起续玩"])
+    status.ready1, status.savedOptions = 1, 1
+    status.eligible0, status.eligible1 = nil, nil
+    _IsaacLanCommand = dispatch
+    _IsaacLanMenuOpen(true)
+    draw()
+end
 for _ = 1, 4 do
     draw(40)
 end

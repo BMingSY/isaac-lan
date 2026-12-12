@@ -634,6 +634,15 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
         native.diagnostics_end()
     end
 end)
+local resumeErrors = {
+    game_format = "当前游戏版本无法读取这份联机存档",
+    archive = "无法读取联机存档",
+    host = "请由上次的房主创建房间",
+    party = "请与上次的队友一起续玩",
+    steam = "请使用 Steam 联机续玩",
+    direct = "请使用局域网联机续玩",
+    character = "上次的角色不可用，请核对解锁状态",
+}
 function _IsaacLanCommand(action, value)
     if action == "host" then
         bot.reset()
@@ -704,12 +713,7 @@ function _IsaacLanCommand(action, value)
         savedPlayers, savedOptions = native.net_saved_info()
     elseif action == "resume" then
         local ok, reason = native.net_resume()
-        if reason == "game_format" then
-            error("当前游戏版本无法读取这份联机存档")
-        elseif reason == "archive" then
-            error("无法读取联机存档")
-        end
-        assert(ok, "无法续玩，请确认原队伍已到齐并使用原联机方式")
+        assert(ok, resumeErrors[reason] or "暂时无法续玩，请重试")
     elseif action == "control" then
         assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")
     elseif action == "reconnect" then

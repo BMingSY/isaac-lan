@@ -46,7 +46,19 @@ class Session {
     // connected participant has finished its native ending/exit boundary.
     bool returnToLobby();
     void abort(const std::string& reason);
-    bool start(const Start& settings, const std::optional<PlayerRoster>& savedRoster = {});
+    enum class StartResult {
+        started,
+        unavailable,
+        originalHost,
+        originalParty,
+        steamRequired,
+        directRequired,
+        characterUnavailable,
+    };
+    StartResult tryStart(const Start& settings, const std::optional<PlayerRoster>& savedRoster);
+    bool start(const Start& settings, const std::optional<PlayerRoster>& savedRoster = {}) {
+        return tryStart(settings, savedRoster) == StartResult::started;
+    }
     // Admit waiting guests from a native current-floor save. Loading never
     // stalls the live session; the first live view uses the host's latest room.
     bool checkpoint(const Start& settings, std::uint32_t firstTick);
