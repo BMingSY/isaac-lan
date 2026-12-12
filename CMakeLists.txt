@@ -234,6 +234,14 @@ if(BUILD_TESTING)
                 isaac_lan_state_codec_runner "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_codec.lua"
                 "${CMAKE_CURRENT_SOURCE_DIR}")
         set_tests_properties(bridge.native-codec PROPERTIES TIMEOUT 60 LABELS "offline;lua;core")
+        # Exercise the real transfer workloads without enforcing machine-specific timings.
+        add_test(
+            NAME bridge.codec-benchmark
+            COMMAND
+                isaac_lan_state_codec_runner
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/codec_benchmark.lua"
+                "${CMAKE_CURRENT_SOURCE_DIR}" 5)
+        set_tests_properties(bridge.codec-benchmark PROPERTIES TIMEOUT 60 LABELS "offline;lua;core")
         add_test(
             NAME bridge.native-capture-generation
             COMMAND

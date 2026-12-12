@@ -5,13 +5,6 @@ local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local layers = dofile(root .. "/src/bridge/sync/layers.lua")(fields)
 local base = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)[1].value
--- The codec workload predates the later inventory slots moved to the stable layer.
-for _, actor in ipairs(schema.unpack(base, 42).actors) do
-    local inventory = actor[fields.actor.inventory]
-    for field = #inventory + 1, fields.inventory.smeltedTrinkets do
-        inventory[field] = false
-    end
-end
 local host, guest = runtime.peer(0), runtime.peer(1)
 host.positions["1"], guest.positions["1"] =
     { index = 91, dimension = 1 }, { index = 91, dimension = 1 }

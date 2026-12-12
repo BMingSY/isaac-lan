@@ -6,13 +6,7 @@ local layers = dofile(root .. "/src/bridge/sync/layers.lua")(fields)
 local workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)
 for _, workload in ipairs(workloads) do
     local view = schema.unpack(codec.decode(codec.encode(workload.value)), 42)
-    -- Workload actors predate the specialized state fields.
     for _, actor in ipairs(view.actors) do
-        actor[fields.actor.inventory][fields.inventory.resources] = { 0, 0, 0, 0, 0, 0, 0 }
-        actor[fields.actor.inventory][fields.inventory.trinkets] = {}
-        for field = fields.inventory.cards, fields.inventory.smeltedTrinkets do
-            actor[fields.actor.inventory][field] = false
-        end
         actor[fields.actor.poop] = false
         actor[fields.actor.craftingBag] = { "bag", false }
         actor[fields.actor.temporaryEffects] = { 0, 1, 2 }
