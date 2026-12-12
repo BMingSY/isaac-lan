@@ -6,7 +6,6 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
-import time
 
 from testing.gameplay import build
 from testing.input_response import (
@@ -14,11 +13,9 @@ from testing.input_response import (
     passed as response_passed,
     response_profile,
 )
-from check_local_movement import measure as movement_measure
-from check_state_motion import measure as motion_measure
-from check_mirror_camera import check as camera_measure
+from testing import movement, state_motion, camera
 from testing.results import finish_run
-from testing.engine import configure_interrupts, engine_command
+from testing.engine import configure_interrupts, engine_command, monitor_engine
 from lab_profile import validate_labs as validate_owned_labs
 from lab_profile import ProtectedLabs, idle
 from game_logs import log_path
@@ -116,27 +113,26 @@ end
         "command": command,
         "client_input_hz": args.client_input_hz,
     }
-    process = None
     try:
         (output / "backup.json").write_text(json.dumps(protected.report(), indent=2) + "\n")
-        with (output / "engine.log").open("w") as log:
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-            changed = False
-            while process.poll() is None:
-                path = log_path(labs[0])
-                if (
-                    switch_delay
-                    and not changed
-                    and path.exists()
-                    and request in path.read_text(errors="replace")
-                ):
-                    temporary = relay.with_suffix(".tmp")
-                    temporary.write_text(json.dumps(profile))
-                    temporary.replace(relay)
-                    changed = True
-                time.sleep(0.2)
-            report["returncode"] = process.returncode
-            report["delay_changed"] = changed
+        changed = False
+
+        def on_poll():
+            nonlocal changed
+            path = log_path(labs[0])
+            if (
+                switch_delay
+                and not changed
+                and path.exists()
+                and request in path.read_text(errors="replace")
+            ):
+                temporary = relay.with_suffix(".tmp")
+                temporary.write_text(json.dumps(profile))
+                temporary.replace(relay)
+                changed = True
+
+        report["returncode"] = monitor_engine(command, output / "engine.log", on_poll)
+        report["delay_changed"] = changed
         engine = json.loads((output / "engine/result.json").read_text())
         actual = report["relay_profile"] = engine.get("relay_profile", {})
         assert not switch_delay or changed, "Network profile switch was not reached"
@@ -150,26 +146,23 @@ end
             report["response"] = response
             assert response_passed(response, args.client_input_hz), response
         if "local-movement" in args.cases:
-            movement = movement_measure(client / "lan-test-digest-local-movement.csv")
-            report["movement"] = movement
-            assert movement["max_speed_resurgence_after_release"] < 35, movement
-            assert (
-                movement["max_arrival_displacement"] < 25 and movement["rooms_after_arrival"] == 1
-            ), movement
+            report["movement"] = movement.measure(client / "lan-test-digest-local-movement.csv")
+            if not movement.passed(report["movement"]):
+                raise AssertionError(report["movement"])
         if "motion" in args.cases:
-            motion = motion_measure(client / "lan-test-digest-motion.csv")
-            report["motion"] = motion
-            assert motion["max_reverse_step"] < 2, motion
+            report["motion"] = state_motion.measure(client / "lan-test-digest-motion.csv")
+            if not state_motion.passed(report["motion"]):
+                raise AssertionError(report["motion"])
         if "mirror-camera" in args.cases:
-            camera = camera_measure(client / "lan-test-digest-camera.csv")
-            report["camera"] = camera
-            assert camera["pass"], camera
+            report["camera"] = camera.check(client / "lan-test-digest-camera.csv")
+            if not report["camera"]["pass"]:
+                raise AssertionError(report["camera"])
         report["passed"] = True
     except Exception as error:
         report["error"] = str(error)
         report["error_type"] = type(error).__name__
     finally:
-        finish_run(protected, report, output, process=process)
+        finish_run(protected, report, output)
     print(
         json.dumps(
             {key: report.get(key) for key in ("passed", "restored", "error")}, ensure_ascii=False

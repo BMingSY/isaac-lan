@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import shutil
 from game_profiles import build_profile
+from testing.workshop import remember_library
 
 
 def main():
@@ -29,6 +30,7 @@ def main():
     game.mkdir()
     (args.lab / "game-profile.json").write_text(json.dumps(profile, indent=2) + "\n")
     (args.lab / ".isaac-lan-lab").write_text("Disposable isolated development instance.\n")
+    remember_library(args.game, lab=args.lab)
     manifest = {}
     for source in args.game.iterdir():
         if source.is_file() and (
