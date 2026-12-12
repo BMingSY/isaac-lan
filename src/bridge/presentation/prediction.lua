@@ -289,9 +289,9 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         self.velocity = zero()
     end
     local distance = math.sqrt(self.correction:LengthSquared())
-    -- When the displayed body is ahead, correcting faster than the remaining
-    -- coast briefly pulls it backwards, then lets it drift forwards again.
-    local coasting = direction:LengthSquared() == 0 and dot(self.velocity, self.correction) > 0
+    -- Match the decay of a released body's inertia. Faster correction can
+    -- pull it backwards or accelerate it when delayed samples catch up.
+    local coasting = direction:LengthSquared() == 0 and self.velocity:LengthSquared() > 0
     local decay = coasting and coastingRetention ^ (dt * nativeRate)
         or math.exp(-dt / correctionTime)
     if distance > 0 then

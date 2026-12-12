@@ -110,6 +110,16 @@ for _, direction in ipairs({ right, left, Vector(0, 1) }) do
     coasting:step(direction, 91, speed, dt)
     assert(coasting.velocity:LengthSquared() > 1, "Coasting delayed fresh input")
 end
+-- Under jitter the next snapshot can advance two half ticks but only
+-- acknowledge one more input. Catching up should not accelerate a release.
+do
+    local coast = prediction.new(origin)
+    coast:confirm(origin, 0, right * 165, 1)
+    local first = coast:step(stop, 1, speed, dt).X
+    coast:confirm(Vector(first + 6, origin.Y), 1, right * 120, 2)
+    local nextStep = coast:step(stop, 2, speed, dt).X - first
+    assert(nextStep > 0 and nextStep <= first - origin.X, "Late position accelerated a release")
+end
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))
