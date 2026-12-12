@@ -4,7 +4,7 @@ local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local layers = dofile(root .. "/src/bridge/sync/layers.lua")(fields)
-local base = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)[1].value
+local base = schema.pack(dofile(root .. "/tests/fixtures/codec_view.lua")(root).view())
 local host, guest = runtime.peer(0), runtime.peer(1)
 host.positions["1"], guest.positions["1"] =
     { index = 91, dimension = 1 }, { index = 91, dimension = 1 }

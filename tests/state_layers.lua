@@ -4,8 +4,49 @@ local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local layers = dofile(root .. "/src/bridge/sync/layers.lua")(fields)
 local workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)
+local types = dofile(root .. "/tests/fixtures/game_enums.lua").EntityType
+local entities = dofile(root .. "/src/bridge/sync/entity_schema.lua")(types)
+local function requireFields(name, record)
+    for key, index in pairs(fields[name]) do
+        assert(record[index] ~= nil, "Incomplete codec fixture: " .. name .. "." .. key)
+    end
+end
+local function checkFixture(view)
+    local E, A = fields.entity, fields.actor
+    local player = view.actors[1]
+    requireFields("actor", player)
+    requireFields("inventory", player[A.inventory])
+    requireFields("room", view.room)
+    local function checkEntity(row)
+        requireFields("entity", row)
+        requireFields("sprite", row[E.sprite])
+        local common, typed = row[E.common], row[E.typed]
+        if row[E.nativeFields] then
+            local packed = codec.decode(row[E.nativeFields])
+            common, typed = packed[1], packed[2]
+        end
+        assert(#common == #entities.common)
+        assert(#typed == #entities.byType[row[E.type]])
+    end
+    checkEntity(player[A.entity])
+    local seen = {}
+    for _, row in ipairs(view.room[fields.room.entities]) do
+        local kind = row[E.type]
+        if not seen[kind] then
+            checkEntity(row)
+            seen[kind] = true
+        end
+    end
+    return seen
+end
 for _, workload in ipairs(workloads) do
     local view = schema.unpack(codec.decode(codec.encode(workload.value)), 42)
+    local seen = checkFixture(view)
+    if workload.name == "late-combat" then
+        assert(
+            seen[types.ENTITY_TEAR] and seen[types.ENTITY_PROJECTILE] and seen[types.ENTITY_LASER]
+        )
+    end
     for _, actor in ipairs(view.actors) do
         actor[fields.actor.poop] = false
         actor[fields.actor.craftingBag] = { "bag", false }
@@ -105,16 +146,6 @@ local function expand(wire)
 end
 local combat = dofile(root .. "/src/bridge/sync/layers.lua")(fields, project, expand)
 local view = schema.unpack(codec.decode(codec.encode(workloads[1].value)), 42)
-for _, actor in ipairs(view.actors) do
-    local inventory = actor[Actor.inventory]
-    for _, field in ipairs({
-        fields.inventory.items,
-        fields.inventory.trinkets,
-        fields.inventory.smeltedTrinkets,
-    }) do
-        inventory[field] = inventory[field] or {}
-    end
-end
 local source = view.actors[1][Actor.entity][Entity.id]
 local function row(id, x, parent, spawner, path)
     return {

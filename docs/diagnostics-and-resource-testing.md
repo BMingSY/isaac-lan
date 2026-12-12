@@ -61,16 +61,26 @@ python3 tools/check_performance.py "$ISAAC_RUN_OUTPUT" --output "$ISAAC_PERFORMA
 
 ## 编解码基准
 
-[`benchmark_state_codec.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/benchmark_state_codec.py) 在无需游戏的 Linux Lua 5.3 中比较生产 C++ 绑定与 Lua 参考实现。使用独立 Release 构建，避免 sanitizer 和调试构建干扰计时：
+[`benchmark_state_codec.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/benchmark_state_codec.py) 在 Linux Lua 5.3 下离线比较生产 C++ 绑定和 Lua 参考实现。计时使用独立 Release 构建。每次运行指定新的报告目录，连续对照可共用一个 `--trend-file`。
 
 ```sh
 cmake -S . -B build-codec -DISAAC_LAN_BUILD_ENGINE=OFF -DCMAKE_BUILD_TYPE=Release
 cmake --build build-codec --target isaac_lan_state_codec_runner
 python tools/benchmark_state_codec.py --runner build-codec/isaac_lan_state_codec_runner \
-  --iterations 100 --output "$ISAAC_CODEC_REPORT"
+  --iterations 100 --output "$ISAAC_CODEC_REPORT" --trend-file test-runs/codec-trend.csv
 ```
 
-默认输入是模拟库存和实体字段的合成状态，包含展开数组与 `packed-*` 原生数值块形状；先核对字节一致，再测编码、普通解码、只读视图解码（`decode-view`）和同房三客机片段复用。`transfer-one-peer`、`transfer-three-peers`、`transfer-split-rooms` 还执行生产分层投影及实时／依赖双路编码，分别模拟单客机、三客机同房和分房；每次测量创建独立代次的片段缓存，`bytes` 为该操作全部接收者的载荷总量。这些操作不包含游戏对象采集，不能据此推定游戏帧率。`--snapshot` 可输入一份已还原的完整二进制视图，分层操作仍使用模拟的接收者与房间位置。输出保存逐项 CPU 时间、样本数、均值／P95、速度比、执行器哈希和 JSON／JUnit；缺少一端测量、输入规模不一致或执行失败不能计为完成。报告通过表示对照执行完整，不表示实机性能已通过。
+默认测量 8 种合成负载，每种执行 7 项操作。库存、玩家和房间使用[共享夹具](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/codec_view.lua)。`late-combat` 同时包含 300 个道具、500 枚打包泪弹、192 枚敌弹和 64 束玩家激光，检查密集战斗帧的编码及还原。传入 `--snapshot` 时只测指定的完整二进制视图，保留原始激光路径以逐字节核对，接收者与房间位置仍为模拟值。
+
+| 操作 | 测量范围 |
+| --- | --- |
+| `encode`、`decode`、`decode-view` | 完整视图的编码、普通解码、只读视图解码 |
+| `encode-three-peers` | 同房三客机复用编码片段 |
+| `transfer-one-peer`、`transfer-three-peers`、`transfer-split-rooms` | 单客机、同房三客机、分房三客机的分层投影、实时战斗帧和可靠依赖编码。每轮重建缓存，字节数为所有接收者的载荷总量 |
+
+JSON 和 JUnit 报告记录执行结果。字节不一致、样本无效、缺少任一负载或操作的对照都会失败。只有完整通过的测量才追加到可选的趋势 CSV，包含 UTC 时间、提交、执行器与夹具哈希、快照哈希、样本数、字节数、CPU 耗时均值和 P95。比较时应固定机器、构建配置、负载和迭代次数。测量不包含游戏对象采集，不能直接换算帧率。
+
+离线 CTest 的 `bridge.codec-benchmark` 核对全部合成负载和复用后的字节，不重复计时。[CI](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/ci.yml) 另用 Release 构建计时，在 PR 上执行 5 次迭代，主分支推送和手动运行使用 20 次。每次运行独立保存 `codec-trend.csv` 和报告到 `offline-test-reports` 附件。耗时和加速比不设通过阈值。
 
 [`run_shared_view_encoding.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_shared_view_encoding.py) 使用 `--host`、`--client` 和两个 `--extra-client` 指定四个隔离实例，连续检查三客机同房、分房、重聚、恶魔交易价格与换层清理。`--build` 选择候选构建，`--output` 保存证据；`--baseline` 仅把普通房价格扫描断言切换为旧行为。每个房间默认准备 200 个静止泪弹（分房共 600 个，避免原生实体池回收使负载变化），预热后各测量 15 秒，`fixture.capture.same/split` 记录每个接收者的生产采集与双路编码总耗时，`fixture.encode.same/split` 记录其中每次编码调用耗时。字节对照和场景准备不计入这些操作，结果不能直接换算帧率。工具要求没有其他运行中的游戏，并在退出后恢复隔离资料、核对哈希。
 
