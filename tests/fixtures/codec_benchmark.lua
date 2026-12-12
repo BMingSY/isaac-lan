@@ -1,4 +1,6 @@
-local root, iterations = assert(arg[1]), assert(tonumber(arg[2]))
+local root = assert(arg[1])
+local verifyOnly = arg[2] == "--verify"
+local iterations = not verifyOnly and assert(tonumber(arg[2]))
 local native = assert(_IsaacLanCodec)
 local reference = dofile(root .. "/src/bridge/sync/codec.lua")
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
@@ -109,6 +111,57 @@ local function measure(fn)
     table.sort(samples)
     return sum / #samples, samples[math.ceil(#samples * 0.95)]
 end
+local function exercise(case, implementation, bytes, transfers)
+    local memo = case.memo()
+    for _ = 1, 3 do
+        assert(implementation.encode(case.value, memo) == bytes, "Peer memo changed wire bytes")
+    end
+    for _, transfer in pairs(transfers) do
+        transfer.run(implementation.encode, true)
+    end
+    if verifyOnly then
+        return
+    end
+    for _, operation in ipairs({
+        "encode",
+        "decode",
+        "decode-view",
+        "encode-three-peers",
+        "transfer-one-peer",
+        "transfer-three-peers",
+        "transfer-split-rooms",
+    }) do
+        local transfer = transfers[operation]
+        local mean, p95 = measure(function()
+            if transfer then
+                transfer.run(implementation.encode)
+            elseif operation == "decode" then
+                implementation.decode(bytes)
+            elseif operation == "decode-view" then
+                implementation.view(bytes)
+            elseif operation == "encode" then
+                implementation.encode(case.value)
+            else
+                local memo = case.memo()
+                for _ = 1, 3 do
+                    implementation.encode(case.value, memo)
+                end
+            end
+        end)
+        io.write(
+            string.format(
+                '{"case":"%s","implementation":"%s","operation":"%s","bytes":%d,"samples":%d,"mean_ms":%.6f,"p95_ms":%.6f}\n',
+                case.name,
+                implementation.name,
+                operation,
+                transfer and transfer.bytes or #bytes,
+                iterations,
+                mean,
+                p95
+            )
+        )
+    end
+end
 for _, case in ipairs(workloads) do
     local bytes = reference.encode(case.value)
     assert(native.state_encode(case.value) == bytes)
@@ -133,47 +186,6 @@ for _, case in ipairs(workloads) do
             view = native.state_decode_view,
         },
     }) do
-        for _, transfer in pairs(transfers) do
-            transfer.run(implementation.encode, true)
-        end
-        for _, operation in ipairs({
-            "encode",
-            "decode",
-            "decode-view",
-            "encode-three-peers",
-            "transfer-one-peer",
-            "transfer-three-peers",
-            "transfer-split-rooms",
-        }) do
-            local transfer = transfers[operation]
-            local mean, p95 = measure(function()
-                if transfer then
-                    transfer.run(implementation.encode)
-                elseif operation == "decode" then
-                    implementation.decode(bytes)
-                elseif operation == "decode-view" then
-                    implementation.view(bytes)
-                elseif operation == "encode" then
-                    implementation.encode(case.value)
-                else
-                    local memo = case.memo()
-                    for _ = 1, 3 do
-                        implementation.encode(case.value, memo)
-                    end
-                end
-            end)
-            io.write(
-                string.format(
-                    '{"case":"%s","implementation":"%s","operation":"%s","bytes":%d,"samples":%d,"mean_ms":%.6f,"p95_ms":%.6f}\n',
-                    case.name,
-                    implementation.name,
-                    operation,
-                    transfer and transfer.bytes or #bytes,
-                    iterations,
-                    mean,
-                    p95
-                )
-            )
-        end
+        exercise(case, implementation, bytes, transfers)
     end
 end

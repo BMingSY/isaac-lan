@@ -80,7 +80,7 @@ python tools/benchmark_state_codec.py --runner build-codec/isaac_lan_state_codec
 
 JSON 和 JUnit 报告记录执行结果。字节不一致、样本无效、缺少任一负载或操作的对照都会失败。只有完整通过的测量才追加到可选的趋势 CSV，包含 UTC 时间、提交、执行器与夹具哈希、快照哈希、样本数、字节数、CPU 耗时均值和 P95。比较时应固定机器、构建配置、负载和迭代次数。测量不包含游戏对象采集，不能直接换算帧率。
 
-[CI](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/ci.yml) 在 PR 上执行 5 次迭代，主分支推送和手动运行使用 20 次。每次运行独立保存 `codec-trend.csv` 和报告到 `offline-test-reports` 附件。耗时和加速比不设通过阈值。
+离线 CTest 的 `bridge.codec-benchmark` 核对全部合成负载和复用后的字节，不重复计时。[CI](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/ci.yml) 另用 Release 构建计时，在 PR 上执行 5 次迭代，主分支推送和手动运行使用 20 次。每次运行独立保存 `codec-trend.csv` 和报告到 `offline-test-reports` 附件。耗时和加速比不设通过阈值。
 
 [`run_shared_view_encoding.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_shared_view_encoding.py) 使用 `--host`、`--client` 和两个 `--extra-client` 指定四个隔离实例，连续检查三客机同房、分房、重聚、恶魔交易价格与换层清理。`--build` 选择候选构建，`--output` 保存证据；`--baseline` 仅把普通房价格扫描断言切换为旧行为。每个房间默认准备 200 个静止泪弹（分房共 600 个，避免原生实体池回收使负载变化），预热后各测量 15 秒，`fixture.capture.same/split` 记录每个接收者的生产采集与双路编码总耗时，`fixture.encode.same/split` 记录其中每次编码调用耗时。字节对照和场景准备不计入这些操作，结果不能直接换算帧率。工具要求没有其他运行中的游戏，并在退出后恢复隔离资料、核对哈希。
 
