@@ -912,6 +912,9 @@ local function checkTerminalDoor(t, stage, name)
             assert(t - stepAt < 45, "Cannot reenter a cleared terminal Boss room")
             return true
         end
+        if terminalDoor.maze ~= 0 then
+            Game():GetLevel():AddCurse(terminalDoor.maze, false)
+        end
         terminalDoorChecked = true
         mark("boss-loot", t)
         report(
@@ -938,7 +941,15 @@ local function checkTerminalDoor(t, stage, name)
             target = bossDoor(room)
         end)
         assert(target, "Cleared terminal Boss door did not open")
-        terminalDoor = { arena = position.index, neighbor = target }
+        -- This check follows a specific pair of native doors. Maze routing
+        -- has its own fixture, and can deliberately pick another room here.
+        local level = Game():GetLevel()
+        local maze = level:GetCurses() & LevelCurse.CURSE_OF_MAZE
+        if maze ~= 0 then
+            level:RemoveCurses(maze)
+            report("TERMINAL_DOOR_MAZE_SUSPENDED")
+        end
+        terminalDoor = { arena = position.index, neighbor = target, maze = maze }
         assert(native.rooms_move(1, target, position.dimension, -1))
         mark("terminal-door-out", t)
         return true
