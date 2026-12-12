@@ -75,6 +75,7 @@ local knife, shadow = false, false
 -- Escape belongs to the current Level, rather than the run-wide Game flags.
 local escapeFlag = LevelStateFlag.STATE_MINESHAFT_ESCAPE
 local chaseRooms, chaseMotion = {}, 0
+local chaseRoom
 local walkOrigin, walkDistance, walkSamples = nil, 0, 0
 local walkPrevious, walkMotion = nil, 0
 local function mark(name, t)
@@ -439,8 +440,12 @@ local function mines(t)
             end
             local sample = chaseRooms[position.index]
             if not sample then
-                sample = { start = t, previous = nil, motion = 0 }
+                sample = { motion = 0 }
                 chaseRooms[position.index] = sample
+            end
+            if chaseRoom ~= position.index then
+                chaseRoom = position.index
+                sample.start, sample.previous = t, nil
             end
             if tracked then
                 if not sample.previous then

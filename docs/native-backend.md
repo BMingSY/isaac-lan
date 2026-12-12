@@ -153,6 +153,8 @@ Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端
 
 遗骸的锁链分段通过各自的 `Child` 指向同一具身体。房间迁移按该身体的玩家归属携带分段，并保留分段之间的原生引用。矿井逃亡中的腐妈可随最后一名离房玩家进入尚无追逐者的矿道。后端在目标房的常规、持久化和绘制实体列表中查找腐妈，因为它的无敌状态可能使它不在敌人列表中。目标房已有腐妈时保留其追逐状态。进入矿道后，由主机通过游戏实体接口清理多余的活腐妈。
 
+羔羊、???、Delirium 和 Hush 的战斗会先汇合队伍。原生清房标志生效后，房间内残留的实体不会重新汇合队伍。过门沿用原生门和转场规则。Mega Satan、Mother 及家的演出继续使用各自的队伍汇合条件。
+
 ## 房间描述符与地图缓存
 
 [房间数据组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/room_data.cpp)复用[忏悔＋布局绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/room_data.cpp)，由房间调度注入启用、空闲和可写房间状态。`room_layout([index, dimension])` 采集当前或指定描述符；`room_layout(bytes)` 仅客机恢复。载荷依次为四个大端 int32（维度、规范索引、网格索引、列表索引）、单字节格子数量及格子编号、十个配置 uint32、宽高字节、门掩码、八个门目标和四个种子。大房间按单元映射输出规范索引；不传递名称、生成对象、容器或地址。

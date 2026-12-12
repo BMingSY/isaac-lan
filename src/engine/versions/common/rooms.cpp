@@ -2631,6 +2631,10 @@ bool finalCombat() {
     if (!enabled || !scopes.current() || runtime::replica())
         return false;
     const auto room = scopes.current()->pointer;
+    using IsClear = bool(__attribute__((thiscall))*)(void*);
+    // Native terminal bosses can leave bodies behind after reopening exits.
+    const bool roomCleared =
+        engine<IsClear>(bindings.entry.roomIsClear)(reinterpret_cast<void*>(room));
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
                                layout.entityList.effectArray}) {
         const auto list = room + layout.room.entities + offset;
@@ -2639,10 +2643,11 @@ bool finalCombat() {
             // Nighttime Home's TV spawns and immediately updates Dogma inside
             // its own update. Gather before that call, including debug damage,
             // so the original intro starts with the complete room roster.
-            if (compat::bosses::finalCombat(
-                    at<int>(game(), layout.game.stage), at<int>(game(), layout.game.stageType),
-                    at<unsigned>(entity, layout.entity.type),
-                    at<unsigned>(entity, layout.entity.variant), runtime::difficulty()))
+            if (compat::bosses::finalCombat(at<int>(game(), layout.game.stage),
+                                            at<int>(game(), layout.game.stageType),
+                                            at<unsigned>(entity, layout.entity.type),
+                                            at<unsigned>(entity, layout.entity.variant),
+                                            runtime::difficulty(), roomCleared))
                 return true;
         }
     }
