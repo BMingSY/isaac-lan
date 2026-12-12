@@ -335,7 +335,7 @@ function _IsaacLanMenuRender(
         end
     end
     if not visible then
-        renderPing(status, assets[10])
+        renderPing(status, assets[10], message)
         if (status.skipVotes or 0) ~= 0 then
             renderSkip(status, assets[10], message)
         else
@@ -711,8 +711,8 @@ function _IsaacLanMenuRender(
                 message("%s 需解锁底片与里该隐", table.concat(missing, message("、")))
         end
     end
-    if errorText == "" and status.modMismatch == 1 then
-        errorText = message("Mod 不一致或无法核对，可能会造成未知的影响")
+    if errorText == "" and phase == Phase.lobby and ui.page == "lan" then
+        errorText = model.modAdvisory(status)
         messageColor = amber
     end
     local footerY = compatibilityLines and 206 or (errorText ~= "" and 235 or 243)

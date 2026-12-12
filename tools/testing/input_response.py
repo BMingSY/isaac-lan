@@ -1,11 +1,24 @@
 """Shared analysis of native input-to-preview and movement samples."""
 
 import csv
+import json
 import math
+from pathlib import Path
 
 MAX_CORRECTION_SPEED = 120
 TIMESTAMP_RESOLUTION_SECONDS = 0.001
 MAX_RELEASE_EXCESS = 2
+
+
+def response_profile(weak_network):
+    if not weak_network:
+        return {"delay_ms": 10}
+    # Measure interactive control separately from bandwidth and outage recovery.
+    fixture = Path(__file__).resolve().parents[2] / "tests/fixtures/udp_weak_network.json"
+    weak = json.loads(fixture.read_text())
+    return {
+        key: weak[key] for key in ("delay_ms", "jitter_ms", "loss_percent", "duplicate_percent")
+    }
 
 
 def measure(path):

@@ -11,6 +11,8 @@ local drawCount, cursorOrder = 0, nil
 local titleDraws = {}
 local options = { { flag = 1, key = "friendlyFire", name = "队友伤害", shortName = "友伤" } }
 local noop = function() end
+ButtonAction = { ACTION_MAP = 13 }
+Input = { IsActionPressed = noop }
 local remembered = { "", 29506 }
 local savedCount = 0
 local vector = {}
@@ -352,6 +354,26 @@ draw(40)
 draw(39)
 draw()
 assert(status.challenge == 0 and labels["普通"] and labels["继续上次联机"])
+do
+    local mismatch, missing = "P2 的 Mod 与房主不同", "无法核对 P2 的 Mod"
+    status.modDifferentSlots = 2
+    draw()
+    assert(labels[mismatch] and not labels[missing])
+    status.saveError = "无法读取联机存档"
+    draw()
+    assert(labels[status.saveError] and not labels[mismatch])
+    status.saveError, status.modDifferentSlots, status.modUncheckedSlots = nil, 0, 2
+    draw()
+    assert(labels[missing] and not labels[mismatch])
+    status.modDifferentSlots, status.modUncheckedSlots = 2, 1
+    draw()
+    assert(labels["队友之间的 Mod 不一致"] and not labels[mismatch])
+    status.modDifferentSlots, status.modUncheckedSlots = 0, 0
+    draw()
+    assert(
+        not labels[missing] and not labels[mismatch] and not labels["队友之间的 Mod 不一致"]
+    )
+end
 -- The same E/menu shoulder event switches groups; arrows stay in the group.
 _IsaacLanMenuOpen(true)
 status.choice0 = 0

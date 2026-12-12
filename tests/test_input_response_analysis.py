@@ -3,7 +3,15 @@ import io
 
 import pytest
 
-from testing.input_response import measure, passed
+from testing.input_response import measure, passed, response_profile
+
+
+def test_response_network_preserves_default_and_excludes_stalls_and_rate_limits():
+    assert response_profile(False) == {"delay_ms": 10}
+    active = response_profile(True)
+    assert set(active) == {"delay_ms", "jitter_ms", "loss_percent", "duplicate_percent"}
+    assert 0 < active["jitter_ms"] < active["delay_ms"]
+    assert 0 < active["duplicate_percent"] < active["loss_percent"] < 100
 
 
 @pytest.mark.parametrize("injected", [False, True])

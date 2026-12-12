@@ -67,7 +67,7 @@ function _IsaacLanFrame()
     if host and not runRenders and status.verified >= 20 then
         runRenders = 0
     end
-    if status.phase == 2 and status.modMismatch == 1 and not warned then
+    if status.phase == 2 and status.modDifferentSlots == 2 and not warned then
         warned = true
         report("MOD_WARNING advisory only; lobby joined")
     end

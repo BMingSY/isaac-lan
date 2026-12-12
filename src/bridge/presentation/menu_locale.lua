@@ -1,6 +1,7 @@
 -- Source messages keep the existing Chinese menu. The original game's LAN
 -- pages choose their translation from Options.Language, including live changes.
 local english = {
+    ["同步"] = "Sync",
     ["跳过 "] = "Skip ",
     ["联机模式"] = "Online",
     ["局域网联机"] = "LAN Co-op",
@@ -111,7 +112,9 @@ local english = {
     ["正在连接..."] = "Connecting...",
     ["%s 需解锁底片与里该隐"] = "%s must unlock The Negative and Tainted Cain",
     ["、"] = ", ",
-    ["Mod 不一致或无法核对，可能会造成未知的影响"] = "Mods differ or could not be checked. Gameplay may be affected.",
+    ["%s 的 Mod 与房主不同"] = "Mods differ from host (%s)",
+    ["队友之间的 Mod 不一致"] = "Mods differ between guests",
+    ["无法核对 %s 的 Mod"] = "Could not check Mods (%s)",
     ["房主地址：%s"] = "Host: %s",
     ["%s 端口：%s"] = "%s port: %s",
     ["端口范围：1–65535"] = "Port must be between 1 and 65535",
