@@ -8,6 +8,11 @@ inline bool blueRoomTransition(int animation, int sourceDimension, int targetDim
     constexpr int walk = 0;
     return animation == walk && (targetDimension < 0 || targetDimension == sourceDimension);
 }
+inline constexpr int genesisRoomIndex = -12;
+inline bool genesisArrival(int destination, int animation) {
+    constexpr int teleport = 3;
+    return destination == genesisRoomIndex && animation == teleport;
+}
 inline bool revivalTransition(int animation) {
     constexpr int ankh = 5, lazarus = 10, missingPoster = 14;
     return (animation >= ankh && animation <= lazarus) || animation == missingPoster;
