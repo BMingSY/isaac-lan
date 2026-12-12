@@ -289,7 +289,11 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         self.velocity = zero()
     end
     local distance = math.sqrt(self.correction:LengthSquared())
-    local decay = math.exp(-dt / correctionTime)
+    -- When the displayed body is ahead, correcting faster than the remaining
+    -- coast briefly pulls it backwards, then lets it drift forwards again.
+    local coasting = direction:LengthSquared() == 0 and dot(self.velocity, self.correction) > 0
+    local decay = coasting and coastingRetention ^ (dt * nativeRate)
+        or math.exp(-dt / correctionTime)
     if distance > 0 then
         -- Bound only the authority correction. Fresh movement retains its own
         -- integration, including while a late acknowledgement is catching up.

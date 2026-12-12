@@ -89,6 +89,27 @@ for _, rate in ipairs({ 30, 60, 120 }) do
     end
     assert((recovering.display - Vector(48, 36)):LengthSquared() < 0.0001)
 end
+-- A late stop can place the replayed body behind the displayed one while it
+-- still has inertia. The visible body should coast to rest, not back up first.
+for _, direction in ipairs({ right, left, Vector(0, 1) }) do
+    local coasting = prediction.new(origin)
+    local behind = origin - direction * 12
+    coasting:confirm(behind, 0, direction * 96, 1)
+    local previous, last = origin, math.huge
+    for frame = 1, 90 do
+        local current = coasting:step(stop, frame, speed, dt)
+        local delta = current - previous
+        local forward = delta.X * direction.X + delta.Y * direction.Y
+        assert(forward >= -0.00001 and forward <= last + 0.00001, "Late stop caused a rebound")
+        previous, last = current, forward
+        if frame % 2 == 0 then
+            coasting:confirm(coasting.position, frame, coasting.velocity, frame)
+        end
+    end
+    assert((coasting.display - coasting.position):LengthSquared() < 0.0001)
+    coasting:step(direction, 91, speed, dt)
+    assert(coasting.velocity:LengthSquared() > 1, "Coasting delayed fresh input")
+end
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))
