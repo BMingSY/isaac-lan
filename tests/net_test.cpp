@@ -580,7 +580,8 @@ void inputsAndStates(unsigned n, const char* address = "127.0.0.1",
     });
     for (unsigned slot = 1; slot < n; ++slot)
         require(g.peers[0]->latency()[slot] >= 0, "Peer round-trip measurement missing");
-    require(g.peers[0]->modsDiffer(), "Different Mods did not remain an advisory");
+    require(g.peers[0]->modStatus().different == ((1u << n) - 2),
+            "Different Mods did not remain an advisory");
     require(g.peers[0]->ready(), "Host ready failed");
     require(g.peers[0]->submit(0, {}), "Initial host sample failed");
     require(!g.peers[0]->take(), "Host started before guests loaded");
@@ -1843,6 +1844,48 @@ void compressionLimits() {
     invalid[4] ^= 1;
     rejects([&] { compression.expand(invalid); }, "Incorrect expanded size accepted");
 }
+void modAdvisory() {
+    for (bool knownHost : {true, false}) {
+        TestSession host, same, other, unknownGuest;
+        require(host.host(0, "test", knownHost ? "base" : "", testAccess()), "Host failed");
+        auto observe = [&](unsigned players, ModStatus expected, TestSession& peer) {
+            until([&] {
+                host.poll();
+                same.poll();
+                peer.poll();
+                return host.players() == players && same.phase() == Phase::lobby &&
+                       same.players() == players && host.modStatus() == expected &&
+                       same.modStatus() == expected &&
+                       (players != 3 ||
+                        (peer.phase() == Phase::lobby && peer.modStatus() == expected));
+            });
+        };
+        const std::uint8_t unknown = knownHost ? 0 : 1;
+        require(same.join("127.0.0.1", host.port(), "test", {}, "base", testAccess()),
+                "Join failed");
+        observe(2, {0, unknown}, other);
+        require(other.join("127.0.0.1", host.port(), "test", {}, "other", testAccess()),
+                "Join failed");
+        observe(3, {4, unknown}, other);
+        other.close();
+        observe(2, {0, unknown}, other);
+        require(unknownGuest.join("127.0.0.1", host.port(), "test", {}, {}, testAccess()),
+                "Rejoin failed");
+        observe(3, {0, static_cast<std::uint8_t>(unknown | 4)}, unknownGuest);
+        same.close();
+        until([&] {
+            host.poll();
+            unknownGuest.poll();
+            return unknownGuest.slot() == 1 &&
+                   unknownGuest.modStatus() == ModStatus{0, static_cast<std::uint8_t>(unknown | 2)};
+        });
+        unknownGuest.close();
+        until([&] {
+            host.poll();
+            return host.players() == 1 && host.modStatus() == ModStatus{};
+        });
+    }
+}
 void lobby() {
     TestSession host, guest;
     require(!host.ready() && !host.submit(0, {}) && !host.command(Command::pause),
@@ -1860,7 +1903,8 @@ void lobby() {
         poll();
         return host.players() == 2 && guest.phase() == Phase::lobby;
     });
-    require(!host.modsDiffer() && !guest.modsDiffer(), "Identical Mods reported different");
+    require(host.modStatus() == ModStatus{} && guest.modStatus() == ModStatus{},
+            "Identical Mods reported different");
     require(!guest.start(start), "Guest started session");
     require(host.choose({1, true}) && guest.choose({2, false}), "Choice failed");
     until([&] {
@@ -2903,7 +2947,7 @@ void compatibilityVersions() {
             accepted.poll();
             return host.players() == 3 && accepted.phase() == Phase::lobby;
         });
-        require(accepted.slot() == 2 && host.modsDiffer(),
+        require(accepted.slot() == 2 && host.modStatus() == ModStatus{2, 4},
                 "Rejected peer kept its seat or third-party mods became mandatory");
     }
 }
@@ -3968,6 +4012,7 @@ int main(int argc, char** argv) {
          {"room-commands", roomCommands},
          {"input-rooms", inputRooms},
          {"lobby", lobby},
+         {"mod-advisory", modAdvisory},
          {"run-rules", runRules},
          {"room-options", roomOptions},
          {"lobby-access", lobbyAccess},

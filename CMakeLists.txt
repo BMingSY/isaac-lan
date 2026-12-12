@@ -778,6 +778,7 @@ if(BUILD_TESTING)
         compatibility-versions
         compatibility-rejoin
         compatibility-wire
+        mod-advisory
         host-names
         ipv6-addresses
         ipv6-inputs

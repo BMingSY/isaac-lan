@@ -114,7 +114,7 @@ class Session {
     unsigned players() const;
     unsigned connectedMask() const;
     bool isHost() const;
-    bool modsDiffer() const;
+    ModStatus modStatus() const;
     const std::string& error() const;
     const std::optional<CompatibilityFailure>& compatibilityFailure() const;
     const Start& settings() const;

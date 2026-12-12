@@ -1153,7 +1153,9 @@ int poll(lua_State* L) {
     integer("hosting", session && session->isHost());
     lua.pushBoolean(L, guestRecovery);
     lua.setField(L, -2, "recovering");
-    integer("modMismatch", session && session->modsDiffer());
+    const auto mods = session ? session->modStatus() : lan::ModStatus{};
+    integer("modDifferentSlots", mods.different);
+    integer("modUncheckedSlots", mods.unchecked);
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
     integer("firstTick", session ? session->settings().firstTick : 0);

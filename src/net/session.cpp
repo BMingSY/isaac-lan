@@ -55,7 +55,8 @@ struct Session::Impl {
     Clock::time_point joinAt, connectUntil;
     static constexpr auto joinTimeout = std::chrono::seconds(10);
     static constexpr auto addressTimeout = std::chrono::seconds(2);
-    bool modMismatch = false, lobbyDirty = false, choicesRequired = false;
+    ModStatus modAdvisory;
+    bool lobbyDirty = false, choicesRequired = false;
     std::array<std::string, maxPlayers> identities;
     LobbyAccess localAccess;
     std::array<LobbyAccess, maxPlayers> access;
@@ -326,14 +327,27 @@ struct Session::Impl {
         broadcast(info);
     }
     void updateMods(bool force = false) {
-        const bool different = std::any_of(peers.begin(), peers.end(), [&](const auto& p) {
-            return p && p->accepted && (mods.empty() || p->mods.empty() || p->mods != mods);
-        });
-        if (!force && different == modMismatch)
+        ModStatus next;
+        std::string_view reference = mods;
+        for (unsigned i = 1; i < maxPlayers; ++i) {
+            const auto& peer = peers[i];
+            if (!peer || !peer->accepted)
+                continue;
+            if (mods.empty())
+                next.unchecked |= 1;
+            if (peer->mods.empty())
+                next.unchecked |= 1u << i;
+            else if (reference.empty())
+                reference = peer->mods;
+            else if (peer->mods != reference)
+                next.different |= 1u << i;
+        }
+        if (!force && next == modAdvisory)
             return;
-        modMismatch = different;
+        modAdvisory = next;
         Writer w(Message::modStatus);
-        w.u8(different);
+        w.u8(next.different);
+        w.u8(next.unchecked);
         broadcast(w);
     }
     bool rulesAvailable(const RunRules& rules, bool continuing = false) const {
@@ -803,10 +817,10 @@ struct Session::Impl {
         if (!p.accepted)
             throw std::runtime_error("Handshake required");
         if (type == Message::modStatus) {
-            const auto n = r.u8();
-            if (n > 1)
+            const ModStatus next{r.u8(), r.u8()};
+            if ((next.different & 1) || (next.different & next.unchecked))
                 throw std::runtime_error("Invalid Mod advisory");
-            modMismatch = n != 0;
+            modAdvisory = next;
             return;
         }
         if (type == Message::finish) {
@@ -2047,8 +2061,8 @@ unsigned Session::connectedMask() const {
 bool Session::isHost() const {
     return impl->hosting;
 }
-bool Session::modsDiffer() const {
-    return impl->modMismatch;
+ModStatus Session::modStatus() const {
+    return impl->modAdvisory;
 }
 const std::string& Session::error() const {
     return impl->failure;
