@@ -204,6 +204,9 @@ void compatibilityTargets() {
         require(items::revivalTransition(animation) ==
                     ((animation >= 5 && animation <= 10) || animation == 14),
                 "A revival remained hidden or another transition restored visibility");
+    require(items::genesisArrival(-12, 3) && !items::genesisArrival(-12, 0) &&
+                !items::genesisArrival(-12, 20) && !items::genesisArrival(84, 3),
+            "Genesis visibility recovery captured an unrelated teleport or a replica placement");
     require(items::blueRoomTransition(0, 0, -1) && items::blueRoomTransition(0, 1, 1) &&
                 !items::blueRoomTransition(0, 0, 1) && !items::blueRoomTransition(3, 0, 0),
             "Blue Key routing captured a teleport or cross-dimension transition");

@@ -424,6 +424,7 @@ local function advance(t)
             positions[tostring(genesisSlot)].index == -12,
             "Genesis holder never entered its room"
         )
+        assert(player(genesisSlot).Visible, "Genesis holder remained hidden after arrival")
         assert(#pedestals(genesisSlot) == 3, "Genesis did not offer three choices")
         if genesisCases[genesisCase][2] then
             assert(

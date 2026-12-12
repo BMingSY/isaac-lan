@@ -3093,6 +3093,13 @@ bool restoreLocations(const std::vector<SavedLocation>& saved) {
     return true;
 }
 namespace {
+void restoreArrivalVisibility(Address player) {
+    // Same exclusion as native RoomTransition::ChangeRoom.
+    constexpr unsigned remainHidden = 0x02000000u;
+    if (!(at<unsigned>(player, layout.entity.flagsHigh) & remainHidden))
+        at<bool>(player, layout.entity.visible) = true;
+}
+
 // Own the per-actor handoff until native entry and all arrival effects finish.
 // Native Maze resolution runs before prepare(), so loaded rooms are always
 // addressed by the final descriptor and never renamed after initialization.
@@ -3389,6 +3396,11 @@ struct RoomTransfer {
                                                                       false);
             }
         }
+        // Genesis hides the user before the native screen transition. Complete
+        // only that arrival, without granting a revival's damage cooldown.
+        if (!runtime::replica() && compat::items::genesisArrival(to->key.index, request.animation))
+            for (auto player : actors)
+                restoreArrivalVisibility(player);
         // The native minecart (animation 19) also disables controls. Only
         // its arriving actors receive the native completion; residents in
         // another room keep their own control and animation state.
@@ -3693,9 +3705,7 @@ void finishFrame() {
     for (auto slot : pendingArrivalRecovery)
         if (const auto head = participant(slot)) {
             for (auto player : controlledActors(head)) {
-                // Same visibility exclusion as native RoomTransition::ChangeRoom.
-                if (!(at<unsigned>(player, layout.entity.flagsHigh) & 0x02000000u))
-                    at<bool>(player, layout.entity.visible) = true;
+                restoreArrivalVisibility(player);
                 using Cooldown = void(__attribute__((thiscall))*)(void*, int);
                 engine<Cooldown>(bindings.entry.engineRoomsCooldown)(
                     reinterpret_cast<void*>(player), 90);

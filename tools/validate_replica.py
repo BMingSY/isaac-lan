@@ -43,6 +43,7 @@ CASES = {
     "peer-flash": ("state_peer_flash.lua", "peer native door viewport isolation"),
     "active-edges": ("state_active_edges.lua", "one physical active press"),
     "item-revive": ("state_item_revive.lua", "native Collar and Dead Cat resurrection"),
+    "genesis": ("state_genesis.lua", "Genesis after Death Certificate"),
     "hourglass": ("state_hourglass.lua", "native full team hourglass"),
     "weapon-charge": ("state_weapon_charge.lua", "guest native charged weapon"),
     "peer-intro": ("state_peer_intro.lua", "peer native intro isolation"),
@@ -155,7 +156,7 @@ def main():
                 ]
                 if case == "projection":
                     cmd += ["--installed", "--check-local-stats", "--watch-floor-hud"]
-                if case == "resume":
+                if case in ("resume", "genesis"):
                     cmd += ["--virtual-input"]
                 if case == "mod-ui":
                     cmd += ["--mod", str(a.goodtrip)]
