@@ -426,12 +426,14 @@ local function advance(t)
         )
         assert(player(genesisSlot).Visible, "Genesis holder remained hidden after arrival")
         assert(#pedestals(genesisSlot) == 3, "Genesis did not offer three choices")
-        if genesisCases[genesisCase][2] then
-            assert(
-                inventory(1 - genesisSlot) == genesisOtherInventory,
-                "Split-room Genesis changed the other player's inventory"
-            )
-        end
+        local otherSlot, split = 1 - genesisSlot, genesisCases[genesisCase][2]
+        local followed = positions[tostring(otherSlot)].index == -12
+        assert(followed == not split, "Genesis must only bring teammates in the same room")
+        assert(player(otherSlot).Visible, "Genesis left the teammate hidden")
+        assert(
+            inventory(otherSlot) == genesisOtherInventory,
+            "Genesis rerolled the teammate's items"
+        )
         report(
             "GENESIS entered case="
                 .. genesisCase

@@ -1497,8 +1497,24 @@ void transitionRequest(void* g, int index, int direction, int animation, void* p
     // Portal effects start their native Trapdoor animation after this call.
     // Transfer at the frame boundary and apply the arrival there, rather than
     // waiting for a TeleportUp animation which the effect will overwrite.
-    if (!queue(who, index, dimension, teleport ? -1 : enter, teleport, animation == 3, animation))
+    const auto previous = pending.size();
+    if (!queue(who, index, dimension, teleport ? -1 : enter, teleport, animation == 3, animation)) {
         logger("room_transition=REJECTED actor_unresolved");
+        return;
+    }
+    if (pending.size() != previous && compat::items::genesisArrival(index, animation)) {
+        // Start with the resolved owner. Followers get a room transition only,
+        // never a second active-item use or an inventory reset.
+        const auto owner = pending.back().player;
+        const auto source = location.at(owner);
+        for (const auto head : participants) {
+            const auto found = location.find(head);
+            if (head != owner && found != location.end() && found->second == source &&
+                (connectedMask & (1u << slotOf(head))))
+                if (!queue(head, index, dimension, -1, true, true, animation))
+                    logger("genesis_follower=REJECTED");
+        }
+    }
 }
 bool forwardingUpperTransition = false;
 Transition originalRoomTransitionStart = nullptr;

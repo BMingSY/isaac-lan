@@ -23,6 +23,9 @@ end
 local function checkArrival()
     local p = holder()
     assert(native.rooms_positions()["1"].index == genesisRoom, "Genesis room not reached")
+    local teammate = Isaac.GetPlayer(assert(native.rooms_heads()["0"]))
+    assert(native.rooms_positions()["0"].index == genesisRoom, "Genesis left a teammate behind")
+    assert(teammate.Visible and teammate:AreControlsEnabled(), "Teammate hidden or controls locked")
     assert(p.Visible and p:AreControlsEnabled(), "Genesis user hidden or controls locked")
     assert(p:GetActiveItem() == 0, "Genesis was not consumed")
 end
@@ -116,8 +119,8 @@ local function advance(t)
     elseif t == 420 then
         assert(native.rooms_positions()["1"].dimension == 0 and holder():GetActiveItem() == genesis)
     elseif t == 580 then
+        checkArrival()
         withHolder(function(p)
-            checkArrival()
             p:FireBomb(p.Position, Vector.Zero):SetExplosionCountdown(2)
         end)
     end
