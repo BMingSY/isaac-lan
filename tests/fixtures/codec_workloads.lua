@@ -1,122 +1,68 @@
--- Synthetic wire-shaped data isolates codec CPU cost from native gameplay.
-return function(root)
+-- Use the same fixed view shapes as the layer, combat and Mod state fixtures.
+return function(root, fixture)
+    fixture = fixture or dofile(root .. "/tests/fixtures/codec_view.lua")(root)
     local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
-    local codec = dofile(root .. "/src/bridge/sync/codec.lua")
     local fields = dofile(root .. "/src/bridge/sync/fields.lua")
-    local function sprite(index)
-        return {
-            "gfx/tears/tear.anm2",
-            "RegularTear",
-            index % 8,
-            "",
-            0,
-            false,
-            false,
-            0.0,
-            { 1.0, 1.0 },
-            { 0.0, 0.0 },
-            { 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0 },
-            string.rep("\0", 48),
-        }
-    end
-    local function entity(index, packed)
-        local value = {
-            index,
-            2,
-            0,
-            0,
-            1234 + index,
-            { 10.5 + index, 20.25 },
-            { 0.125, -0.125 },
-            { 1.0, 1.0, 3.5, true, false, 0.0, 1.0, 5.0, 0.0 },
-            { -0.1, 0.0, -30.0, 0.0, 1.0, 0 },
-            sprite(index),
-            0,
-            0,
-            0,
-            0,
-            { 0.0, 0.0 },
-            { 1.0, 1.0 },
-            { 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0 },
-            42,
-            0,
-            false,
-            false,
-            string.rep("\0", 16),
-            false,
-            false,
-            0,
-        }
-        if packed then
-            local E = fields.entity
-            value[E.nativeFields] = codec.encode({
-                value[E.common],
-                value[E.typed],
-                value[E.offset],
-                value[E.scale],
-                value[E.color],
-            })
-            for _, field in ipairs({ E.common, E.typed, E.offset, E.scale, E.color }) do
-                value[field] = false
-            end
-            value[E.sprite][fields.sprite.color] = false
-        end
-        return value
-    end
+    local types = dofile(root .. "/tests/fixtures/game_enums.lua").EntityType
+    local E, S = fields.entity, fields.sprite
     local result = {}
-    for _, load in ipairs({
-        { "baseline", 1, 0 },
-        { "inventory-300", 300, 0 },
-        { "inventory-500", 500, 0 },
-        { "tears-500", 1, 500 },
-        { "combined", 300, 500 },
-        { "packed-tears-500", 1, 500, true },
-        { "packed-combined", 300, 500, true },
-    }) do
-        local items, entities = {}, {}
-        for i = 1, load[2] do
-            items[i] = { i, 1 }
-        end
-        for i = 1, load[3] do
-            entities[i] = entity(i, load[4])
-        end
-        local inventory = { 0, items, { { 0, 0 } }, { 0, 0 } }
-        inventory[fields.inventory.resources] = { 0, 0, 0, 0, 0, 0, 0 }
-        inventory[fields.inventory.trinkets] = {}
-        for field = fields.inventory.cards, fields.inventory.smeltedTrinkets do
-            inventory[field] = false
-        end
-        local actor = { 0, 1, entity(10000), inventory, {}, false }
-        local room = { true, 42, entities, {}, "music", "layout", false, { 0.0, 0.0 }, "rails" }
-        local state = schema.pack({
-            tick = 42,
-            frame = 84,
-            stage = 1,
-            stageType = 0,
-            connected = 3,
-            locations = { { 0, 0, 84, 10.5, 20.25 }, { 1, 0, 84, 20.5, 20.25 } },
-            map = {},
-            actors = { actor },
-            slot = 1,
-            room = room,
-            sound = {},
-            progress = "progress",
-            epoch = 1,
-            presentation = "",
-            items = {},
-            curses = 0,
-            greed = {},
-            deals = { 0.0, 0.0 },
-            pills = string.rep("\0", 75),
-            glitched = "",
-        })
+    local function add(name, view, dense)
         result[#result + 1] = {
-            name = load[1],
-            value = state,
+            name = name,
+            value = schema.pack(view),
+            dense = dense,
             memo = function()
-                return { [actor] = false, [room] = false }
+                return { [view.actors[1]] = false, [view.room] = false }
             end,
         }
     end
+    local function tears(count, packed)
+        local rows = {}
+        for index = 1, count do
+            local row = fixture.entity(index)
+            rows[index] = packed and fixture.packFields(row) or row
+        end
+        return rows
+    end
+    add("baseline", fixture.view(1))
+    add("inventory-300", fixture.view(300))
+    add("inventory-500", fixture.view(500))
+    add("tears-500", fixture.view(1, tears(500)))
+    add("combined", fixture.view(300, tears(500)))
+    add("packed-tears-500", fixture.view(1, tears(500, true)))
+    add("packed-combined", fixture.view(300, tears(500, true)))
+
+    -- Deterministic mixed barrage, with both collidable enemy fire and player beams.
+    local rows = {}
+    local tearCount, projectileCount, beamCount = 500, 192, 64
+    local barrage = fixture.view(300, rows)
+    local owner = barrage.actors[1][fields.actor.entity][E.id]
+    for index = 1, tearCount + projectileCount + beamCount do
+        local row = fixture.entity(index)
+        local x, y = 64.0 + (index * 37) % 480, 96.0 + (index * 13) % 288
+        row[E.position], row[E.velocity] = { x, y }, { index % 9 - 4.0, index % 11 - 5.0 }
+        row[E.spawner] = owner
+        if index > tearCount + projectileCount then
+            local endX, endY = x + 80.0, y + 16.0
+            local line = string.pack(">I2ffff", 2, x, y, endX, endY)
+            row[E.type], row[E.frame] = types.ENTITY_LASER, false
+            row[E.typed] = { 11.0, 11.0, 11.0, 160.0, 3.0, 10, 82.0, false, false, 0.0, false }
+            row[E.laserPath] = string.pack(">BffffffI4", 255, x, y, endX, endY, 82.0, 1.0, 2)
+                .. line
+                .. line
+            row[E.laserEndPoint] = { endX, endY }
+            row[E.sprite][S.path], row[E.sprite][S.animation] =
+                "gfx/007.000_laser.anm2", "LargeLaser"
+        elseif index > tearCount then
+            row[E.type], row[E.frame], row[E.spawner] = types.ENTITY_PROJECTILE, false, 0
+            row[E.combat] = fields.combat.projectile
+            row[E.typed] = { -32.0, -1.0, 0.1, 1.0, 1.0, 1.0, 0.0, 0.0 }
+            row[E.sprite][S.path], row[E.sprite][S.animation] =
+                "gfx/009.000_projectile.anm2", "RegularTear"
+        end
+        -- Only tears in this mix use the native packed entity plan.
+        rows[index] = index <= tearCount and fixture.packFields(row) or row
+    end
+    add("late-combat", barrage, true)
     return result
 end

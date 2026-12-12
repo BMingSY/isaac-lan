@@ -69,6 +69,18 @@ jobs:
         run: |
           python tools/test.py --profile "$OFFLINE_PROFILE" --sanitizers \
             --jobs "$(nproc)" --build-dir build-core --report-dir test-runs/ci
+      - name: Check Release codec workloads and record timings
+        env:
+          ITERATIONS: ${{ github.event_name == 'pull_request' && 5 || 20 }}
+        run: |
+          cmake -S . -B build-codec -G Ninja -DISAAC_LAN_BUILD_ENGINE=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-codec --target isaac_lan_state_codec_runner
+          python tools/benchmark_state_codec.py --runner build-codec/isaac_lan_state_codec_runner \
+            --iterations "$ITERATIONS" --output test-runs/ci/codec \
+            --trend-file test-runs/ci/codec-trend.csv > test-runs/ci/codec.log || {
+              tail -20 test-runs/ci/codec.log
+              exit 1
+            }
       - name: Report compiler cache
         if: always()
         run: ccache --show-stats

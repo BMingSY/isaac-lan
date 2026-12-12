@@ -3,9 +3,13 @@ local native = assert(_IsaacLanCodec)
 local reference = dofile(root .. "/src/bridge/sync/codec.lua")
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
-local layers = dofile(root .. "/src/bridge/sync/layers.lua")(fields)
-local workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)
+local makeLayers = dofile(root .. "/src/bridge/sync/layers.lua")
+local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields)
+local layers, workloads, fixture
 if arg[3] then
+    -- Recorded player beams can be approximated for drawing. Retain the raw
+    -- geometry here so snapshots still require a byte-exact round trip.
+    layers = makeLayers(fields)
     local file = assert(io.open(arg[3], "rb"))
     local bytes = file:read("*a")
     file:close()
@@ -18,17 +22,18 @@ if arg[3] then
             end,
         },
     }
+else
+    layers = makeLayers(fields, assert(native.laser_project), assert(native.laser_expand))
+    fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
+    workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root, fixture)
 end
 local function transferWorkload(case, peers, splitRooms)
     local source = reference.decode(reference.encode(case.value))
     local view = schema.unpack(source, source[2])
-    if not arg[3] then
-        local template = reference.encode(view.actors[1])
-        for index = 1, peers + 1 do
-            local actor = reference.decode(template)
-            actor[fields.actor.index], actor[fields.actor.controller] = index - 1, index
-            actor[fields.actor.entity][fields.entity.id] = 10000 + index
-            view.actors[index] = actor
+    if fixture then
+        local items = view.actors[1][fields.actor.inventory][fields.inventory.items]
+        for slot = 1, peers do
+            view.actors[slot + 1] = fixture.actor(slot, #items)
         end
     end
     view.connected, view.locations = (1 << (peers + 1)) - 1, {}
@@ -48,11 +53,17 @@ local function transferWorkload(case, peers, splitRooms)
         views[slot] = projection
         local realtime, stable = layers.split(projection)
         local dynamic, dependency =
-            reference.encode(schema.pack(realtime)), reference.encode(stable)
+            frame.encode(realtime, schema, reference.encode), reference.encode(stable)
+        local packed = reference.encode(schema.pack(realtime))
+        if case.dense then
+            assert(dynamic ~= packed, "Missing dense combat frame")
+        end
+        local decoded = frame.decode(dynamic, schema, native.state_decode_view)
+        assert(reference.encode(decoded) == packed, "Native view changed real-time fields")
         expected[slot] = { realtime = dynamic, stable = dependency }
         size = size + #dynamic + #dependency
         local restored = layers.join(
-            schema.unpack(reference.decode(dynamic), view.tick),
+            schema.unpack(frame.decode(dynamic, schema, reference.decode), view.tick),
             reference.decode(dependency)
         )
         assert(reference.encode(schema.pack(restored)) == reference.encode(schema.pack(projection)))
@@ -60,7 +71,7 @@ local function transferWorkload(case, peers, splitRooms)
     return {
         bytes = size,
         run = function(encode, verify)
-            local memo = { [view.map] = false, [view.locations] = false }
+            local memo, projections = { [view.map] = false, [view.locations] = false }, {}
             for slot, projection in ipairs(views) do
                 for _, actor in ipairs(projection.actors) do
                     if memo[actor] == nil then
@@ -70,9 +81,9 @@ local function transferWorkload(case, peers, splitRooms)
                 if memo[projection.room] == nil then
                     memo[projection.room] = false
                 end
-                local realtime, stable = layers.split(projection, memo)
+                local realtime, stable = layers.split(projection, memo, projections)
                 local dynamic, dependency =
-                    encode(schema.pack(realtime), memo), encode(stable, memo)
+                    frame.encode(realtime, schema, encode, memo), encode(stable, memo)
                 if verify then
                     assert(
                         dynamic == expected[slot].realtime and dependency == expected[slot].stable,

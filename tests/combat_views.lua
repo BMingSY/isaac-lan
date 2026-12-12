@@ -3,10 +3,10 @@ local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields)
 local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
-local workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root)
-local view = schema.unpack(workloads[1].value, 42)
+local fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
+local view = fixture.view()
 local E, R, A, S = fields.entity, fields.room, fields.actor, fields.sprite
-local sample = codec.encode(view.actors[1][A.entity])
+local sample = codec.encode(fixture.entity(1))
 for _, count in ipairs({ 0, 63, 64, 100 }) do
     local rows = {}
     for i = 1, count do
