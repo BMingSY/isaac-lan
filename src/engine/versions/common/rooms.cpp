@@ -1497,24 +1497,8 @@ void transitionRequest(void* g, int index, int direction, int animation, void* p
     // Portal effects start their native Trapdoor animation after this call.
     // Transfer at the frame boundary and apply the arrival there, rather than
     // waiting for a TeleportUp animation which the effect will overwrite.
-    const auto previous = pending.size();
-    if (!queue(who, index, dimension, teleport ? -1 : enter, teleport, animation == 3, animation)) {
+    if (!queue(who, index, dimension, teleport ? -1 : enter, teleport, animation == 3, animation))
         logger("room_transition=REJECTED actor_unresolved");
-        return;
-    }
-    if (pending.size() != previous && compat::items::genesisArrival(index, animation)) {
-        // Start with the resolved owner. Followers get a room transition only,
-        // never a second active-item use or an inventory reset.
-        const auto owner = pending.back().player;
-        const auto source = location.at(owner);
-        for (const auto head : participants) {
-            const auto found = location.find(head);
-            if (head != owner && found != location.end() && found->second == source &&
-                (connectedMask & (1u << slotOf(head))))
-                if (!queue(head, index, dimension, -1, true, true, animation))
-                    logger("genesis_follower=REJECTED");
-        }
-    }
 }
 bool forwardingUpperTransition = false;
 Transition originalRoomTransitionStart = nullptr;
@@ -3478,6 +3462,37 @@ struct RoomTransfer {
                " y=" + std::to_string(at<float>(request.player, layout.entity.positionY)));
     }
 };
+
+bool waitingForDeparture(const Request& request) {
+    // TeleportOut holds the extra-animation flag until ChangeRoom. Wait for
+    // the last frame, then let TeleportIn replace the departure animation.
+    using Finished = bool(__attribute__((thiscall))*)(void*, const char*);
+    return request.teleport && request.animateDeparture &&
+           at<bool>(request.player, layout.player.extraAnimationActive) &&
+           !engine<Finished>(bindings.entry.spriteIsFinished)(
+               reinterpret_cast<void*>(request.player + layout.entity.sprite), "");
+}
+
+void gatherGenesisParty() {
+    const auto use = std::find_if(pending.begin(), pending.end(), [](const Request& request) {
+        return compat::items::genesisArrival(request.destination.index, request.animation);
+    });
+    if (use == pending.end() || !findRoom(use->player) || waitingForDeparture(*use))
+        return;
+    // Outside Player::Update the full roster is available. Enter once with
+    // the user first, then bring every online seat to that same descriptor.
+    // The team teleport supersedes any queued door crossings this frame.
+    const auto holder = *use;
+    pending.assign(1, holder);
+    pending.front().routing = RoomRouting::resolved;
+    for (const auto head : participants) {
+        if (head == holder.player || !(connectedMask & (1u << slotOf(head))))
+            continue;
+        if (!queue(head, holder.destination.index, holder.destination.dimension, -1, true, false,
+                   holder.animation, std::nullopt, RoomRouting::resolved))
+            logger("genesis_follower=REJECTED");
+    }
+}
 } // namespace
 void finishFrame() {
     if (scopes.depth())
@@ -3678,20 +3693,15 @@ void finishFrame() {
             beginTeamTransition();
         return;
     }
+    if (!runtime::replica())
+        gatherGenesisParty();
     auto requests = std::move(pending);
     pending.clear();
     for (const auto& request : requests) {
         Room* from = findRoom(request.player);
         if (!from || from->key == request.destination)
             continue;
-        using Finished = bool(__attribute__((thiscall))*)(void*, const char*);
-        // TeleportOut holds the extra-animation flag until ChangeRoom. Waiting
-        // for that flag to clear deadlocks the transition; wait for the native
-        // sprite's last frame, then replace it with TeleportIn on arrival.
-        if (request.teleport && request.animateDeparture &&
-            at<bool>(request.player, layout.player.extraAnimationActive) &&
-            !engine<Finished>(bindings.entry.spriteIsFinished)(
-                reinterpret_cast<void*>(request.player + layout.entity.sprite), "")) {
+        if (waitingForDeparture(request)) {
             pending.push_back(request);
             continue;
         }
