@@ -8,12 +8,15 @@ local renders, linked, chosen, sent, finished = 0, false, false, false, false
 local certificate, genesis =
     CollectibleType.COLLECTIBLE_DEATH_CERTIFICATE, CollectibleType.COLLECTIBLE_GENESIS
 local annex, optionGroup, genesisRoom = 2, 1, -12
-local target, health
+local target, health, teammateCount
 local function report(text)
     Isaac.DebugString("LAN_NETWORK " .. text)
 end
 local function holder()
     return Isaac.GetPlayer(assert(native.rooms_heads()["1"]))
+end
+local function teammate()
+    return Isaac.GetPlayer(assert(native.rooms_heads()["0"]))
 end
 local function withHolder(fn)
     assert(native.rooms_with_player(1, function()
@@ -23,6 +26,11 @@ end
 local function checkArrival()
     local p = holder()
     assert(native.rooms_positions()["1"].index == genesisRoom, "Genesis room not reached")
+    assert(native.rooms_positions()["0"].index == genesisRoom, "Genesis left a teammate behind")
+    assert(
+        teammate().Visible and teammate():AreControlsEnabled(),
+        "Teammate hidden or controls locked"
+    )
     assert(p.Visible and p:AreControlsEnabled(), "Genesis user hidden or controls locked")
     assert(p:GetActiveItem() == 0, "Genesis was not consumed")
 end
@@ -56,12 +64,25 @@ function _IsaacLanFrame()
         if not health and t >= 530 then
             checkArrival()
             health = holder():GetHearts()
+            teammateCount = teammate():GetCollectibleCount()
+            assert(
+                teammate():HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION),
+                "Genesis reset the teammate's items"
+            )
+            assert(
+                not holder():HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION),
+                "Genesis did not reset its user's items"
+            )
         end
         local press = (t >= 135 and t < 145) or (t >= 430 and t < 440)
         native.test_gamepad(0, not host and press and 255 or 0)
         if t >= 665 and not finished then
             checkArrival()
             assert(holder():GetHearts() < health, "Genesis user did not receive explosion damage")
+            assert(
+                teammate():GetCollectibleCount() > teammateCount,
+                "P1 could not take a Genesis choice from P2"
+            )
             finished = true
             report("PASS Genesis after Death Certificate")
         end
@@ -115,11 +136,31 @@ local function advance(t)
         end)
     elseif t == 420 then
         assert(native.rooms_positions()["1"].dimension == 0 and holder():GetActiveItem() == genesis)
+        assert(native.rooms_with_player(0, function()
+            teammate():AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, false)
+        end, 1))
     elseif t == 580 then
+        checkArrival()
         withHolder(function(p)
-            checkArrival()
             p:FireBomb(p.Position, Vector.Zero):SetExplosionCountdown(2)
         end)
+    elseif t == 610 then
+        -- A regular collision by P1 must still consume one of P2's choices.
+        assert(native.rooms_with_player(0, function()
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                if
+                    e.Type == EntityType.ENTITY_PICKUP
+                    and e.Variant == PickupVariant.PICKUP_COLLECTIBLE
+                    and e.SubType > 0
+                then
+                    local p = teammate()
+                    p.Position, p.Velocity = e.Position, Vector.Zero
+                    report("GENESIS teammate selecting item=" .. e.SubType)
+                    return
+                end
+            end
+            error("Missing Genesis choice")
+        end, 1))
     end
 end
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)

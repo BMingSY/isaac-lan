@@ -15,9 +15,15 @@ local linked, chosen, renders, round = false, false, 0, 1
 local step, stepAt, origin, other = "prepare", 0
 local completed, savedDefinitions = false, nil
 local savedInventories, generatedStage
+local genesisRoom = -12
 local genesisSlot, genesisPicks, previousCount = 1, 0, 0
 local genesisCase = 1
-local genesisCases = { { 1, true }, { 0, false }, { 0, true }, { 1, false } }
+local genesisCases = {
+    { holder = 1, split = true, share = true },
+    { holder = 0, split = false },
+    { holder = 0, split = true },
+    { holder = 1, split = false },
+}
 local retryObserved = false
 local genesisOtherInventory
 local pickedGenerated, pickedTargets = {}, {}
@@ -206,6 +212,9 @@ local function setupGenesis(slot, tick)
     if not player(slot):AreControlsEnabled() or not player(slot):IsExtraAnimationFinished() then
         return
     end
+    local positions = native.rooms_positions()
+    local split = positions["0"].index ~= positions["1"].index
+    assert(split == genesisCases[genesisCase].split, "Wrong starting rooms for Genesis")
     genesisSlot, genesisPicks = slot, 0
     actor(slot, function(p)
         for _, id in ipairs({ 1, 25, 33 }) do
@@ -417,21 +426,35 @@ local function advance(t)
         clean(1)
         mark("genesis-prepare", t)
     elseif step == "genesis-prepare" and t - stepAt >= 60 then
-        setupGenesis(1, t)
+        setupGenesis(genesisCases[genesisCase].holder, t)
     elseif step == "genesis-enter" and t - stepAt >= 150 then
         local positions = native.rooms_positions()
         assert(
-            positions[tostring(genesisSlot)].index == -12,
+            positions[tostring(genesisSlot)].index == genesisRoom,
             "Genesis holder never entered its room"
         )
         assert(player(genesisSlot).Visible, "Genesis holder remained hidden after arrival")
-        assert(#pedestals(genesisSlot) == 3, "Genesis did not offer three choices")
-        if genesisCases[genesisCase][2] then
-            assert(
-                inventory(1 - genesisSlot) == genesisOtherInventory,
-                "Split-room Genesis changed the other player's inventory"
-            )
-        end
+        local choices = pedestals(genesisSlot)
+        assert(#choices == 3, "Genesis did not offer three choices")
+        assert(
+            not player(genesisSlot):HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION),
+            "Genesis did not reset the user's items"
+        )
+        local otherSlot = 1 - genesisSlot
+        local teammate = positions[tostring(otherSlot)]
+        assert(
+            teammate.index == genesisRoom
+                and teammate.dimension == positions[tostring(genesisSlot)].dimension,
+            "Genesis left an online teammate in a different room"
+        )
+        assert(
+            player(otherSlot).Visible and player(otherSlot):AreControlsEnabled(),
+            "Genesis left the teammate hidden or locked"
+        )
+        assert(
+            inventory(otherSlot) == genesisOtherInventory,
+            "Genesis rerolled the teammate's items"
+        )
         report(
             "GENESIS entered case="
                 .. genesisCase
@@ -445,6 +468,22 @@ local function advance(t)
                 .. inventory(1)
         )
         previousCount = player(genesisSlot):GetCollectibleCount()
+        if genesisCases[genesisCase].share then
+            actor(otherSlot, function(p)
+                p.Position, p.Velocity = choices[1].Position, Vector.Zero
+            end)
+            mark("genesis-share", t)
+        else
+            mark("genesis-choose", t)
+        end
+    elseif step == "genesis-share" and t - stepAt >= 30 then
+        local peer = 1 - genesisSlot
+        assert(inventory(peer) ~= genesisOtherInventory, "Teammate missed the shared choice")
+        actor(peer, function(p, room)
+            p.Position, p.Velocity = room:GetCenterPos() + Vector(0, 90), Vector.Zero
+        end)
+        assert(#pedestals(genesisSlot) == 3, "Shared choice stopped Genesis rerolls")
+        report("GENESIS shared by slot=" .. peer .. " items=" .. inventory(peer))
         mark("genesis-choose", t)
     elseif step == "genesis-choose" and t % 30 == 0 then
         local choices = pedestals(genesisSlot)
@@ -490,14 +529,18 @@ local function advance(t)
             end)
         end
     elseif step == "genesis-exit" and t - stepAt >= 120 then
-        assert(native.rooms_positions()[tostring(genesisSlot)].index ~= -12, "Genesis exit stalled")
+        local positions = native.rooms_positions()
+        assert(
+            positions["0"].index ~= genesisRoom and positions["1"].index ~= genesisRoom,
+            "Genesis exit stranded a player"
+        )
         assert(native.rooms_connected() == 3 and not player(0):IsDead() and not player(1):IsDead())
         report("GENESIS exit holder=" .. genesisSlot .. " stage=" .. Game():GetLevel():GetStage())
         genesisCase = genesisCase + 1
         if genesisCase <= #genesisCases then
             local at = native.rooms_positions()["0"]
             local destination = at.index
-            if genesisCases[genesisCase][2] then
+            if genesisCases[genesisCase].split then
                 destination = separateRoom(at.index)
             end
             local guest = native.rooms_positions()["1"]
@@ -521,7 +564,7 @@ local function advance(t)
     elseif step == "genesis-next-prepare" and t - stepAt >= 60 then
         clean(0)
         clean(1)
-        setupGenesis(genesisCases[genesisCase][1], t)
+        setupGenesis(genesisCases[genesisCase].holder, t)
     elseif step == "tm-generate" and t - stepAt >= 60 then
         for slot = 0, 1 do
             actor(slot, function(_, room)

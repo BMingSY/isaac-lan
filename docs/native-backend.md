@@ -120,7 +120,7 @@ Lua 绘制组件按权威实体 ID 维护实际绳索记录，以 `EntityPtr` �
 
 妈手抓取的原生转场调用点为 RVA `0x13afb2`，以空玩家参数请求起始房间的淡入淡出，调用字节受启动签名校验。后端识别该调用上下文，交由[抓取转场策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/enemies/room_transitions.h)验证目的地和参数，只排队源房间内已连接的参与者及其受控身体。安全边界完成迁移后按原生 `RoomTransition::ChangeRoom` 的排除标志恢复可见性并提供到达保护；目的地已加载或就是当前房间时同样完成恢复。恢复请求随会话清理，不改变其他房间的玩家状态。
 
-创世记进入特殊房间（房间索引 -12、传送动画 3）时，[道具策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)匹配到达事件。[共享调度](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在主机完成传送后只恢复本次迁移角色的可见性，保留原生隐藏标志的例外，不改伤害冷却或对象所有权。客机读取同步后的可见性。
+创世记进入特殊房间（房间索引 -12、传送动画 3）时，[道具策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)匹配到达事件。[共享调度](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在主机等待使用者的离场动画结束，由使用者先进入，再将所有在线队友传送到相同的房间和维度。队友只执行房间迁移，不重复使用道具。到达后只恢复本次迁移角色的可见性，保留原生隐藏标志的例外，不改伤害冷却或对象所有权。客机读取同步后的可见性。
 
 Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端在房间屏障有效期间持续向尚未完成的观看者发送事件，完成确认按观看者清除；离房、断开和屏障超时结束等待。客机在本机视图匹配后播放并记录序号，房间尚未就绪时保留重试机会。载荷沿用八个大端 `u32` 字段，起始 tick 仅记录事件时间，不作为早于屏障的独立过期条件；无需重建房间或重新连接。
 

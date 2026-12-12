@@ -50,7 +50,7 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 上层转场 `0x2d07d0` 与底层 `RoomTransition::Start` `0x3e9650` 均使用 thiscall、五个栈参数和二十字节清栈；后者以 RoomTransition 为接收对象。原版 Mom's Hand、Dogma 和死亡证明直接调用底层入口，仍须提交到房间调度；上层原函数转入底层时不重复拦截。迷宫等目的地解析继续由 `Level::ChangeRoom` 执行。
 
-创世记进入特殊房间（房间索引 -12、传送动画 3）时，[道具策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)匹配到达事件。[共享调度](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在主机完成传送后只恢复本次迁移角色的可见性，保留原生隐藏标志的例外，不改伤害冷却或对象所有权。客机读取同步后的可见性。
+创世记进入特殊房间（房间索引 -12、传送动画 3）时，[道具策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)匹配到达事件。[共享调度](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在主机等待使用者的离场动画结束，由使用者先进入，再将所有在线队友传送到相同的房间和维度。队友只执行房间迁移，不重复使用道具。到达后只恢复本次迁移角色的可见性，保留原生隐藏标志的例外，不改伤害冷却或对象所有权。客机读取同步后的可见性。
 
 原版 `PlayerManager::NewRoom` 内联分派跟班 Variant 203／221，分别调用 `0x21f500/0x21f790`，均为无栈参数的 thiscall；其他跟班不调用这些方法。到达后的通用状态清理由 `Familiar::ResetRoomState`（`0x20b140`）执行。Dogma 过场使用 `0x4b3800`，stdcall 接收编号 25、cleanup=false，清栈八字节。
 
