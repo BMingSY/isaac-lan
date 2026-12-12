@@ -17,7 +17,11 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 64;
+constexpr std::uint16_t protocolVersion = 65;
+struct ModStatus {
+    std::uint8_t different = 0, unchecked = 0;
+    bool operator==(const ModStatus&) const = default;
+};
 using party::maxPlayers;
 constexpr std::size_t actionCount = 16;
 constexpr std::uint16_t maxInputValue = 65535;

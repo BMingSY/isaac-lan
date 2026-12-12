@@ -13,6 +13,28 @@ return function(Phase, Command, endpoint, characters, text)
     local function idle(phase)
         return phase == Phase.idle or phase == Phase.failed or phase == Phase.closed
     end
+    local function modAdvisory(status)
+        local different, unchecked = status.modDifferentSlots or 0, status.modUncheckedSlots or 0
+        if different == 0 and unchecked == 0 then
+            return ""
+        end
+        if different ~= 0 and unchecked & 1 ~= 0 then
+            return text("队友之间的 Mod 不一致")
+        end
+        local mask = different ~= 0 and different or unchecked
+        local players = {}
+        for i = 0, status.players - 1 do
+            if mask & (1 << i) ~= 0 then
+                players[#players + 1] = "P" .. (i + 1)
+            end
+        end
+        if #players == 0 then
+            return ""
+        end
+        local names = table.concat(players, text("、"))
+        return different ~= 0 and text("%s 的 Mod 与房主不同", names)
+            or text("无法核对 %s 的 Mod", names)
+    end
     local function compatibilityError(status)
         local failure = status.compatibilityError
         if status.phase ~= Phase.failed or not failure then
@@ -575,5 +597,6 @@ return function(Phase, Command, endpoint, characters, text)
         idle = idle,
         back = back,
         compatibilityError = compatibilityError,
+        modAdvisory = modAdvisory,
     }
 end
