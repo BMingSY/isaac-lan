@@ -495,8 +495,15 @@ return function(Phase, Command, endpoint, characters, text)
                         row(text("继续上次联机"), function()
                             if command("resume") then
                                 deps.hide()
+                            else
+                                ui.resumeError, ui.errorText = ui.errorText, ""
                             end
                         end, allReady and count == status.savedPlayers)
+                        rows[#rows].resume = true
+                    end
+                    if count ~= status.savedPlayers then
+                        rows[#rows].disabledReason =
+                            text("上次联机需要 %d 名玩家", status.savedPlayers)
                     end
                 end
             end

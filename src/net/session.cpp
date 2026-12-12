@@ -1597,41 +1597,46 @@ void Session::finish() {
 void Session::abort(const std::string& reason) {
     impl->fail(reason);
 }
-bool Session::start(const Start& settings, const std::optional<PlayerRoster>& savedRoster) {
+Session::StartResult Session::tryStart(const Start& settings,
+                                       const std::optional<PlayerRoster>& savedRoster) {
     if (!impl->hosting || impl->state != Phase::lobby || impl->playerCount < 2 ||
         settings.seed.size() != 8 || settings.difficulty > 3 ||
         settings.snapshot.size() > maxSnapshotSize || settings.rules != impl->runRules ||
         !impl->rulesAvailable(settings.rules, !settings.snapshot.empty()))
-        return false;
+        return StartResult::unavailable;
     for (unsigned i = 1; i < maxPlayers; ++i)
         if ((i < impl->playerCount && (!impl->peers[i] || !impl->peers[i]->accepted)) ||
             (i >= impl->playerCount && impl->peers[i]))
-            return false;
+            return StartResult::unavailable;
     if (impl->choicesRequired)
         for (unsigned i = 0; i < impl->playerCount; ++i)
             if (!impl->choices[i].ready ||
                 (settings.snapshot.empty() && !impl->choices[i].accepts(settings.characters[i])))
-                return false;
+                return StartResult::unavailable;
     if ((settings.rules.difficulty != 255 && settings.difficulty != settings.rules.difficulty))
-        return false;
-    if (savedRoster && (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount) ||
-                        savedRoster->source != (impl->route ? IdentitySource::steamAccount
-                                                            : IdentitySource::localFile) ||
-                        savedRoster->players.front() != impl->identities[0]))
-        return false;
+        return StartResult::unavailable;
+    if (savedRoster) {
+        if (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount))
+            return StartResult::unavailable;
+        const auto steam = savedRoster->source == IdentitySource::steamAccount;
+        if (steam != static_cast<bool>(impl->route))
+            return steam ? StartResult::steamRequired : StartResult::directRequired;
+        if (savedRoster->players.front() != impl->identities[0])
+            return StartResult::originalHost;
+    }
     for (unsigned i = 0; i < impl->playerCount; ++i) {
         auto seat = i;
         if (savedRoster) {
             const auto found = std::ranges::find(savedRoster->players, impl->identities[i]);
             if (found == savedRoster->players.end())
-                return false;
+                return StartResult::originalParty;
             seat = static_cast<unsigned>(found - savedRoster->players.begin());
         }
         if (!impl->access[i].allowsCharacter(settings.characters[seat],
                                              !settings.snapshot.empty()) ||
             (settings.rules.character != 65535 &&
              settings.characters[seat] != settings.rules.character))
-            return false;
+            return StartResult::characterUnavailable;
     }
     auto runId = newPlayerIdentity();
     // All identities, readiness and saved characters matched before moving any peer.
@@ -1669,7 +1674,7 @@ bool Session::start(const Start& settings, const std::optional<PlayerRoster>& sa
     }
     impl->state = Phase::running;
     impl->progress = Clock::now();
-    return true;
+    return StartResult::started;
 }
 bool Session::restart(const Start& settings) {
     if (!impl->hosting || impl->state != Phase::running || !impl->localReady ||

@@ -896,6 +896,7 @@ void resumeByIdentity(bool steam) {
         return std::ranges::all_of(std::span(host.choices()).first(count),
                                    [](const auto& c) { return c.ready; });
     });
+    using Result = Session::StartResult;
     const auto initial = host.playerRoster();
     Start settings;
     settings.seed = "YV039KQF";
@@ -904,17 +905,22 @@ void resumeByIdentity(bool steam) {
     settings.progress.emplace().earned.achievements[7] = 1u << 2;
     auto different = saved;
     different.players[2] = accountIdentity(250);
-    require(!host.start(settings, different), "Outsider could claim a saved character");
+    require(host.tryStart(settings, different) == Result::originalParty,
+            "Outsider could claim a saved character");
     different = saved;
     std::swap(different.players[0], different.players[1]);
-    require(!host.start(settings, different), "Another host could claim the saved game");
+    require(host.tryStart(settings, different) == Result::originalHost,
+            "Another host could claim the saved game");
     different = saved;
     different.source = steam ? IdentitySource::localFile : IdentitySource::steamAccount;
-    require(!host.start(settings, different), "Another transport could claim the saved game");
+    require(host.tryStart(settings, different) ==
+                (steam ? Result::directRequired : Result::steamRequired),
+            "Another transport could claim the saved game");
     auto unavailable = settings;
     std::swap(unavailable.characters[2], unavailable.characters[3]);
-    require(!host.start(unavailable, saved) && host.phase() == Phase::lobby &&
-                host.playerRoster() == initial && players[3].slot() == 1,
+    require(host.tryStart(unavailable, saved) == Result::characterUnavailable &&
+                host.phase() == Phase::lobby && host.playerRoster() == initial &&
+                players[3].slot() == 1,
             "Refused resume changed the lobby seats");
     require(host.start(settings, saved), "Original party could not resume");
     until([&] {

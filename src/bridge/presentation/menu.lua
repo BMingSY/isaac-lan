@@ -62,6 +62,7 @@ function _IsaacLanMenuOpen(returning, transport)
         end
     end
     ui.selection, ui.editing = 1, nil
+    ui.resumeError, ui.disabledReason = nil, nil
     ui.ruleReturn, ui.listScroll, ui.modFocus = nil, nil, nil
     ui.autoReturn, ui.autoScroll = nil, nil
     _IsaacLan.menu_text_end()
@@ -499,7 +500,15 @@ function _IsaacLanMenuRender(
             ui.selection = i
         end
         -- A mouse binding can also trigger menu confirmation in the same frame.
-        if clicked and hit(38 + shift, y - 2, 147, height) then
+        local pressed = clicked and hit(38 + shift, y - 2, 147, height)
+        local confirm = not clicked
+            and i == ui.selection
+            and not ui.editing
+            and (key == Key.enter or key == Key.space)
+        if item.disabledReason and not activated and (pressed or confirm) then
+            ui.selection, ui.disabledReason, activated = i, item.disabledReason, true
+            ui.errorText = ""
+        elseif pressed then
             ui.selection = i
             if item.enabled and not activated then
                 activated = true
@@ -518,7 +527,7 @@ function _IsaacLanMenuRender(
             and item.enabled
             and not activated
         then
-            if key == Key.enter or key == Key.space then
+            if confirm then
                 activated = true
                 item.action()
             elseif item.change and (key == Key.left or key == Key.right) then
@@ -663,8 +672,17 @@ function _IsaacLanMenuRender(
             end
         end
     end
+    local selected = rows[ui.selection]
+    if not selected or not selected.resume or not selected.enabled then
+        ui.resumeError = nil
+    end
+    if not selected or ui.disabledReason ~= selected.disabledReason then
+        ui.disabledReason = nil
+    end
     local errorText = status.saveError and status.saveError ~= "" and status.saveError
         or (ui.errorText ~= "" and ui.errorText)
+        or ui.disabledReason
+        or ui.resumeError
         or status.steamError
         or (status.steamBusy and message("正在连接 Steam…"))
         or networkError
@@ -672,7 +690,6 @@ function _IsaacLanMenuRender(
         and ui.errorText == ""
         and model.compatibilityError(status)
     local messageColor = red
-    local selected = rows[ui.selection]
     if errorText == "" and ui.page == "challenges" and selected and selected.unlockHint then
         errorText = message(selected.unlockHint)
     end

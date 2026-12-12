@@ -1912,8 +1912,32 @@ int resumeSession(lua_State* L) {
         lua.pushString(L, "archive");
         return 2;
     }
-    lua.pushBoolean(L, session->start(settings, saved->roster));
-    return 1;
+    using Result = lan::Session::StartResult;
+    const auto result = session->tryStart(settings, saved->roster);
+    lua.pushBoolean(L, result == Result::started);
+    switch (result) {
+    case Result::started:
+        return 1;
+    case Result::originalHost:
+        lua.pushString(L, "host");
+        break;
+    case Result::originalParty:
+        lua.pushString(L, "party");
+        break;
+    case Result::steamRequired:
+        lua.pushString(L, "steam");
+        break;
+    case Result::directRequired:
+        lua.pushString(L, "direct");
+        break;
+    case Result::characterUnavailable:
+        lua.pushString(L, "character");
+        break;
+    case Result::unavailable:
+        lua.pushString(L, "unavailable");
+        break;
+    }
+    return 2;
 }
 int restoreRooms(lua_State* L) {
     if (!saves.resumingArchive) {
