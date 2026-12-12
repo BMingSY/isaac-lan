@@ -9,7 +9,11 @@ import subprocess
 import time
 
 from testing.gameplay import build
-from testing.input_response import measure as response_measure, passed as response_passed
+from testing.input_response import (
+    measure as response_measure,
+    passed as response_passed,
+    response_profile,
+)
 from check_local_movement import measure as movement_measure
 from check_state_motion import measure as motion_measure
 from check_mirror_camera import check as camera_measure
@@ -42,6 +46,11 @@ def main():
     parser.add_argument("--cases", nargs="+", choices=CASES, default=CASES)
     parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
     parser.add_argument("--record-view", action="store_true")
+    parser.add_argument(
+        "--weak-network",
+        action="store_true",
+        help="Use the weak UDP fixture's delay, jitter, loss and duplication, without stalls or rate limits",
+    )
     args = parser.parse_args()
     labs = validate_owned_labs(
         [args.host.resolve(), args.client.resolve()], args.output.resolve(), count=None
@@ -52,9 +61,10 @@ def main():
     script, relay = output / "suite.lua", output / "relay.json"
     phases = build(script, args.cases)
     switch_delay = "input-response" in args.cases
-    relay.write_text(
-        json.dumps({"downstream_bytes_per_second": 0, "delay_ms": 0 if switch_delay else 10})
-    )
+    profile = response_profile(args.weak_network)
+    delay = profile["delay_ms"]
+    relay.write_text(json.dumps({"delay_ms": 0} if switch_delay else profile))
+    request = f"RESPONSE_DELAY requested_one_way_ms={delay}"
     # The fixture requests a delay change; the runner atomically replaces the
     # relay control file. No game writes or partially read JSON are involved.
     delay_tick = next(
@@ -66,7 +76,7 @@ function _IsaacLanFrame()
     local status = responseFrame()
     if host and status.verified >= {delay_tick} and not responseDelayChanged then
         responseDelayChanged = true
-        Isaac.DebugString("LAN_NETWORK RESPONSE_DELAY requested_one_way_ms=10")
+        Isaac.DebugString("LAN_NETWORK {request}")
     end
     return status
 end
@@ -89,7 +99,7 @@ end
         "--client-input-hz",
         str(args.client_input_hz),
         "--latency-ms",
-        "10",
+        str(delay),
         "--relay-control",
         str(relay),
         "--menu-port",
@@ -108,6 +118,7 @@ end
     }
     process = None
     try:
+        (output / "backup.json").write_text(json.dumps(protected.report(), indent=2) + "\n")
         with (output / "engine.log").open("w") as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
             changed = False
@@ -117,20 +128,22 @@ end
                     switch_delay
                     and not changed
                     and path.exists()
-                    and "RESPONSE_DELAY requested_one_way_ms=10" in path.read_text(errors="replace")
+                    and request in path.read_text(errors="replace")
                 ):
                     temporary = relay.with_suffix(".tmp")
-                    temporary.write_text(
-                        json.dumps({"downstream_bytes_per_second": 0, "delay_ms": 10})
-                    )
+                    temporary.write_text(json.dumps(profile))
                     temporary.replace(relay)
                     changed = True
                 time.sleep(0.2)
             report["returncode"] = process.returncode
             report["delay_changed"] = changed
         engine = json.loads((output / "engine/result.json").read_text())
-        assert not switch_delay or changed, "Low-latency phase was not reached"
+        actual = report["relay_profile"] = engine.get("relay_profile", {})
+        assert not switch_delay or changed, "Network profile switch was not reached"
         assert engine["pass"], engine.get("error", "Native response suite failed")
+        assert all(actual.get(key) == value for key, value in profile.items()), actual
+        if args.weak_network:
+            assert actual["dropped_datagrams"] and actual["duplicated_datagrams"], actual
         client = output / "engine/client"
         if "input-response" in args.cases:
             response = response_measure(client / "lan-test-digest-response.csv")
