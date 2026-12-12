@@ -2631,6 +2631,10 @@ bool finalCombat() {
     if (!enabled || !scopes.current() || runtime::replica())
         return false;
     const auto room = scopes.current()->pointer;
+    using IsClear = bool(__attribute__((thiscall))*)(void*);
+    // Native terminal bosses can leave bodies behind after reopening exits.
+    const bool roomCleared =
+        engine<IsClear>(bindings.entry.roomIsClear)(reinterpret_cast<void*>(room));
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
                                layout.entityList.effectArray}) {
         const auto list = room + layout.room.entities + offset;
@@ -2639,10 +2643,11 @@ bool finalCombat() {
             // Nighttime Home's TV spawns and immediately updates Dogma inside
             // its own update. Gather before that call, including debug damage,
             // so the original intro starts with the complete room roster.
-            if (compat::bosses::finalCombat(
-                    at<int>(game(), layout.game.stage), at<int>(game(), layout.game.stageType),
-                    at<unsigned>(entity, layout.entity.type),
-                    at<unsigned>(entity, layout.entity.variant), runtime::difficulty()))
+            if (compat::bosses::finalCombat(at<int>(game(), layout.game.stage),
+                                            at<int>(game(), layout.game.stageType),
+                                            at<unsigned>(entity, layout.entity.type),
+                                            at<unsigned>(entity, layout.entity.variant),
+                                            runtime::difficulty(), roomCleared))
                 return true;
         }
     }
@@ -3215,17 +3220,24 @@ struct RoomTransfer {
                 return at<unsigned>(entity, layout.entity.type) ==
                        compat::ids::entity::mothersShadow;
             };
+            const auto& lists = layout.entityList;
+            const auto hasShadow = [&](unsigned offset) {
+                const auto list = to->pointer + layout.room.entities + offset;
+                const std::span residents(at<const Address*>(list, lists.data),
+                                          at<unsigned>(list, lists.count));
+                return std::any_of(residents.begin(), residents.end(), shadow);
+            };
+            // The invulnerable pursuer can be absent from the enemy list.
+            bool residentShadow =
+                !created && (hasShadow(lists.firstArray) || hasShadow(lists.persistentArray) ||
+                             hasShadow(lists.renderArray));
             std::erase_if(companions, [&](Address entity) {
                 if (!shadow(entity))
                     return false;
-                const auto list = to->pointer + layout.room.entities + layout.entityList.enemyArray;
-                bool residentShadow = false;
-                if (!created) {
-                    const std::span residents(at<Address*>(list, layout.entityList.data),
-                                              at<unsigned>(list, layout.entityList.count));
-                    residentShadow = std::any_of(residents.begin(), residents.end(), shadow);
-                }
-                return !compat::routes::acceptsShadow(to->key.dimension, residentShadow);
+                if (!compat::routes::acceptsShadow(to->key.dimension, residentShadow))
+                    return true;
+                residentShadow = true;
+                return false;
             });
         }
         for (auto player : actors) {

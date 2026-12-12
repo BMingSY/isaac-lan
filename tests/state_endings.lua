@@ -55,6 +55,7 @@ local replicaWakeOrigin, replicaWakePrevious, replicaWakeDistance, replicaWakeMo
 local dreamFrames = {}
 local terminalWalking, terminalVerified, terminalWalkStart, terminalWalkAt = false, false, nil, nil
 local terminalWalk = {}
+local terminalDoor, terminalDoorChecked = nil, false
 local function checkHomeVisual(value)
     assert(native.home_scene_pose() == value[5], "Home scene state differs from authority")
     if value[6] then
@@ -380,6 +381,7 @@ local function fight(t)
     local boundedTears = campaign
         or victoryLapTest
         or victoryNoTest
+        or cases[caseIndex] == "lamb"
         or cases[caseIndex] == "ascent" and not homeOnly
     actor(1, function(p)
         protect(p)
@@ -499,8 +501,8 @@ local function fight(t)
                         )
                         -- Keep attacking living native targets, including
                         -- linked segments with non-positive displayed HP.
-                        -- First-floor routes use bounded collision damage
-                        -- so bosses complete their own death/loot sequence.
+                        -- Use bounded collision damage for encounters with
+                        -- linked phases so they finish their native transitions.
                         tear.CollisionDamage = (boundedTears or e.Type == 918) and 100 or 1000000
                     else
                         e:TakeDamage(1000000, DamageFlag.DAMAGE_IGNORE_ARMOR, EntityRef(p), 0)
@@ -825,6 +827,7 @@ function _IsaacLanFrame()
                 terminalWalking, terminalVerified, terminalWalkStart, terminalWalkAt =
                     false, false, nil, nil
                 terminalWalk = {}
+                terminalDoor, terminalDoorChecked = nil, false
                 scratchReported = {}
             end
         end
@@ -857,6 +860,91 @@ function _IsaacLanFrame()
     end
     return s
 end
+local function bossDoor(room, target)
+    local level = Game():GetLevel()
+    for slot = 0, 7 do
+        local door = room:GetDoor(slot)
+        if door and door:IsOpen() and door.TargetRoomIndex >= 0 then
+            local desc = level:GetRoomByIdx(door.TargetRoomIndex, -1)
+            local canonical = desc and desc.Data and desc.SafeGridIndex
+            if canonical and (not target or canonical == target) then
+                return canonical
+            end
+        end
+    end
+end
+local function checkTerminalDoor(t, stage, name)
+    local position = native.rooms_positions()["1"]
+    if step == "terminal-door-out" then
+        assert(t - stepAt < 450, "Neighbor never opened the terminal Boss return door")
+        if not terminalDoor.left then
+            if position.index == terminalDoor.neighbor then
+                terminalDoor.left = t
+            else
+                assert(t - stepAt < 45, "Cannot leave a cleared terminal Boss room")
+            end
+            return true
+        end
+        assert(position.index == terminalDoor.neighbor, "Cleared Boss pulled the guest back")
+        assert(native.rooms_positions()["0"].index == terminalDoor.arena, "Host followed the guest")
+        local canReturn
+        actor(1, function(p)
+            protect(p)
+            local room = Game():GetRoom()
+            if room:IsClear() then
+                canReturn = bossDoor(room, terminalDoor.arena)
+            elseif t % 10 == 0 then
+                for _, e in ipairs(Isaac.GetRoomEntities()) do
+                    if e:IsActiveEnemy(false) and not e:IsDead() then
+                        e:TakeDamage(1000000, DamageFlag.DAMAGE_IGNORE_ARMOR, EntityRef(p), 0)
+                    end
+                end
+            end
+        end)
+        if canReturn and t - terminalDoor.left > 70 then
+            assert(native.rooms_move(1, terminalDoor.arena, position.dimension, -1))
+            mark("terminal-door-back", t)
+        end
+        return true
+    end
+    if step == "terminal-door-back" then
+        if position.index ~= terminalDoor.arena then
+            assert(t - stepAt < 45, "Cannot reenter a cleared terminal Boss room")
+            return true
+        end
+        terminalDoorChecked = true
+        mark("boss-loot", t)
+        report(
+            "TERMINAL_DOOR_PASS arena="
+                .. terminalDoor.arena
+                .. " neighbor="
+                .. terminalDoor.neighbor
+        )
+        return true
+    end
+    local canReturn = stage == 11 and (name == "lamb" or name == "blue-baby")
+        or stage == 12 and name == "delirium"
+    if
+        step == "boss-loot"
+        and canReturn
+        and not terminalDoorChecked
+        and not (victoryLapTest or victoryNoTest)
+        and t - stepAt > 100
+    then
+        local target
+        actor(1, function()
+            local room = Game():GetRoom()
+            assert(room:IsClear(), "Terminal room lost its clear state")
+            target = bossDoor(room)
+        end)
+        assert(target, "Cleared terminal Boss door did not open")
+        terminalDoor = { arena = position.index, neighbor = target }
+        assert(native.rooms_move(1, target, position.dimension, -1))
+        mark("terminal-door-out", t)
+        return true
+    end
+    return false
+end
 local function advance(t)
     if not native.rooms_ready() then
         return
@@ -864,6 +952,9 @@ local function advance(t)
     local level, name = Game():GetLevel(), cases[caseIndex]
     local stage, kind = level:GetStage(), level:GetStageType()
     observeFloor()
+    if checkTerminalDoor(t, stage, name) then
+        return
+    end
     if step == "boss-enter" and bossEntryTarget then
         if t - stepAt <= BOSS_ENTRY_SETTLE_TICKS then
             return

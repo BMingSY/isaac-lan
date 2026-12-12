@@ -127,7 +127,8 @@ function _IsaacLanRoomEntered(door)
         Isaac.Spawn,
         EntityType.ENTITY_MOTHERS_SHADOW,
         LevelStateFlag.STATE_MINESHAFT_ESCAPE,
-        Vector
+        Vector,
+        GetPtrHash
     )
     modules["compat/bosses/rotgut"](Game(), Isaac.GetPlayer, RoomType.ROOM_DUNGEON)
     modules["runtime/room_entry"](

@@ -569,6 +569,13 @@ void roomTransitionContext() {
     require(!finalCombat(6, 0, 102) && !finalCombat(8, 0, 912) && !finalCombat(13, 0, 950) &&
                 !finalCombat(12, 0, 20) && !finalCombat(11, 0, 5),
             "An ordinary, transformed or cleared room would force unrelated actors to join");
+    require(!finalCombat(11, 0, 273, 0, 0, true) && !finalCombat(11, 1, 102, 1, 0, true) &&
+                !finalCombat(12, 0, 412, 0, 0, true) && !finalCombat(9, 0, 407, 0, 0, true),
+            "A cleared normal Boss room still gathered players around a corpse");
+    require(finalCombat(11, 0, 274, 0, 0, true) && finalCombat(8, 4, 912, 0, 0, true) &&
+                finalCombat(13, 1, 960, 4, 0, true) && finalCombat(13, 1, 951, 0, 0, true) &&
+                finalCombat(7, 0, 406, 1, 3, true),
+            "Clear flag overrode scripted Boss transitions");
     require(finalCombat(13, 1, 960, 4) && !finalCombat(13, 0, 960, 4) &&
                 !finalCombat(13, 1, 960, 3),
             "Home gathers after TV-created Dogma's first update or gathers ordinary furniture");
