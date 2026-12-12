@@ -335,7 +335,7 @@ function _IsaacLanMenuRender(
         end
     end
     if not visible then
-        renderPing(status, assets[10])
+        renderPing(status, assets[10], message)
         if (status.skipVotes or 0) ~= 0 then
             renderSkip(status, assets[10], message)
         else

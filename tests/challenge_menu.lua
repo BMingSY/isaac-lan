@@ -11,6 +11,8 @@ local drawCount, cursorOrder = 0, nil
 local titleDraws = {}
 local options = { { flag = 1, key = "friendlyFire", name = "队友伤害", shortName = "友伤" } }
 local noop = function() end
+ButtonAction = { ACTION_MAP = 13 }
+Input = { IsActionPressed = noop }
 local remembered = { "", 29506 }
 local savedCount = 0
 local vector = {}
