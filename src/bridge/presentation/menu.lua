@@ -62,7 +62,7 @@ function _IsaacLanMenuOpen(returning, transport)
         end
     end
     ui.selection, ui.editing = 1, nil
-    ui.ruleReturn, ui.listScroll, ui.modReturn = nil, nil, nil
+    ui.ruleReturn, ui.listScroll, ui.modFocus = nil, nil, nil
     ui.autoReturn, ui.autoScroll = nil, nil
     _IsaacLan.menu_text_end()
 end
@@ -287,7 +287,7 @@ function _IsaacLanMenuRender(
         if phase == Phase.running and ui.lastPhase == Phase.lobby then
             visible = false
         end
-        ui.selection, ui.editing, ui.lastPhase = 1, nil, phase
+        ui.selection, ui.editing, ui.lastPhase, ui.modFocus = 1, nil, phase, nil
         if
             phase ~= Phase.lobby
             and (
@@ -298,7 +298,7 @@ function _IsaacLanMenuRender(
             )
         then
             ui.page, ui.ruleReturn, ui.listScroll = "lan", nil, nil
-            ui.autoReturn, ui.autoScroll, ui.modReturn = nil, nil, nil
+            ui.autoReturn, ui.autoScroll = nil, nil
         end
         _IsaacLan.menu_text_end()
     end
@@ -381,6 +381,7 @@ function _IsaacLanMenuRender(
     local host = status.hosting == 1
     local ready = status["ready" .. localSlot] == 1
     local choice = status["choice" .. localSlot] or 0
+    local page = ui.page
     local rows, notice, ruleCount = model.rows(ui, status, characterChoices, challenges, {
         command = _IsaacLanCommand,
         native = _IsaacLan,
@@ -393,6 +394,21 @@ function _IsaacLanMenuRender(
             visible = false
         end,
     })
+    -- Mod callbacks may unregister themselves between frames. Never pass a
+    -- confirm or mouse click to the action that moved under the old cursor.
+    if
+        page ~= ui.page
+        or (ui.modFocus and (not rows[ui.selection] or rows[ui.selection].modKey ~= ui.modFocus))
+    then
+        ui.selection = ui.page == "modSettings" and #rows or 1
+        for i, item in ipairs(rows) do
+            if ui.modFocus and item.modKey == ui.modFocus then
+                ui.selection = i
+                break
+            end
+        end
+        key, clicked, moved = 0, false, false
+    end
     local rulesPage = ruleCount ~= nil
     local listPage = ui.page == "steamList"
         or rulesPage
@@ -579,6 +595,9 @@ function _IsaacLanMenuRender(
         for i, item in ipairs(rows) do
             renderRow(i, item, yStart + (i - 1) * gap, math.min(gap, 22))
         end
+    end
+    if page == ui.page then
+        ui.modFocus = rows[ui.selection] and rows[ui.selection].modKey or nil
     end
     if not modes and count > 4 then
         for i = 0, count - 1 do
