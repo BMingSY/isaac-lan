@@ -10,10 +10,9 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
-import time
 
 from testing.results import finish_run
-from testing.engine import configure_interrupts, engine_command
+from testing.engine import configure_interrupts, engine_command, monitor_engine
 from lab_profile import validate_labs as validate_owned_labs
 from lab_profile import ProtectedLabs, idle
 from game_logs import log_path
@@ -227,31 +226,30 @@ def main():
             "The local delay relay preserves throughput; it does not reproduce a specific frp server or its bandwidth.",
         ],
     }
-    process = None
     try:
         for lab in labs:
             options = log_path(lab).parent / "options.ini"
             text = options.read_text()
             text = re.sub(r"(?m)^PopUps=.*$", "PopUps=0", text)
             options.write_text(text)
-        with (output / "engine.log").open("w") as stream:
-            process = subprocess.Popen(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
-            last_rate = 0
-            while process.poll() is None:
-                if args.bandwidth_low_health:
-                    path = log_path(labs[0])
-                    text = path.read_text(errors="replace") if path.exists() else ""
-                    phases = re.findall(r"DELIRIUM_PERF PHASE name=(\S+) now_ms=(\d+)", text)
-                    phase, now = phases[-1] if phases else ("setup", "0")
-                    rate = args.bandwidth_low_health if phase == "combat-bandwidth" else 0
-                    if rate != last_rate:
-                        write_rate(rate)
-                        last_rate = rate
-                        report["relay_bandwidth_events"].append(
-                            {"phase": phase, "now_ms": int(now), "bytes_per_second": rate}
-                        )
-                time.sleep(0.2)
-        report["passed"] = process.returncode == 0
+        last_rate = 0
+
+        def on_poll():
+            nonlocal last_rate
+            if args.bandwidth_low_health:
+                path = log_path(labs[0])
+                text = path.read_text(errors="replace") if path.exists() else ""
+                phases = re.findall(r"DELIRIUM_PERF PHASE name=(\S+) now_ms=(\d+)", text)
+                phase, now = phases[-1] if phases else ("setup", "0")
+                rate = args.bandwidth_low_health if phase == "combat-bandwidth" else 0
+                if rate != last_rate:
+                    write_rate(rate)
+                    last_rate = rate
+                    report["relay_bandwidth_events"].append(
+                        {"phase": phase, "now_ms": int(now), "bytes_per_second": rate}
+                    )
+
+        report["passed"] = monitor_engine(command, output / "engine.log", on_poll, cwd=ROOT) == 0
         result_path = output / "engine/result.json"
         if result_path.exists():
             report["engine"] = json.loads(result_path.read_text())
@@ -272,7 +270,7 @@ def main():
             report["fixture_checks"] = checks
             report["passed"] = all(checks.values())
     finally:
-        finish_run(protected, report, output, process=process)
+        finish_run(protected, report, output)
     print(
         json.dumps(
             {

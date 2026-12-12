@@ -5,6 +5,7 @@ from pathlib import Path
 import subprocess
 import sys
 import signal
+import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,6 +78,18 @@ def engine_process(command, **kwargs):
 def run_engine(command, **kwargs):
     with engine_process(command, **kwargs) as process:
         return subprocess.CompletedProcess(command, process.wait())
+
+
+def monitor_engine(command, log_path, on_poll, *, cwd=None):
+    """Keep the log open until the backend has exited, including callback failures."""
+    with (
+        log_path.open("w") as log,
+        engine_process(command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT) as process,
+    ):
+        while process.poll() is None:
+            on_poll()
+            time.sleep(0.2)
+        return process.returncode
 
 
 def finalize_result(result, expected_roles):

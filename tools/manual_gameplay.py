@@ -6,6 +6,7 @@ The Lua observer only reports state; movement and combat use raw XInput buttons.
 """
 
 from game_profiles import profile_directory
+from testing.workshop import check_workshop
 import argparse
 import hashlib
 import json
@@ -90,6 +91,7 @@ class Gameplay:
         for root in self.roots:
             if not (root / ".isaac-lan-lab").is_file():
                 raise RuntimeError("Unowned lab")
+        check_workshop(self.roots)
         live = subprocess.check_output(
             [
                 "powershell.exe",
@@ -556,7 +558,7 @@ class Gameplay:
         self.capture("pause")
         self.pad("host", "start")
         self.wait(lambda: self.state("client")["pause"] == 0)
-        from check_floor_hud import FloorHudWatch
+        from testing.floor_hud import FloorHudWatch
 
         self.floor_hud = FloorHudWatch(self.processes, ROLES, self.output)
         self.walk("client", 320, 200)
@@ -766,8 +768,8 @@ def main():
                 relay.close()
             g.report(error)
             if args.ffmpeg and not (g.output / "processes.json").exists():
-                from archive_gameplay import archive
-                from review_gameplay import review
+                from testing.recording import archive
+                from testing.recording_review import review
 
                 archive(g.output, args.ffmpeg)
                 review(g.output, args.ffmpeg)

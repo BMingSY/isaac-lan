@@ -5,11 +5,9 @@ from game_profiles import profile_directory
 import argparse
 import json
 from pathlib import Path
-import subprocess
-import time
 
 from testing.results import finish_run
-from testing.engine import configure_interrupts, engine_command
+from testing.engine import configure_interrupts, engine_command, monitor_engine
 from lab_profile import validate_labs as validate_owned_labs
 from lab_profile import ProtectedLabs, idle
 
@@ -71,25 +69,23 @@ def main():
         "command": command,
         "automatic_loader": not args.injected_bootstrap,
     }
-    process = None
     try:
         # A directory at the temporary-file path forces a real open failure.
         # Remove it only after the fixture observes the retained pending save.
         blocked = [labs[0] / f"game/isaac-lan/session-{slot}.bin.tmp" for slot in range(4)]
         for path in blocked:
             path.mkdir(parents=True, exist_ok=False)
-        with (output / "engine.log").open("w") as log:
-            process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT)
-            while process.poll() is None:
-                game_log = profile_directory(labs[0]) / "log.txt"
-                text = game_log.read_text(errors="replace") if game_log.exists() else ""
-                if blocked and "LAN_NETWORK ISSUE_ITEMS SAVE_RETRY_READY" in text:
-                    for path in blocked:
-                        path.rmdir()
-                    blocked.clear()
-                    report["save_failure_observed"] = True
-                time.sleep(0.2)
-            report["returncode"] = process.returncode
+
+        def on_poll():
+            game_log = profile_directory(labs[0]) / "log.txt"
+            text = game_log.read_text(errors="replace") if game_log.exists() else ""
+            if blocked and "LAN_NETWORK ISSUE_ITEMS SAVE_RETRY_READY" in text:
+                for path in blocked:
+                    path.rmdir()
+                blocked.clear()
+                report["save_failure_observed"] = True
+
+        report["returncode"] = monitor_engine(command, output / "engine.log", on_poll)
         engine = json.loads((output / "engine/result.json").read_text())
         assert engine["pass"], engine.get("error", "Item acceptance failed")
         log = (output / "engine/host/log.txt").read_text(errors="replace")
@@ -101,7 +97,7 @@ def main():
         report["error"] = str(error)
         report["error_type"] = type(error).__name__
     finally:
-        finish_run(protected, report, output, process=process)
+        finish_run(protected, report, output)
     print(
         json.dumps({k: report.get(k) for k in ("passed", "restored", "error")}, ensure_ascii=False)
     )

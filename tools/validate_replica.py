@@ -14,8 +14,8 @@ import subprocess
 import sys
 from testing.gameplay import build as build_suite
 from testing.special_routes import build as build_special_suite
-from capture_suite_checkpoints import capture as capture_checkpoints
-from archive_gameplay import archive
+from testing.checkpoints import capture as capture_checkpoints
+from testing.recording import archive
 
 SOURCE = Path(__file__).resolve().parents[1]
 LAB = Path("/mnt/d/isaac-lan-lab")

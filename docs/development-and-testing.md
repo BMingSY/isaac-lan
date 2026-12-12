@@ -260,13 +260,17 @@ python tools/engine_test.py run special-routes -- \
 
 [隔离目录准备工具](https://github.com/BMingSY/isaac-lan/blob/main/tools/prepare_lab.py) 将构建的 `game-profile.json` 写入所属实验目录；日志、配置和启动检查通过 [game_profiles.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/game_profiles.py) 读取资料目录和启动条件。双端执行前核对实验目录与构建版本。已有且没有描述文件的旧实验目录按忏悔＋解释；显式存在但无效的描述文件直接失败。进度夹具按版本资格选择，未提供适配时拒绝写入，不能用忏悔＋的存档偏移处理另一版本。
 
-公共实现位于 [`tools/testing/`](https://github.com/BMingSY/isaac-lan/tree/main/tools/testing)：启动命令和子进程收尾由 `engine.py` 管理，原生资料准备函数放在 `profiles.py`，报告由 `results.py` 写入。具体入口保留场景选择、必要准备与效果断言，调用公共模块，不从其他执行入口导入共享实现。原有 `run_*.py` 命令可直接使用。
+公共实现位于 [`tools/testing/`](https://github.com/BMingSY/isaac-lan/tree/main/tools/testing)：启动命令和子进程收尾由 `engine.py` 管理，原生资料准备函数放在 `profiles.py`，报告由 `results.py` 写入。输入响应、过门移动、连续运动、镜头和性能统计分别由 `input_response.py`、`movement.py`、`state_motion.py`、`camera.py` 和 `performance.py` 负责。命令行检查和实机套件共用相同的分析与通过条件。需要动态调整网络或存档条件的套件通过 `monitor_engine` 轮询，回调异常时先等待后端退出。具体入口保留场景选择、必要准备与效果断言，调用公共模块，不从其他执行入口导入共享实现。原有 `run_*.py` 命令可直接使用。
 
 组合 Lua 场景返回 `{ done = function, cleanup = function }`：`done` 返回布尔值，只有实际断言完成才能返回 `true`；`cleanup` 可省略，负责所属文件、外部 Mod 包装和输入适配的释放。共享的 [`scenario.lua`](https://github.com/BMingSY/isaac-lan/blob/main/tests/support/scenario.lua) 隔离场景参数、跟踪场景注册的回调并保证清理只执行一次；准备或执行失败也清理已注册回调。场景参数通过数据传入，组合器不替换场景源码，也不依赖内部完成变量名或 PASS 日志判断结束。
 
 连续玩法组合器在同一局内切换兼容场景，保持绝对网络 tick，仅为夹具转换相对时间；路线组合器在同一组进程中等待原生退出与菜单恢复后再切换。独立启动配置、真实键盘焦点和性能隔离要求仍属于套件执行边界，不能将任意套件直接合并。
 
 [`ProtectedLabs`](https://github.com/BMingSY/isaac-lan/blob/main/tools/lab_profile.py) 从备份前到恢复完成持续持有每个隔离目录的占用锁；另一轮测试不得在原生进程退出后、资料尚未恢复时复用目录。恢复先确认所属进程已结束及备份完整，再逐文件核对哈希。异常中断后的恢复也须重新取得同一目录锁。
+
+[工坊预检](https://github.com/BMingSY/isaac-lan/blob/main/tools/testing/workshop.py) 在启动游戏前检查隔离目录中的工坊副本，包括已禁用的 Mod。检测到对应条目正在下载，或本地 Steam 缓存的 `metadata.xml` 较新且内容不同，会指明实例和条目并中止启动。仅远端清单号变化时给出警告。预检只读本地文件，不更新订阅或改写 Mod。
+
+可通过 `ISAAC_LAN_WORKSHOP_MANIFEST` 指定 `steamapps/workshop/appworkshop_250900.acf`。新实验目录记录来源库的清单位置。旧目录在同盘常见 Steam 库中查找唯一匹配项；无法定位清单时保留原有运行期检查。预检无法识别尚无工坊 ID 的占位目录，也无法预测启动后才到达的更新。
 
 原生后端在启动及场景轮询时检查游戏日志；发现 Mod 自动更新或 Lua 重载就将本轮判为运行环境变化，保留日志并执行正常收尾，不自动重试。冻结脚本被重新加载后，先前的完成标记不能作为连续执行证据；该判定也不等于已解释同时发生的原生崩溃。
 

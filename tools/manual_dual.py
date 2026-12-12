@@ -15,6 +15,7 @@ import time
 from datagram_relay import DatagramRelay
 from game_logs import freeze_probe_logs, log_path
 from lab_profile import ProtectedLabs, idle, validate_startup, windows
+from testing.workshop import check_workshop
 from progress_fixture import AZAZEL_PLAYER_TYPE
 from testing.lua import literal
 from testing.profiles import azazel_profile, post_mom_profile
@@ -92,6 +93,7 @@ def validate_manual_labs(labs, output):
             raise ValueError("运行记录必须位于隔离目录之外")
         if any(other != lab and lab.is_relative_to(other) for other in labs):
             raise ValueError("隔离目录不能相互包含")
+    check_workshop(labs)
     validate_startup(labs)
     idle(labs)
 

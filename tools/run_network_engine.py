@@ -16,7 +16,8 @@ from game_profiles import build_profile, installer_payload, lab_profile
 from build_package import build as build_installer
 from game_logs import freeze_probe_logs, probe_text, log_path
 from lab_profile import validate_labs, windows
-from check_performance import summarize_tree
+from testing.performance import summarize_tree
+from testing.workshop import check_workshop
 from progress_fixture import LAYOUTS, prepare as prepare_progress_fixture
 
 
@@ -315,6 +316,7 @@ def main():
     if args.relay_control and not args.latency_ms:
         parser.error("--relay-control requires the isolated latency relay")
     labs = validate_labs([args.host, args.client, *args.extra_client], args.output, count=None)
+    check_workshop(labs)
     roles = ["host", "client", *(f"client{i}" for i in range(2, len(labs)))]
     for selected in (args.record_view, args.native_record_view):
         if selected is not None and not 0 <= selected < len(labs):
@@ -1148,7 +1150,7 @@ def main():
                 and floor_hud is None
                 and all("LAN_NETWORK VISUAL_READY" in log for log in logs)
             ):
-                from check_floor_hud import FloorHudWatch
+                from testing.floor_hud import FloorHudWatch
 
                 floor_hud = FloorHudWatch(processes, roles, args.output)
             if (
