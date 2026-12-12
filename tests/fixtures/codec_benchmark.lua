@@ -22,12 +22,6 @@ end
 local function transferWorkload(case, peers, splitRooms)
     local source = reference.decode(reference.encode(case.value))
     local view = schema.unpack(source, source[2])
-    -- Older synthetic actors omit fields that the production projection splits.
-    for _, actor in ipairs(view.actors) do
-        local inventory = actor[fields.actor.inventory]
-        inventory[fields.inventory.resources] = inventory[fields.inventory.resources] or {}
-        inventory[fields.inventory.trinkets] = inventory[fields.inventory.trinkets] or {}
-    end
     if not arg[3] then
         local template = reference.encode(view.actors[1])
         for index = 1, peers + 1 do

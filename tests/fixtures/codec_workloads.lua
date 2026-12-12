@@ -80,7 +80,13 @@ return function(root)
         for i = 1, load[3] do
             entities[i] = entity(i, load[4])
         end
-        local actor = { 0, 1, entity(10000), { 0, items, { { 0, 0 } }, { 0, 0 } }, {}, false }
+        local inventory = { 0, items, { { 0, 0 } }, { 0, 0 } }
+        inventory[fields.inventory.resources] = { 0, 0, 0, 0, 0, 0, 0 }
+        inventory[fields.inventory.trinkets] = {}
+        for field = fields.inventory.cards, fields.inventory.smeltedTrinkets do
+            inventory[field] = false
+        end
+        local actor = { 0, 1, entity(10000), inventory, {}, false }
         local room = { true, 42, entities, {}, "music", "layout", false, { 0.0, 0.0 }, "rails" }
         local state = schema.pack({
             tick = 42,
