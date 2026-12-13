@@ -487,17 +487,31 @@ int __attribute__((fastcall)) collectibleCount(void* manager, void*, int item) {
     TeamScope team;
     return originalCollectibleCount(manager, item);
 }
-void withTypeQuery(int kind, Address caller, const std::function<void()>& query) {
-    // Share only the native shop and random collectible checks. Personal
-    // character checks, including Devil buyers, keep their room/actor scope.
+bool shareRoster(engine::native_room_queries::Source source, int kind, Address caller) {
+    // Only lend the roster at these generation checks. Looking up a character
+    // or its Birthright for a personal effect must keep its room/actor scope.
     using compat::characters::TeamEffect;
+    using engine::native_room_queries::Source;
+    if (source == Source::trinket)
+        return compat::items::sharedTrinketEffect(kind);
+    if (source == Source::birthright)
+        return (caller == bindings.entry.pedestalIsaacBirthrightReturn &&
+                compat::characters::sharedCharacterEffect(kind, TeamEffect::birthrightCycle)) ||
+               (caller == bindings.entry.itemPoolLostBirthrightReturn &&
+                compat::characters::sharedCharacterEffect(kind, TeamEffect::birthrightPool));
     const bool keeper = compat::characters::sharedCharacterEffect(kind, TeamEffect::shop) &&
                         (caller == bindings.entry.keeperShopQueryReturn ||
                          caller == bindings.entry.keeperPriceQueryReturn);
     const bool lost =
         compat::characters::sharedCharacterEffect(kind, TeamEffect::randomCollectibles) &&
         caller == bindings.entry.itemPoolTaintedLostReturn;
-    if (!keeper && !lost) {
+    const bool cycling = caller == bindings.entry.pedestalTaintedIsaacReturn &&
+                         compat::characters::sharedCharacterEffect(kind, TeamEffect::pedestalCycle);
+    return keeper || lost || cycling;
+}
+void withRosterQuery(engine::native_room_queries::Source source, int kind, Address caller,
+                     const std::function<void()>& query) {
+    if (!shareRoster(source, kind, caller)) {
         query();
         return;
     }
@@ -843,12 +857,12 @@ void __attribute__((fastcall)) award(void* room, void*) {
     if (runtime::replica())
         return;
     engine::ChallengeRewardScope scope;
-    if (!runtime::allowChallengeEvent("shared_award")) {
+    const auto type = at<unsigned>(reinterpret_cast<Address>(room), layout.room.type);
+    if (!compat::items::sharedAward(static_cast<roomOptions::RoomType>(type)) ||
+        !runtime::allowChallengeEvent("shared_award")) {
         originalAward(room);
         return;
     }
-    // Loot quantity and shared loot-affecting items use the original complete
-    // co-op roster; combat targeting continues to use only room occupants.
     TeamScope team;
     originalAward(room);
 }
@@ -3963,7 +3977,7 @@ bool install(Address base, void (*log)(const std::string&), HMODULE luaModule) {
            hook(bindings.entry.playerManagerCollectibleCount,
                 reinterpret_cast<void*>(collectibleCount),
                 reinterpret_cast<void**>(&originalCollectibleCount)) &&
-           engine::native_room_queries::install(image, withTypeQuery) &&
+           engine::native_room_queries::install(image, withRosterQuery) &&
            hook(bindings.entry.itemPoolGetCardEx, reinterpret_cast<void*>(getCardEx),
                 reinterpret_cast<void**>(&originalGetCardEx)) &&
            hook(bindings.entry.roomConfigRandomRoom, reinterpret_cast<void*>(randomRoom),

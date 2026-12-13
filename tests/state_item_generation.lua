@@ -1,4 +1,4 @@
--- Exercise the actual J510 pools with two players in separate room contexts.
+-- Exercise the actual game pools with two players in separate room contexts.
 local native = assert(_IsaacLan)
 local host, port = _IsaacLanTest.host, _IsaacLanTest.port
 local frame = _IsaacLanFrame
@@ -47,10 +47,10 @@ function _IsaacLanFrame()
     assert(s.phase ~= 4 and s.phase ~= 9, s.error)
     if s.phase == 2 and not chosen then
         chosen = true
-        _IsaacLanCommand("choose", host and "0:1" or "31:1")
+        _IsaacLanCommand("choose", "0:1")
     end
     if host and s.phase == 2 and s.players == 2 and s.ready0 == 1 and s.ready1 == 1 then
-        _IsaacLanCommand("start", "YV039KQF:0:0:31:0:0")
+        _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
     native.test_gamepad(0)
     return s
@@ -69,7 +69,6 @@ local function advance(t)
         end
         assert(target and native.rooms_move(1, target, 0, -1))
         actor(1, function(p)
-            p:ChangePlayerType(PlayerType.PLAYER_ISAAC)
             p:SetMinDamageCooldown(10000)
             for _, e in ipairs(Isaac.GetRoomEntities()) do
                 if e:IsActiveEnemy(false) then

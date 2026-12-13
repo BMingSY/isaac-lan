@@ -380,6 +380,8 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 
 ## 道具效果专项
 
+使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `item-scope` 检查分房后的长子名分筛选与移除、清房二选一的生效房间，以及主客机看到的底座轮换。可与 `item-generation`、`flip-split`、`boss-reward-pickup` 共用一次启动，分别核对道具池与卡牌、另一面道具、合作 Boss 奖励。两版分别执行。
+
 [`run_item_audit.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_item_audit.py) 使用隔离主客机，逐项重新开局清除效果，复用组内进程。默认条件为主机同房、客机分房；药丸另覆盖普通和大颗形态。角色能力、概率生成、跨房／跨层／跨局奖励需要对应触发证据，不能仅凭成功获得道具或进程未崩溃判定兼容。
 
 | 模式 | 检查范围 |

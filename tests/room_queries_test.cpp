@@ -7,16 +7,22 @@
 #include <windows.h>
 #ifdef ISAAC_LAN_TEST_REPENTANCE
 #include "engine/versions/repentance/entrypoints.h"
-constexpr unsigned queryEntry = isaac::engine::repentance::entry::playerManagerHasPlayerType;
+namespace entry = isaac::engine::repentance::entry;
+constexpr unsigned queryEntry = entry::playerManagerHasPlayerType;
+constexpr unsigned trinketEntry = entry::playerManagerFindTrinket;
 constexpr bool returnsPointer = false;
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
-constexpr unsigned queryEntry = isaac::engine::repentance_plus::entry::playerManagerFindPlayerType;
+namespace entry = isaac::engine::repentance_plus::entry;
+constexpr unsigned queryEntry = entry::playerManagerFindPlayerType;
+constexpr unsigned trinketEntry = entry::playerManagerHasTrinket;
 constexpr bool returnsPointer = true;
 #endif
 
 namespace {
 namespace queries = isaac::engine::native_room_queries;
+constexpr unsigned birthrightEntry = entry::playerManagerFindBirthright;
+constexpr unsigned multiplierEntry = entry::playerManagerTrinketMultiplier;
 using Address = std::uintptr_t;
 constexpr unsigned callerEntry = 0x100, queryReturn = callerEntry + 9;
 unsigned char* image = nullptr;
@@ -27,6 +33,7 @@ struct Manager {
 unsigned calls = 0, errors = 0;
 bool share = false, nested = false, throwQuery = false;
 Address lastCaller = 0;
+queries::Source lastSource{};
 
 // Boolean results deliberately retain nonzero high EAX bits. A pointer-shaped
 // trampoline would mistake an absent native result for a present player.
@@ -49,8 +56,18 @@ unsigned invoke(int kind) {
     require(result.balanced && result.preserved, "Character query changed its native ABI");
     return returnsPointer ? result.eax : result.eax & 0xff;
 }
-void policy(int kind, Address caller, const std::function<void()>& query) {
+void* __attribute__((thiscall)) trinket(Manager* self, int id, int* slot, bool backup) {
+    if (self != &manager || *self->active != id || !slot || !backup)
+        return nullptr;
+    *slot = 2;
+    return self->active;
+}
+int __attribute__((thiscall)) multiplier(Manager* self, int id) {
+    return self == &manager && *self->active == id ? 3 : 0;
+}
+void policy(queries::Source source, int kind, Address caller, const std::function<void()>& query) {
     ++calls;
+    lastSource = source;
     lastCaller = caller;
     struct Restore {
         int* previous = manager.active;
@@ -69,7 +86,7 @@ void policy(int kind, Address caller, const std::function<void()>& query) {
     if (throwQuery)
         throw std::runtime_error("Character query scope failure");
 }
-void otherPolicy(int, Address, const std::function<void()>& query) {
+void otherPolicy(queries::Source, int, Address, const std::function<void()>& query) {
     query();
 }
 void patch(unsigned rva, auto function) {
@@ -87,6 +104,16 @@ void installation() {
         VirtualAlloc(nullptr, imageSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     require(image && MH_Initialize() == MH_OK, "Initialize query fixture");
     patch(queryEntry, returnsPointer ? nativePointer : nativeBoolean);
+    patch(birthrightEntry, nativePointer);
+#ifndef ISAAC_LAN_TEST_REPENTANCE
+    patch(entry::playerManagerHasPlayerType, nativeBoolean);
+    patch(entry::playerManagerHasBirthright, nativeBoolean);
+#endif
+    if constexpr (returnsPointer)
+        patch(trinketEntry, nativeBoolean);
+    else
+        patch(trinketEntry, trinket);
+    patch(multiplierEntry, multiplier);
     // Forward the incoming thiscall argument from a known image caller.
     const std::array<unsigned char, 12> caller{0xff, 0x74, 0x24, 0x04, 0xe8, 0,
                                                0,    0,    0,    0xc2, 0x04, 0};
@@ -104,7 +131,13 @@ void installation() {
     require(MH_CreateHook(image + queryEntry, reinterpret_cast<void*>(nativePointer), nullptr) ==
                 MH_ERROR_ALREADY_CREATED,
             "Failed install removed a foreign hook");
-    require(MH_RemoveHook(image + queryEntry) == MH_OK && queries::install(base, policy),
+    require(MH_RemoveHook(image + queryEntry) == MH_OK &&
+                MH_CreateHook(image + birthrightEntry, reinterpret_cast<void*>(nativeBoolean),
+                              nullptr) == MH_OK &&
+                !queries::install(base, policy) &&
+                MH_RemoveHook(image + queryEntry) == MH_ERROR_NOT_CREATED,
+            "Birthright conflict left the character hook installed");
+    require(MH_RemoveHook(image + birthrightEntry) == MH_OK && queries::install(base, policy),
             "Query install did not recover after a conflict");
     require(queries::install(base, policy) && !queries::install(base, otherPolicy) &&
                 !queries::install(base + 1, policy),
@@ -114,12 +147,45 @@ void behavior() {
     const auto localResult = returnsPointer ? reinterpret_cast<Address>(&localKind) : 1;
     const auto teamResult = returnsPointer ? reinterpret_cast<Address>(&teamKind) : 1;
     require(invoke(localKind) == localResult && invoke(teamKind) == 0 && calls == 2 &&
-                lastCaller == queryReturn,
+                lastCaller == queryReturn && lastSource == queries::Source::playerType,
             "Native result, scope forwarding or caller identity changed");
     require(queries::hasType(&manager, localKind) && !queries::hasType(&manager, teamKind) &&
                 !queries::hasType(nullptr, teamKind) && calls == 2,
             "Direct query did not preserve the current scope or reentered the policy");
     share = true;
+    const auto owner =
+        native_fixture::call(image + birthrightEntry, &manager, {static_cast<unsigned>(teamKind)});
+    require(owner.balanced && owner.preserved &&
+                owner.eax == reinterpret_cast<Address>(&teamKind) && manager.active == &localKind &&
+                lastSource == queries::Source::birthright,
+            "Birthright lookup lost the actual holder or retained the borrowed team");
+    const auto id = static_cast<unsigned>(teamKind);
+#ifndef ISAAC_LAN_TEST_REPENTANCE
+    const auto hasType =
+        native_fixture::call(image + entry::playerManagerHasPlayerType, &manager, {id});
+    require(hasType.balanced && hasType.preserved && (hasType.eax & 0xff) == 1 &&
+                lastSource == queries::Source::playerType && manager.active == &localKind,
+            "Character pool check lost its native Boolean result or team scope");
+    const auto hasOwner =
+        native_fixture::call(image + entry::playerManagerHasBirthright, &manager, {id});
+    require(hasOwner.balanced && hasOwner.preserved && (hasOwner.eax & 0xff) == 1 &&
+                lastSource == queries::Source::birthright && manager.active == &localKind,
+            "Birthright pool check lost its native Boolean result or team scope");
+#endif
+    int slot = -1;
+    const auto held = returnsPointer
+                          ? native_fixture::call(image + trinketEntry, &manager, {id})
+                          : native_fixture::call(image + trinketEntry, &manager,
+                                                 {id, reinterpret_cast<Address>(&slot), 1});
+    require(held.balanced && held.preserved && lastSource == queries::Source::trinket &&
+                (returnsPointer ? (held.eax & 0xff) == 1
+                                : held.eax == reinterpret_cast<Address>(&teamKind) && slot == 2) &&
+                manager.active == &localKind,
+            "Trinket lookup changed the output slot, result or roster");
+    const auto count = native_fixture::call(image + multiplierEntry, &manager, {id});
+    require(count.balanced && count.preserved && count.eax == 3 &&
+                lastSource == queries::Source::trinket && manager.active == &localKind,
+            "Native trinket multiplier was lost or treated as a Boolean");
     require(invoke(teamKind) == teamResult && manager.active == &localKind,
             "Team query did not restore its borrowed roster");
     nested = true;
