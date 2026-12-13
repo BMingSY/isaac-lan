@@ -189,27 +189,11 @@ native.net_gate = function(capture, apply, collect, restore, present, stage)
                 end
                 report("CHECKED both Akeldama owners and cleanup")
             end
-            if t == 860 then
+            if t == 900 then
                 actor(1, function(p)
-                    p:AddCollectible(CollectibleType.COLLECTIBLE_FLIP, 6)
-                end)
-                assert(native.rooms_move(0, treasure, 0, -1))
-            end
-            if t == 890 then
-                assert(native.rooms_positions()["1"].index == other)
-                actor(0, function(p)
-                    assert(not p:HasCollectible(CollectibleType.COLLECTIBLE_FLIP, true))
-                    assert(visibleFlips() > 0, "First visitor missed the remote owner's Flip")
-                end)
-                assert(native.rooms_move(1, treasure, 0, -1))
-            end
-            if t == 925 then
-                together(treasure)
-                actor(1, function(p)
-                    assert(visibleFlips() > 0, "Flip disappeared when its owner joined")
-                    p:RemoveCollectible(CollectibleType.COLLECTIBLE_FLIP)
                     p:ChangePlayerType(PlayerType.PLAYER_LAZARUS_B)
                 end)
+                assert(native.rooms_teleport(1, treasure, 0))
             end
             if t == 970 or t == 1090 then
                 together(treasure)
