@@ -7,7 +7,19 @@ local lastPopulation = 0
 local origin, shop, selected, pillColor, pocketBytes, certificateOrigin, certificateExplore
 local expectedShopPrice, restockPosition, purchase, purchaseCoins, purchaseHearts
 local purchaseSeed, purchaseShopId
-local devilCoins, devilHearts, devilPosition
+local devilCoins, devilHearts, devilPosition, devilPrice
+local function keeperPrice(pickup, buyer, slot)
+    pickup.ShopItemId, pickup.AutoUpdatePrice = -2, true
+    local expected = native.pickup_price(pickup:GetSprite(), buyer:GetSprite())
+    pickup.ShopItemId = slot
+    local price = native.pickup_price(pickup:GetSprite(), buyer:GetSprite())
+    assert(
+        price == expected and price > 0 and price <= 30,
+        "Keeper Devil price includes shop markup"
+    )
+    assert(pickup.ShopItemId == slot, "Pricing changed the pedestal slot")
+    pickup.Price, devilPrice = price, price
+end
 local function report(message)
     Isaac.DebugString("LAN_NETWORK PARTY_COMPAT " .. message)
 end
@@ -300,9 +312,7 @@ local function advance(t)
                 CollectibleType.COLLECTIBLE_BREAKFAST,
                 22345
             ):ToPickup()
-            pickup.ShopItemId, pickup.AutoUpdatePrice = 0, true
-            pickup.Price = native.pickup_price(pickup:GetSprite(), p:GetSprite())
-            assert(pickup.Price > 0, "Keeper Devil deal is not a coin price")
+            keeperPrice(pickup, p, 0)
             devilPosition, devilCoins, devilHearts = pickup.Position, p:GetNumCoins(), p:GetHearts()
             p.Position, p.Velocity = pickup.Position - Vector(12, 0), Vector(1, 0)
         end)
@@ -314,7 +324,7 @@ local function advance(t)
         if t - stepAt >= 90 then
             actor(1, function(p)
                 assert(
-                    p:GetNumCoins() < devilCoins and p:GetHearts() >= devilHearts,
+                    p:GetNumCoins() == devilCoins - devilPrice and p:GetHearts() >= devilHearts,
                     "Keeper Devil purchase did not use coins"
                 )
                 p.Position = devilPosition + Vector(80, 0)
@@ -333,9 +343,7 @@ local function advance(t)
                         CollectibleType.COLLECTIBLE_INNER_EYE,
                         42345
                     ):ToPickup()
-                    pickup.ShopItemId, pickup.AutoUpdatePrice = 2, true
-                    pickup.Price = native.pickup_price(pickup:GetSprite(), p:GetSprite())
-                    assert(pickup.Price > 0, "Normal Keeper Devil deal is not a coin price")
+                    keeperPrice(pickup, p, 2)
                     devilPosition, devilCoins, devilHearts =
                         pickup.Position, p:GetNumCoins(), p:GetHearts()
                     p.Position, p.Velocity = pickup.Position - Vector(12, 0), Vector(1, 0)

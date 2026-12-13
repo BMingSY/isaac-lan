@@ -191,9 +191,6 @@ struct Bindings {
             unsigned renderFrame;
             unsigned requestedMenu;
         } manager;
-        struct Pickup {
-            unsigned shopItemId;
-        } pickup;
         struct Player {
             unsigned babySkin;
             unsigned chargeSprites;

@@ -225,9 +225,6 @@ const Bindings bindings{
             .renderFrame = repentance::layout::manager::renderFrame,
             .requestedMenu = repentance::layout::manager::requestedMenu,
         },
-        .pickup = {
-            .shopItemId = repentance::layout::pickup::shopItemId,
-        },
         .player = {
             .babySkin = repentance::layout::player::babySkin,
             .chargeSprites = repentance::layout::player::chargeSprites,
