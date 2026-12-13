@@ -42,6 +42,8 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 ## 房间调度绑定
 
+`pickup_price(pickupSprite, playerSprite)` 仅对权威恶魔房中的有效买家和拾取物查询价格。临时使用买家名单，按恶魔交易槽位 `-2` 调用原版定价和折扣，不读取商店补货加价，不修改底座槽位。
+
 随行实体沿用[共享迁移规则](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)。仅对泪弹读取 `EntityTear+0x380` 的标志高 64 位，按位 127 和父实体或生成者的归属识别鲁多维科泪弹。迁移沿用游戏的房间实体列表和所有权。
 
 [房间绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/rooms.cpp)向[共享调度](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)提供原版入口、布局和少量 ABI 适配。Room 大小为 `0x777c`，构造／析构入口为 `0x3a80f0/0x3a89f0`；分配与释放沿用游戏 CRT。PlayerManager 位于 `Game+0x1ba40`，名单向量位于管理器 `+0x10`，不能把名单头作为管理器接收对象。备用身体通过 `0x518ab0` 注销名单，只搬移指针、不析构角色；销毁角色使用 `0x518af0`，接收角色指针和布尔参数并清栈八字节。

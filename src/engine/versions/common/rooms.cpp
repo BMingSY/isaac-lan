@@ -1664,9 +1664,12 @@ int pickupPrice(lua_State* L) {
         return 1;
     }
     Scope scope(*room, {player}, false);
-    const auto price = bindings.pickupPrice(
-        image, room->pointer, at<int>(pickup, layout.entity.variant),
-        at<int>(pickup, layout.entity.subtype), at<int>(pickup, layout.pickup.shopItemId));
+    // The Devil room uses the deal slot even when the pedestal retained a
+    // numbered slot. A shop slot would apply its unrelated Restock surcharge.
+    constexpr int devilDealSlot = -2;
+    const auto price =
+        bindings.pickupPrice(image, room->pointer, at<int>(pickup, layout.entity.variant),
+                             at<int>(pickup, layout.entity.subtype), devilDealSlot);
     lua.pushInteger(L, price);
     return 1;
 }

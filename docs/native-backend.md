@@ -46,6 +46,8 @@
 
 ## 实体引用与房间数据
 
+`pickup_price(pickupSprite, playerSprite)` 仅对权威恶魔房中的有效买家和拾取物查询价格。临时使用买家名单，按恶魔交易槽位 `-2` 调用原版定价和折扣，不读取商店补货加价，不修改底座槽位。
+
 [实体姿态组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_pose.cpp)通过 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/entity_pose.cpp)提供 `actor_pose` 和 `entity_shadow`，仅接受实体的 8 字节借用 Sprite，写入限客机。角色服装姿态按路径与同名出现顺序映射到本机索引，未知路径使用基础层回退。[映射规则](https://github.com/BMingSY/isaac-lan/blob/main/src/core/occurrence_mapping.h)只接收普通字符串视图；版本后端在单次调用内借用原生名称，不跨调用缓存服装地址。Lua 表现层缓存名称与索引映射，每次应用仍重新取得 Sprite 列表并核对本机名称；增删服装后再次取得列表，渲染前恢复权威姿态。权威服装映射仅随不可变视图复用，视图不再被引用时释放。
 
 `room_layout` 的房间元数据和 `map_pickups` 的地图掉落物由 [room_metadata.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/room_metadata.h) 校验、复用。布局载荷包含维度、房间／网格／列表索引、占用格子、配置标量、门与种子；校验维度、索引、格子、尺寸、形状与载荷结束位置后才替换缓存。相同字节复用解析值，每次调用仍恢复原生描述符及格子登记。配置缓冲由后端持有，描述符只借用其稳定地址；开始楼层、重启或回退时清除解析缓存，保留原生清理仍可能引用的配置存储。
