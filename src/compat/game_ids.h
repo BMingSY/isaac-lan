@@ -76,6 +76,7 @@ inline constexpr int dInfinity = 489;
 inline constexpr int damoclesPassive = 656;
 inline constexpr int options = 670;
 inline constexpr int sacredOrb = 691;
+inline constexpr int flip = 711;
 inline constexpr int tmtrainer = 721;
 } // namespace collectible
 namespace challenge {

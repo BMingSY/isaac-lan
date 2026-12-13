@@ -17,7 +17,7 @@ local host, frame = config.host, assert(_IsaacLanFrame)
 local fields = assert(_IsaacLanModules["sync/fields"])
 local Entity, Sprite, Room = fields.entity, fields.sprite, fields.room
 local frames, linked, chosen, done = 0, false, false, false
-local controls, start, other, treasure = 0
+local controls, start, other, treasure, entrance = 0
 local cacheChecked, flipSamples, floorFrames = false, 0, 0
 local input = native.input_bot
 native.input_bot = function()
@@ -88,8 +88,8 @@ native.net_gate = function(capture, apply, collect, restore, present, stage)
                     room:RemoveGridEntity(index, 0, false)
                     room:Update()
                     assert(room:SpawnGridEntity(index, GridEntityType.GRID_STAIRS, 0, 123, 0))
-                    p.Position, p.Velocity =
-                        room:GetGridPosition(index) + Vector(60, 0), Vector.Zero
+                    entrance = room:GetGridPosition(index)
+                    p.Position, p.Velocity = entrance + Vector(60, 0), Vector.Zero
                 end)
             end
             if t == 130 or t == 175 then
@@ -189,11 +189,27 @@ native.net_gate = function(capture, apply, collect, restore, present, stage)
                 end
                 report("CHECKED both Akeldama owners and cleanup")
             end
-            if t == 900 then
+            if t == 860 then
                 actor(1, function(p)
+                    p:AddCollectible(CollectibleType.COLLECTIBLE_FLIP, 6)
+                end)
+                assert(native.rooms_move(0, treasure, 0, -1))
+            end
+            if t == 890 then
+                assert(native.rooms_positions()["1"].index == other)
+                actor(0, function(p)
+                    assert(not p:HasCollectible(CollectibleType.COLLECTIBLE_FLIP, true))
+                    assert(visibleFlips() > 0, "First visitor missed the remote owner's Flip")
+                end)
+                assert(native.rooms_move(1, treasure, 0, -1))
+            end
+            if t == 925 then
+                together(treasure)
+                actor(1, function(p)
+                    assert(visibleFlips() > 0, "Flip disappeared when its owner joined")
+                    p:RemoveCollectible(CollectibleType.COLLECTIBLE_FLIP)
                     p:ChangePlayerType(PlayerType.PLAYER_LAZARUS_B)
                 end)
-                assert(native.rooms_teleport(1, treasure, 0))
             end
             if t == 970 or t == 1090 then
                 together(treasure)
@@ -314,7 +330,12 @@ function _IsaacLanFrame()
         local t, slot = status.verified, host and "0" or "1"
         local at = native.rooms_positions()[slot]
         if not host and t >= 35 and t < 130 and at and at.index >= 0 then
-            controls = 1
+            -- Stop on the stairs until the opening animation finishes.
+            local room = Game():GetRoom()
+            entrance = entrance or room:GetGridPosition(room:GetGridIndex(Vector(240, 280)))
+            local dx = entrance.X - Isaac.GetPlayer(native.rooms_heads()["1"]).Position.X
+            local tolerance = 6
+            controls = dx < -tolerance and 1 or dx > tolerance and 2 or 0
         elseif not host and t >= 185 and t < 275 and at and at.index < 0 then
             controls = 4
         elseif t >= 480 and t < 850 then

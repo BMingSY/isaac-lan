@@ -14,6 +14,7 @@ inline constexpr std::array sharedCollectibles{
     ids::collectible::sacredOrb,   ids::collectible::damoclesPassive,
     ids::collectible::tmtrainer,   ids::collectible::theresOptions,
     ids::collectible::moreOptions, ids::collectible::options,
+    ids::collectible::flip,
 };
 
 inline bool sharedCollectibleEffect(int item) {
