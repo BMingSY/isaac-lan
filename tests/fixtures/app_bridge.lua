@@ -13,7 +13,9 @@ return function(root, native, modules)
     RoomShape = RoomShape or enums.RoomShape
     GridRooms = GridRooms or enums.GridRooms
     GridCollisionClass = GridCollisionClass or enums.GridCollisionClass
-    EntityType = EntityType or {}
+    EntityType = EntityType or enums.EntityType
+    PickupVariant = PickupVariant or enums.PickupVariant
+    ItemPoolType = ItemPoolType or enums.ItemPoolType
     LevelStateFlag = LevelStateFlag
         or {
             STATE_COMPASS_EFFECT = 7,
@@ -67,11 +69,11 @@ return function(root, native, modules)
         "compat/rules/pvp_attacks",
         "compat/rules/pvp_health",
         "compat/items/pvp",
-        "compat/items/abyss",
         "compat/items/flat_file",
         "compat/items/door_stop",
         "compat/routes/devil_combat",
         "compat/rules/friendly_fire",
+        "compat/rules/boss_rewards",
         "compat/rules/loot_roll",
         "compat/rules/clear_charge",
         "compat/rules/room_gather",
@@ -89,7 +91,6 @@ return function(root, native, modules)
         "sync/map_visibility",
         "presentation/battle_royale",
         "compat/items/glitched",
-        "compat/characters/tainted_cain",
         "runtime/restart",
         "runtime/lifecycle_messages",
         "runtime/animation_skip",

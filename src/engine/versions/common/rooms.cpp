@@ -487,17 +487,31 @@ int __attribute__((fastcall)) collectibleCount(void* manager, void*, int item) {
     TeamScope team;
     return originalCollectibleCount(manager, item);
 }
-void withTypeQuery(int kind, Address caller, const std::function<void()>& query) {
-    // Share only the native shop and random collectible checks. Personal
-    // character checks, including Devil buyers, keep their room/actor scope.
+bool shareRoster(engine::native_room_queries::Source source, int kind, Address caller) {
+    // Only lend the roster at these generation checks. Looking up a character
+    // or its Birthright for a personal effect must keep its room/actor scope.
     using compat::characters::TeamEffect;
+    using engine::native_room_queries::Source;
+    if (source == Source::trinket)
+        return compat::items::sharedTrinketEffect(kind);
+    if (source == Source::birthright)
+        return (caller == bindings.entry.pedestalIsaacBirthrightReturn &&
+                compat::characters::sharedCharacterEffect(kind, TeamEffect::birthrightCycle)) ||
+               (caller == bindings.entry.itemPoolLostBirthrightReturn &&
+                compat::characters::sharedCharacterEffect(kind, TeamEffect::birthrightPool));
     const bool keeper = compat::characters::sharedCharacterEffect(kind, TeamEffect::shop) &&
                         (caller == bindings.entry.keeperShopQueryReturn ||
                          caller == bindings.entry.keeperPriceQueryReturn);
     const bool lost =
         compat::characters::sharedCharacterEffect(kind, TeamEffect::randomCollectibles) &&
         caller == bindings.entry.itemPoolTaintedLostReturn;
-    if (!keeper && !lost) {
+    const bool cycling = caller == bindings.entry.pedestalTaintedIsaacReturn &&
+                         compat::characters::sharedCharacterEffect(kind, TeamEffect::pedestalCycle);
+    return keeper || lost || cycling;
+}
+void withRosterQuery(engine::native_room_queries::Source source, int kind, Address caller,
+                     const std::function<void()>& query) {
+    if (!shareRoster(source, kind, caller)) {
         query();
         return;
     }
@@ -843,12 +857,12 @@ void __attribute__((fastcall)) award(void* room, void*) {
     if (runtime::replica())
         return;
     engine::ChallengeRewardScope scope;
-    if (!runtime::allowChallengeEvent("shared_award")) {
+    const auto type = at<unsigned>(reinterpret_cast<Address>(room), layout.room.type);
+    if (!compat::items::sharedAward(static_cast<roomOptions::RoomType>(type)) ||
+        !runtime::allowChallengeEvent("shared_award")) {
         originalAward(room);
         return;
     }
-    // Loot quantity and shared loot-affecting items use the original complete
-    // co-op roster; combat targeting continues to use only room occupants.
     TeamScope team;
     originalAward(room);
 }
@@ -1642,9 +1656,13 @@ int resetDealChances(lua_State*) {
     replicaDeals.reset();
     return 0;
 }
-bool advanceCoopReward(Address sprite) {
+int* coopRewardIndex(lua_State* L) {
+    const auto wrapper = static_cast<Address*>(lua.toUserdata(L, 1));
+    if (!wrapper || lua.rawLength(L, 1) != 8)
+        return nullptr;
+    const auto sprite = wrapper[1];
     if (!enabled || runtime::replica() || !layout.coopRewardIndex)
-        return false;
+        return nullptr;
     // Item callbacks also run between player updates, with the canonical
     // room selected but no temporary actor scope.
     const auto selected = at<Address>(game(), layout.game.room);
@@ -1654,7 +1672,7 @@ bool advanceCoopReward(Address sprite) {
     if (found == loaded.end() || found->second->replicaShell ||
         at<unsigned>(selected, layout.room.type) !=
             static_cast<unsigned>(roomOptions::RoomType::boss))
-        return false;
+        return nullptr;
     constexpr unsigned collectibleVariant = 100;
     const auto list = selected + layout.room.entities + layout.entityList.renderArray;
     const auto data = at<Address>(list, layout.entityList.data);
@@ -1665,23 +1683,34 @@ bool advanceCoopReward(Address sprite) {
         if (at<unsigned>(entity, layout.entity.type) != compat::ids::entity::pickup ||
             at<unsigned>(entity, layout.entity.variant) != collectibleVariant ||
             !at<bool>(entity, layout.entity.active) || at<int>(entity, layout.entity.subtype) <= 0)
-            return false;
-        // Ordinary pedestals have no co-op reward index. Count the same
-        // roster as native collection, including players in other rooms.
+            return nullptr;
         auto& index = at<int>(entity, *layout.coopRewardIndex);
+        return index >= 0 ? &index : nullptr;
+    }
+    return nullptr;
+}
+int pickupCoopRewardIndex(lua_State* L) {
+    const auto index = coopRewardIndex(L);
+    if (!index)
+        return 0;
+    lua.pushInteger(L, *index);
+    return 1;
+}
+int pickupAdvanceCoopReward(lua_State* L) {
+    const auto expected = lua.checkInteger(L, 2);
+    auto index = coopRewardIndex(L);
+    bool advanced = false;
+    if (index && *index == expected) {
+        // Count the same roster as native collection, including players in other rooms.
         TeamScope team;
         const auto count =
             originalLiving(reinterpret_cast<void*>(game() + layout.game.playerManager));
-        if (index < 0 || index >= count - 1)
-            return false;
-        ++index;
-        return true;
+        if (*index < count - 1) {
+            ++*index;
+            advanced = true;
+        }
     }
-    return false;
-}
-int pickupAdvanceCoopReward(lua_State* L) {
-    const auto sprite = static_cast<Address*>(lua.toUserdata(L, 1));
-    lua.pushBoolean(L, sprite && lua.rawLength(L, 1) == 8 && advanceCoopReward(sprite[1]));
+    lua.pushBoolean(L, advanced);
     return 1;
 }
 int pickupPrice(lua_State* L) {
@@ -3948,7 +3977,7 @@ bool install(Address base, void (*log)(const std::string&), HMODULE luaModule) {
            hook(bindings.entry.playerManagerCollectibleCount,
                 reinterpret_cast<void*>(collectibleCount),
                 reinterpret_cast<void**>(&originalCollectibleCount)) &&
-           engine::native_room_queries::install(image, withTypeQuery) &&
+           engine::native_room_queries::install(image, withRosterQuery) &&
            hook(bindings.entry.itemPoolGetCardEx, reinterpret_cast<void*>(getCardEx),
                 reinterpret_cast<void**>(&originalGetCardEx)) &&
            hook(bindings.entry.roomConfigRandomRoom, reinterpret_cast<void*>(randomRoom),
@@ -4055,8 +4084,10 @@ bool bind(lua_State* L, HMODULE module) {
     function("rooms_enable", enable);
     function("deal_chances", dealChances);
     function("deal_chances_reset", resetDealChances);
-    if (layout.coopRewardIndex)
+    if (layout.coopRewardIndex) {
+        function("pickup_coop_reward_index", pickupCoopRewardIndex);
         function("pickup_advance_coop_reward", pickupAdvanceCoopReward);
+    }
     function("pickup_price", pickupPrice);
     function("pill_state", pillState);
     function("rooms_move", request);

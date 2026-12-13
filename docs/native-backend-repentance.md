@@ -42,7 +42,9 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 ## 房间调度绑定
 
-`pickup_advance_coop_reward(pickupSprite)` 仅提供给忏悔后端。它在当前权威 Boss 房的渲染名单中核对有效道具底座，按全队原生存活人数判断是否还有下一份奖励。仅当底座的合作奖励序号（有符号整数，`+0x4d4`）非负且未到最后一份时递增一次并返回真。普通底座的序号为 `-1`。接口不持有实体引用，不生成道具，调用方仅在确认当前奖励被消耗时调用。
+`pickup_coop_reward_index(pickupSprite)` 和 `pickup_advance_coop_reward(pickupSprite, expectedIndex)` 仅由《忏悔》后端提供。两者都核对当前权威 Boss 房的渲染名单、实体类型、活动状态和非空道具底座。合作奖励序号是底座持有的有符号整数（`+0x4d4`），从 0 开始。普通底座的序号为 `-1`，与无效目标一样，查询无返回值，推进返回假。
+
+推进时要求当前序号仍等于调用方记录的序号，且按全队原生存活人数计算还有下一份奖励。满足条件时只递增一次并返回真。接口不保留实体引用或分配道具。[合作奖励规则](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/rules/boss_rewards.lua)根据交互前后的序号区分需要补发的底座和已经换过奖励的底座。
 
 `pickup_price(pickupSprite, playerSprite)` 仅对权威恶魔房中的有效买家和拾取物查询价格。临时使用买家名单，按恶魔交易槽位 `-2` 调用原版定价和折扣，不读取商店补货加价，不修改底座槽位。
 
@@ -75,6 +77,10 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 ## 角色附属状态
 
 [角色查询绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/room_queries.cpp)调用 `PlayerManager::HasPlayerType`（RVA `0x1ef580`），ECX 接收管理器，栈上接收角色类型并清栈四字节，结果仅取 AL。原生查询遍历管理器 `+0x10/+0x14` 的名单并排除非零 Variant；不能按忏悔＋的玩家指针返回值解释 EAX，也不额外改变原版的幽灵筛选规则。[共享查询组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/room_queries.cpp)让房间策略按调用来源临时借用队伍名单，嵌套调用及异常均恢复外层状态；直接查询只使用当前名单，不重复进入共享策略。安装冲突保留外部 Hook，失败后可重试。该组件由完整房间调度装配。
+
+同组的长子名分查询 `0x51e950` 接收角色类型，返回玩家指针。饰品查询 `0x51d550` 依次接收饰品 ID、槽位输出指针和备用槽标志，清栈十二字节，返回玩家指针。饰品倍率查询 `0x51db10` 接收饰品 ID，返回完整整数。三者均以 ECX 接收 PlayerManager，单参数入口清栈四字节，结果取 EAX。槽位指针原样转交，玩家对象由原生管理器持有。
+
+底座生成的角色、长子名分查询分别匹配返回地址 `0x2b77dd`、`0x2b77ee`，道具池中的角色、长子名分查询分别匹配 `0x2fee64`、`0x2fee24`。入口及调用点在启动时校验签名。按调用点和角色类型，或饰品 ID 借用名单。普通清房与合作奖励的范围遵循[共享规则](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md#道具效果的共享范围)。
 
 [遗骸形态绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/forgotten_form.h)使用[共享形态恢复组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/forgotten_form.h)。原生切换入口 `0x38df20` 以 ECX 接收角色、栈上接收强制切换和播放效果两个布尔参数，清栈八字节。恢复只接受遗骸／游魂的有效配对，类型、合作幽灵和配对指针分别读取 `Player+0x130c/+0x1f88/+0x1cb8`；目标形态相同不重复调用，配对对象仍由游戏持有。该能力由房间组件调用。
 

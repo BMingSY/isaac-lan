@@ -139,7 +139,9 @@ python tools/inspect_engine.py "$ISAAC_GAME_EXE" \
 
 离线场景通过 [`tests/offline/lua_worker.lua`](https://github.com/BMingSY/isaac-lan/blob/main/tests/offline/lua_worker.lua) 执行生产 Lua，[离线夹具](https://github.com/BMingSY/isaac-lan/tree/main/tests/fixtures) 提供有限接口和虚拟时间。新问题优先补能复现它的离线用例，再决定原生验收范围。
 
-两版的 `--case revive-command` 检查合作幽灵在同房与分房时通过 `/rebirth` 重生。`--case boss-reward-pickup` 验证主机取走第一个 Boss 奖励后，客机实际拾取弹簧锁钥匙、获得幸运与魂心、拾取两把钥匙并跨房保留效果。两版的 `--case devil-combat` 在已打开的恶魔房出口旁触发战斗，由客机实际尝试出门，并在清房后沿原路离开。
+两版均可组合运行 `--case boss-reward-pickup --case void-boss-reward --case abyss-boss-reward --case dismantle-boss-reward --case deal-boss-reward`，分别检查普通拾取、虚空吸收、无底坑吸收、里该隐分解和撒但圣经交易。交易场景检查虚空不能吸收未购买的第一件，买家付心后第二件免费，客机看到的价格和实际扣费一致。确认第二件 Boss 奖励稳定保留后，夹具将其固定为弹簧锁钥匙，核对客机拾取、幸运与魂心、两把钥匙、暂停及跨房保留效果，并检查没有多发奖励。
+
+两版的 `--case revive-command` 检查合作幽灵在同房与分房时通过 `/rebirth` 重生。两版的 `--case devil-combat` 在已打开的恶魔房出口旁触发战斗，由客机实际尝试出门，并在清房后沿原路离开。
 
 实体尺寸恢复的定向检查为 `bridge.entity-codec` 和 Windows `native.entity-size`，覆盖无 XML 配置的实体、重复尺寸、实际尺寸变化、原有碰撞形状与非法输入拒绝。实机使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case entity-size --case entity-fields --mod <Mod目录> --heap-check --record`，在同一对进程验证换层后的复活机、分房重聚、检查点重连及常规字段读写对照；用 Allstars 的旧实体表可覆盖配置缺失路径。Mod 文件只复制到隔离目录，不修改原安装；未订阅的创意工坊副本应准备为无 Workshop ID 的本地测试元数据，避免游戏自动移除它，保留 Lua 和资源文件原样。
 
@@ -377,6 +379,8 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 | 性能与资源 | [诊断参考](https://github.com/BMingSY/isaac-lan/blob/main/docs/diagnostics-and-resource-testing.md)：与其他实机分组分开运行，区分实际负载、采集／应用、传输与原生开销 |
 
 ## 道具效果专项
+
+使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `item-scope` 检查分房后的长子名分筛选与移除、清房二选一的生效房间，以及主客机看到的底座轮换。可与 `item-generation`、`flip-split`、`boss-reward-pickup` 共用一次启动，分别核对道具池与卡牌、另一面道具、合作 Boss 奖励。两版分别执行。
 
 [`run_item_audit.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_item_audit.py) 使用隔离主客机，逐项重新开局清除效果，复用组内进程。默认条件为主机同房、客机分房；药丸另覆盖普通和大颗形态。角色能力、概率生成、跨房／跨层／跨局奖励需要对应触发证据，不能仅凭成功获得道具或进程未崩溃判定兼容。
 

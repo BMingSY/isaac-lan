@@ -46,8 +46,10 @@ inline constexpr int waterFlowLoop = 473;
 } // namespace sound
 namespace player {
 inline constexpr int isaac = 0;
+inline constexpr int lost = 10;
 inline constexpr int forgotten = 16;
 inline constexpr int soul = 17;
+inline constexpr int isaacB = 21;
 inline constexpr int soulB = 40;
 inline constexpr int cainB = 23;
 inline constexpr int blueBabyB = 25;
@@ -65,6 +67,7 @@ inline constexpr int nightLight = 425;
 inline constexpr int compass = 21;
 inline constexpr int treasureMap = 54;
 inline constexpr int steamSale = 64;
+inline constexpr int xrayVision = 76;
 inline constexpr int blueMap = 246;
 inline constexpr int theresOptions = 249;
 inline constexpr int blackCandle = 260;
@@ -73,12 +76,19 @@ inline constexpr int restock = 376;
 inline constexpr int chaos = 402;
 inline constexpr int moreOptions = 414;
 inline constexpr int dInfinity = 489;
+inline constexpr int memberCard = 602;
 inline constexpr int damoclesPassive = 656;
+inline constexpr int bingeEater = 664;
 inline constexpr int options = 670;
+inline constexpr int glitchedCrown = 689;
 inline constexpr int sacredOrb = 691;
+inline constexpr int sanguineBond = 692;
 inline constexpr int flip = 711;
 inline constexpr int tmtrainer = 721;
 } // namespace collectible
+namespace trinket {
+inline constexpr int brokenGlasses = 187;
+} // namespace trinket
 namespace challenge {
 inline constexpr unsigned iRule = 26;
 inline constexpr unsigned deleteThis = 45;
