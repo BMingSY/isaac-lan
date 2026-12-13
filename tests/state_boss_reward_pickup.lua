@@ -2,6 +2,7 @@
 local native, config = assert(_IsaacLan), assert(_IsaacLanTest)
 local frame, gate = _IsaacLanFrame, native.net_gate
 local phase = native.net_phases()
+local abyss = config.route == "abyss-boss-reward"
 local latch = CollectibleType.COLLECTIBLE_LATCH_KEY
 local renders, linked, chosen, done = 0, false, false, false
 local origin, firstItem, firstTaken, taken
@@ -43,6 +44,10 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
         p2:SetMinDamageCooldown(90)
         local level = Game():GetLevel()
         if t == 30 then
+            if abyss then
+                p1:ChangePlayerType(PlayerType.PLAYER_APOLLYON_B)
+                p1:AddCollectible(CollectibleType.COLLECTIBLE_ABYSS, 6)
+            end
             level:SetStage(LevelStage.STAGE2_2, StageType.STAGETYPE_ORIGINAL)
             Game():StartStageTransition(true, 0, p1)
         end
@@ -77,7 +82,7 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
             end
         end
         local center = Game():GetRoom():GetCenterPos()
-        if firstItem and not firstTaken and p1:HasCollectible(firstItem, true) then
+        if not abyss and firstItem and not firstTaken and p1:HasCollectible(firstItem, true) then
             firstTaken = t
             p1.Position = center + Vector(-90, 60)
             report("first collected " .. firstItem)
@@ -95,10 +100,29 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
                 if pickup.SubType > 0 and pickup.Wait <= 0 then
                     if not firstTaken then
                         firstItem = firstItem or pickup.SubType
-                        p1.Position, p1.Velocity = pickup.Position, Vector.Zero
+                        if abyss then
+                            p1:UseActiveItem(CollectibleType.COLLECTIBLE_ABYSS, UseFlag.USE_NOANIM)
+                            firstTaken = t
+                            report("absorbed first reward " .. firstItem)
+                            break
+                        else
+                            p1.Position, p1.Velocity = pickup.Position, Vector.Zero
+                        end
                     elseif t < firstTaken + 100 then
                         break
                     elseif not before then
+                        if abyss then
+                            local locusts = Isaac.FindByType(
+                                EntityType.ENTITY_FAMILIAR,
+                                FamiliarVariant.ABYSS_LOCUST
+                            )
+                            assert(
+                                #locusts == 1 and pickup.Timeout < 0,
+                                "Abyss lost its locust or refill"
+                            )
+                            assert(not p1:HasCollectible(firstItem, true))
+                            report("Abyss locust and next reward " .. pickup.SubType)
+                        end
                         if pickup.SubType ~= latch then
                             report(
                                 "second native reward " .. pickup.SubType .. " fixed to " .. latch
@@ -117,6 +141,15 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
                 end
             end
         elseif t >= taken + 25 and not after then
+            if abyss then
+                for _, e in
+                    ipairs(
+                        Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE)
+                    )
+                do
+                    assert(e.SubType == 0, "Duplicate co-op reward after Abyss")
+                end
+            end
             after = sample("after")
             assert(
                 after.count == 1
