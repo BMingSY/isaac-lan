@@ -42,6 +42,8 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 ## 房间调度绑定
 
+`pickup_advance_coop_reward(pickupSprite)` 仅提供给忏悔后端。它在当前权威 Boss 房的渲染名单中核对有效道具底座，按全队原生存活人数判断是否还有下一份奖励。仅当底座的合作奖励序号（有符号整数，`+0x4d4`）非负且未到最后一份时递增一次并返回真。普通底座的序号为 `-1`。接口不持有实体引用，不生成道具，调用方仅在确认当前奖励被消耗时调用。
+
 `pickup_price(pickupSprite, playerSprite)` 仅对权威恶魔房中的有效买家和拾取物查询价格。临时使用买家名单，按恶魔交易槽位 `-2` 调用原版定价和折扣，不读取商店补货加价，不修改底座槽位。
 
 随行实体沿用[共享迁移规则](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)。仅对泪弹读取 `EntityTear+0x380` 的标志高 64 位，按位 127 和父实体或生成者的归属识别鲁多维科泪弹。迁移沿用游戏的房间实体列表和所有权。

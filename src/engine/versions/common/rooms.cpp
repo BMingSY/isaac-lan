@@ -1642,6 +1642,48 @@ int resetDealChances(lua_State*) {
     replicaDeals.reset();
     return 0;
 }
+bool advanceCoopReward(Address sprite) {
+    if (!enabled || runtime::replica() || !layout.coopRewardIndex)
+        return false;
+    // Item callbacks also run between player updates, with the canonical
+    // room selected but no temporary actor scope.
+    const auto selected = at<Address>(game(), layout.game.room);
+    const auto found = std::find_if(loaded.begin(), loaded.end(), [selected](const auto& entry) {
+        return entry.second->pointer == selected;
+    });
+    if (found == loaded.end() || found->second->replicaShell ||
+        at<unsigned>(selected, layout.room.type) !=
+            static_cast<unsigned>(roomOptions::RoomType::boss))
+        return false;
+    constexpr unsigned collectibleVariant = 100;
+    const auto list = selected + layout.room.entities + layout.entityList.renderArray;
+    const auto data = at<Address>(list, layout.entityList.data);
+    for (unsigned i = 0; i < at<unsigned>(list, layout.entityList.count); ++i) {
+        const auto entity = at<Address>(data, i * sizeof(Address));
+        if (!entity || entity + layout.entity.sprite != sprite)
+            continue;
+        if (at<unsigned>(entity, layout.entity.type) != compat::ids::entity::pickup ||
+            at<unsigned>(entity, layout.entity.variant) != collectibleVariant ||
+            !at<bool>(entity, layout.entity.active) || at<int>(entity, layout.entity.subtype) <= 0)
+            return false;
+        // Ordinary pedestals have no co-op reward index. Count the same
+        // roster as native collection, including players in other rooms.
+        auto& index = at<int>(entity, *layout.coopRewardIndex);
+        TeamScope team;
+        const auto count =
+            originalLiving(reinterpret_cast<void*>(game() + layout.game.playerManager));
+        if (index < 0 || index >= count - 1)
+            return false;
+        ++index;
+        return true;
+    }
+    return false;
+}
+int pickupAdvanceCoopReward(lua_State* L) {
+    const auto sprite = static_cast<Address*>(lua.toUserdata(L, 1));
+    lua.pushBoolean(L, sprite && lua.rawLength(L, 1) == 8 && advanceCoopReward(sprite[1]));
+    return 1;
+}
 int pickupPrice(lua_State* L) {
     auto pickupWrapper = static_cast<Address*>(lua.toUserdata(L, 1));
     auto playerWrapper = static_cast<Address*>(lua.toUserdata(L, 2));
@@ -4013,6 +4055,8 @@ bool bind(lua_State* L, HMODULE module) {
     function("rooms_enable", enable);
     function("deal_chances", dealChances);
     function("deal_chances_reset", resetDealChances);
+    if (layout.coopRewardIndex)
+        function("pickup_advance_coop_reward", pickupAdvanceCoopReward);
     function("pickup_price", pickupPrice);
     function("pill_state", pillState);
     function("rooms_move", request);

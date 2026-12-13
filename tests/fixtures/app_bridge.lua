@@ -67,6 +67,7 @@ return function(root, native, modules)
         "compat/rules/pvp_attacks",
         "compat/rules/pvp_health",
         "compat/items/pvp",
+        "compat/items/abyss",
         "compat/items/flat_file",
         "compat/items/door_stop",
         "compat/routes/devil_combat",

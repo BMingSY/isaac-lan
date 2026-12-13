@@ -270,6 +270,7 @@ inline constexpr unsigned left = 0, parent = 4, right = 8;
 inline constexpr unsigned nil = 0xd, id = 0x10, count = 0x14;
 } // namespace inventoryNode
 namespace pickup {
+inline constexpr unsigned coopRewardIndex = 0x4d4;
 inline constexpr unsigned flipSprite = 0x51c, flipVisible = 0x625;
 inline constexpr unsigned touched = 0x47c, optionsIndex = 0x478;
 inline constexpr unsigned price = 0x480, autoUpdatePrice = 0x484, shopItemId = 0x488;

@@ -191,6 +191,7 @@ struct Bindings {
             unsigned renderFrame;
             unsigned requestedMenu;
         } manager;
+        std::optional<unsigned> coopRewardIndex;
         struct Player {
             unsigned babySkin;
             unsigned chargeSprites;
