@@ -39,8 +39,8 @@ compat/rules/pvp_damage
 compat/rules/pvp_attacks
 compat/rules/pvp_health
 compat/items/pvp
-compat/items/abyss
 compat/rules/friendly_fire
+compat/rules/boss_rewards
 compat/rules/loot_roll
 compat/rules/clear_charge
 compat/rules/room_gather
@@ -100,7 +100,6 @@ compat/characters/forgotten
 compat/characters/isaac
 compat/characters/blue_baby
 compat/characters/keeper
-compat/characters/tainted_cain
 sync/effect_classes
 api/codec
 api/state

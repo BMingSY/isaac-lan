@@ -37,6 +37,7 @@ return {
     },
     FamiliarVariant = { ISAACS_BODY = 48, INCUBUS = 80 },
     PickupVariant = { PICKUP_COLLECTIBLE = 100 },
+    ItemPoolType = { POOL_BOSS = 2 },
     PlayerType = {
         PLAYER_ISAAC = 0,
         PLAYER_MAGDALENE = 1,

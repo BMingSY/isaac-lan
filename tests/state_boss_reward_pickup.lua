@@ -2,7 +2,18 @@
 local native, config = assert(_IsaacLan), assert(_IsaacLanTest)
 local frame, gate = _IsaacLanFrame, native.net_gate
 local phase = native.net_phases()
-local abyss = config.route == "abyss-boss-reward"
+local absorb = ({
+    ["abyss-boss-reward"] = CollectibleType.COLLECTIBLE_ABYSS,
+    ["void-boss-reward"] = CollectibleType.COLLECTIBLE_VOID,
+})[config.route]
+local dismantle = config.route == "dismantle-boss-reward"
+local initialStats, initialPickups, guestFloorKeys
+local function stats(p)
+    return table.concat(
+        { p.Damage, p.MaxFireDelay, p.ShotSpeed, p.MoveSpeed, p.TearRange, p.Luck },
+        ","
+    )
+end
 local latch = CollectibleType.COLLECTIBLE_LATCH_KEY
 local renders, linked, chosen, done = 0, false, false, false
 local origin, firstItem, firstTaken, taken
@@ -44,9 +55,14 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
         p2:SetMinDamageCooldown(90)
         local level = Game():GetLevel()
         if t == 30 then
-            if abyss then
-                p1:ChangePlayerType(PlayerType.PLAYER_APOLLYON_B)
-                p1:AddCollectible(CollectibleType.COLLECTIBLE_ABYSS, 6)
+            if absorb then
+                p1:ChangePlayerType(
+                    absorb == CollectibleType.COLLECTIBLE_ABYSS and PlayerType.PLAYER_APOLLYON_B
+                        or PlayerType.PLAYER_APOLLYON
+                )
+                p1:AddCollectible(absorb, 6)
+            elseif dismantle then
+                p1:ChangePlayerType(PlayerType.PLAYER_CAIN_B)
             end
             level:SetStage(LevelStage.STAGE2_2, StageType.STAGETYPE_ORIGINAL)
             Game():StartStageTransition(true, 0, p1)
@@ -82,7 +98,13 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
             end
         end
         local center = Game():GetRoom():GetCenterPos()
-        if not abyss and firstItem and not firstTaken and p1:HasCollectible(firstItem, true) then
+        if
+            not absorb
+            and not dismantle
+            and firstItem
+            and not firstTaken
+            and p1:HasCollectible(firstItem, true)
+        then
             firstTaken = t
             p1.Position = center + Vector(-90, 60)
             report("first collected " .. firstItem)
@@ -97,30 +119,47 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
                 ipairs(Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE))
             do
                 local pickup = e:ToPickup()
+                if dismantle and firstItem and not firstTaken and pickup.Wait > 0 then
+                    assert(not p1:HasCollectible(firstItem, true))
+                    assert(
+                        #Isaac.FindByType(EntityType.ENTITY_PICKUP) > initialPickups,
+                        "Missing salvage"
+                    )
+                    firstTaken = t
+                    p1.Position, p1.Velocity = center + Vector(-90, 60), Vector.Zero
+                    report("dismantled first reward " .. firstItem)
+                end
                 if pickup.SubType > 0 and pickup.Wait <= 0 then
                     if not firstTaken then
                         firstItem = firstItem or pickup.SubType
-                        if abyss then
-                            p1:UseActiveItem(CollectibleType.COLLECTIBLE_ABYSS, UseFlag.USE_NOANIM)
+                        if absorb then
+                            initialStats = stats(p1)
+                            p1:UseActiveItem(absorb, UseFlag.USE_NOANIM)
                             firstTaken = t
                             report("absorbed first reward " .. firstItem)
                             break
                         else
+                            if dismantle and not initialPickups then
+                                initialPickups = #Isaac.FindByType(EntityType.ENTITY_PICKUP)
+                            end
                             p1.Position, p1.Velocity = pickup.Position, Vector.Zero
                         end
                     elseif t < firstTaken + 100 then
                         break
                     elseif not before then
-                        if abyss then
+                        assert(pickup.Timeout < 0, "The second reward is expiring")
+                        if absorb then
+                            assert(not p1:HasCollectible(firstItem, true))
+                        end
+                        if absorb == CollectibleType.COLLECTIBLE_VOID then
+                            assert(initialStats ~= stats(p1), "Void did not grant stats")
+                            report("Void stats and next reward " .. pickup.SubType)
+                        elseif absorb == CollectibleType.COLLECTIBLE_ABYSS then
                             local locusts = Isaac.FindByType(
                                 EntityType.ENTITY_FAMILIAR,
                                 FamiliarVariant.ABYSS_LOCUST
                             )
-                            assert(
-                                #locusts == 1 and pickup.Timeout < 0,
-                                "Abyss lost its locust or refill"
-                            )
-                            assert(not p1:HasCollectible(firstItem, true))
+                            assert(#locusts == 1, "Abyss lost its locust")
                             report("Abyss locust and next reward " .. pickup.SubType)
                         end
                         if pickup.SubType ~= latch then
@@ -141,14 +180,10 @@ native.net_gate = function(capture, update, collect, restore, present, beginFloo
                 end
             end
         elseif t >= taken + 25 and not after then
-            if abyss then
-                for _, e in
-                    ipairs(
-                        Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE)
-                    )
-                do
-                    assert(e.SubType == 0, "Duplicate co-op reward after Abyss")
-                end
+            for _, e in
+                ipairs(Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE))
+            do
+                assert(e.SubType == 0, "Duplicate co-op reward")
             end
             after = sample("after")
             assert(
@@ -225,16 +260,22 @@ function _IsaacLanFrame()
             else
                 pauseSamples = 0
             end
-            if not taken and player(1):HasCollectible(latch, true) then
-                taken = s.verified
-                sample("second collected")
-            elseif taken and not after and s.verified >= taken + 45 then
+            if not taken then
+                if player(1):HasCollectible(latch, true) then
+                    taken = s.verified
+                    sample("second collected")
+                else
+                    -- Salvage can leave keys on the floor before Latch Key is taken.
+                    guestFloorKeys =
+                        #Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_KEY)
+                end
+            elseif not after and s.verified >= taken + 45 then
                 after = sample("after")
                 assert(
                     after.luck == 1
                         and after.souls == 2
                         and after.keys == 0
-                        and after.floorKeys == 2
+                        and after.floorKeys == guestFloorKeys + 2
                 )
             end
             moved = native.rooms_positions()["0"].index ~= native.rooms_positions()["1"].index
