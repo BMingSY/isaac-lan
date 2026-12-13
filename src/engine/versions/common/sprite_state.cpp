@@ -160,6 +160,24 @@ void applyAnimation(const pose::State& value, Address state) {
     }
 }
 
+void captureBlend(lan::Writer& writer, Address layer) {
+    // A transient invalid factor would make the entire snapshot unusable. Keep
+    // the native layer intact and use a coherent normal blend for this sample.
+    std::array<unsigned, blendValues> mode{};
+    for (unsigned i = 0; i < mode.size(); ++i) {
+        const auto offset = bindings.layer.blend[i];
+        if (offset) {
+            mode[i] = at<unsigned>(layer, *offset);
+            if (mode[i] > maxBlend) {
+                mode = bindings.layer.normalBlend;
+                break;
+            }
+        }
+    }
+    for (const auto word : mode)
+        writer.u32(word);
+}
+
 struct Layer {
     unsigned id = 0;
     std::string_view path;
@@ -313,8 +331,7 @@ int state(lua_State* L) {
                     writer.u8(at<bool>(p, offset));
                 for (auto offset : bindings.layer.numbers)
                     writer.u32(at<unsigned>(p, offset));
-                for (auto offset : bindings.layer.blend)
-                    writer.u32(offset ? at<unsigned>(p, *offset) : 0);
+                captureBlend(writer, p);
                 writer.u32(at<unsigned>(p, bindings.layer.flags));
             }
             lua.pushLString(L, reinterpret_cast<const char*>(writer.bytes.data() + 1),

@@ -19,6 +19,8 @@ struct Bindings {
         std::array<unsigned, layerValues> numbers;
         // The canonical fifth blend word is absent in Repentance and must be zero.
         std::array<std::optional<unsigned>, blendValues> blend;
+        // Native normal alpha blending, padded to the common five-word wire layout.
+        std::array<unsigned, blendValues> normalBlend;
         unsigned flags;
     } layer;
     struct Animation {
