@@ -175,6 +175,39 @@ lua_State applyPose(NativeSprite& object, const std::string& packet, bool useLoc
     require(sprite::state(&L) == 1, "Sprite restore return count changed");
     return L;
 }
+void checkBlendCapture() {
+    constexpr unsigned blendOffset = 0x78;
+#ifdef ISAAC_LAN_TEST_REPENTANCE
+    constexpr std::array<unsigned, nativeBlendCount> normal{1, 7, 1, 7};
+#else
+    constexpr std::array<unsigned, nativeBlendCount> normal{0, 1, 7, 1, 7};
+#endif
+    NativeSprite host, guest;
+    field<unsigned>(host.object.data(), 0x80) = field<unsigned>(guest.object.data(), 0x80) = 3;
+    const auto good = capture(host).output;
+    for (unsigned index = 0; index < nativeBlendCount; ++index) {
+        auto& word = field<unsigned>(host.layers[1].data(), blendOffset + index * sizeof(unsigned));
+        const auto original = word;
+        for (const auto bad : {33u, 0xffffffffu}) {
+            word = bad;
+            const Snapshot before(host);
+            auto packet = capture(host).output;
+            require(before.matches(host), "Capture rewrote native blend state");
+            require(applyPose(guest, packet).success, "Host emitted an undecodable blend mode");
+            for (unsigned j = 0; j < nativeBlendCount; ++j) {
+                for (unsigned layer : {0u, 1u, 2u})
+                    require(field<unsigned>(guest.layers[layer].data(),
+                                            blendOffset + j * sizeof(unsigned)) ==
+                                (layer == 1 ? normal[j] : j + 1),
+                            "Blend fallback escaped its layer");
+            }
+        }
+        word = original;
+        require(capture(host).output == good && applyPose(guest, good).success &&
+                    capture(guest).output == good,
+                "A later valid blend state was not restored byte-for-byte");
+    }
+}
 void checkAuthoredTracks() {
     NativeSprite host, guest;
     host.animate(0, {7, 7, 11}, {8, 14, 14});
@@ -341,6 +374,7 @@ int main() {
         require(!applyPose(one, packet).success && oneBefore.matches(one),
                 "Authority accepted a Sprite write");
         replica = true;
+        checkBlendCapture();
         require(applyPose(one, packet).success && oneBefore.matches(one),
                 "Repeated Sprite pose changed resources, filters or self references");
         for (unsigned length = 0; length < packet.size(); ++length)
