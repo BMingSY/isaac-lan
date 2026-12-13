@@ -123,6 +123,22 @@ local player = {
         return {}
     end,
 }
+do
+    -- A heart-priced deal must not become eligible when its price is cleared
+    -- during the same update, even alongside a free reward with the same seed.
+    local state, deal = fixture()
+    local free = state.add()
+    local oneHeart = -1
+    deal.Price = oneHeart
+    state.rules.beforeUse()
+    state.rules.collide(deal, player)
+    deal.Price, deal.Timeout, free.Timeout = 0, 3, 3
+    state.rules.update(deal)
+    state.rules.update(free)
+    assert(deal.Timeout == 3 and deal.sprite.index == 0 and deal.morphs == 0)
+    assert(free.Timeout == -1 and free.sprite.index == 1 and state.rolls == 1)
+end
+
 for _, id in ipairs({ 193, 541 }) do
     local state, first = fixture()
     state.rules.collide(first, player)
