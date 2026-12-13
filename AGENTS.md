@@ -20,6 +20,7 @@
 | 设计、同步契约、开发与验证说明 | [`docs/`](https://github.com/BMingSY/isaac-lan/tree/main/docs)；用户操作说明用 `README.md` | 文档随实际行为更新，对外发布文案遵循下方审阅约定 |
 
 - 修复前先判断职责：通用字段与状态一致性放在 [`src/bridge/sync/`](https://github.com/BMingSY/isaac-lan/tree/main/src/bridge/sync)，Boss、道具、角色、路线和第三方 Mod 的特殊规则放在对应的 [`compat/`](https://github.com/BMingSY/isaac-lan/tree/main/src/compat) 分类。
+- 调整道具、饰品或角色特性前，按[道具效果的共享范围](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md#道具效果的共享范围)逐项判断哪些效果全队共享、哪些由在场玩家独立触发。
 - [`app/`](https://github.com/BMingSY/isaac-lan/tree/main/src/app) 负责装配组件和调用顺序，[`runtime/`](https://github.com/BMingSY/isaac-lan/tree/main/src/runtime) 负责会话、房间与楼层生命周期，[`presentation/`](https://github.com/BMingSY/isaac-lan/tree/main/src/presentation) 负责本机显示；不要把新玩法规则继续堆进装配入口。
 - 优先复用现有原生接口和游戏 Lua API，尽量不修改 [`engine/versions/`](https://github.com/BMingSY/isaac-lan/tree/main/src/engine/versions)、网络传输、Hook 和原生所有权代码。
 - 确实缺少原生能力时，可以在版本后端补充最小、具名、范围受限的读写接口或上下文维护；玩法匹配、效果选择和同步策略仍放在上层。
