@@ -37,7 +37,7 @@
       "dll_sha256": "fb7307fe5784e36451ca886117e38014c833d2e4892066ba308b437074c0617e"
     },
     "collectible:416": {
-      "effect": "提升全队金币上限。",
+      "effect": "全队共享金币上限。额外清房掉落只在持有者所在房间判定。",
       "status": "verified",
       "evidence": "item-extra-special-20261017-02",
       "checks": "主客机持有、同房分房四组：全队上限从 99 升至 999，消费后 998；移除后恢复 99，双端一致。",
@@ -327,8 +327,28 @@
       "effect_status": "untested"
     },
     "collectible:670": {
-      "effect": "铁选：全队共享清房掉落二选一，背包仍归实际拾取者。",
-      "effect_status": "untested"
+      "effect": "仅持有者所在房间的普通清房掉落可二选一。"
+    },
+    "collectible:76": {
+      "effect": "队友先到也能按原版条件自动打开隐藏房入口。"
+    },
+    "collectible:602": {
+      "effect": "队友先进入商店也会生成会员商店入口。"
+    },
+    "collectible:619": {
+      "effect": "以撒的底座轮换和游魂的道具池筛选全队生效。其他角色按各自效果结算。"
+    },
+    "collectible:664": {
+      "effect": "全队生成的适用底座可轮换出食物。属性加成仍按个人持有情况结算。"
+    },
+    "collectible:689": {
+      "effect": "全队生成的适用道具底座按原版轮换候选道具。"
+    },
+    "collectible:692": {
+      "effect": "队友先进入恶魔房也会生成献祭尖刺。"
+    },
+    "trinket:187": {
+      "effect": "队友先进入宝箱房也按原版概率判定额外选项。"
     }
   },
   "audit": {
@@ -80830,8 +80850,7 @@
         "item-effect-fixes-20261018/native-11"
       ],
       "scope": "主机／客机，同房／分房；持有者与队友分别触发清房奖励二选一，背包保持个人归属。",
-      "effect_status": "verified",
-      "effect": "全队共享清房掉落二选一。"
+      "effect_status": "verified"
     },
     "collectible:396": {
       "candidate": "422474516ed5e3b45beaf2ea389151e47a5a95ea",

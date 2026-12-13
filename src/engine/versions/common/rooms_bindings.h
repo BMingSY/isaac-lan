@@ -60,6 +60,9 @@ struct Bindings {
         unsigned gridEntityTrapdoorUpdate;
         unsigned gridEntityTntUpdate;
         unsigned itemPoolGetCardEx;
+        unsigned pedestalTaintedIsaacReturn;
+        unsigned pedestalIsaacBirthrightReturn;
+        unsigned itemPoolLostBirthrightReturn;
         unsigned itemPoolTaintedLostReturn;
         unsigned keeperPriceQueryReturn;
         unsigned keeperRandomRoomReturn;

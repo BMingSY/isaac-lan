@@ -183,10 +183,35 @@ void compatibilityTargets() {
             !characters::sharedCharacterEffect(ids::player::lostB, characters::TeamEffect::shop) &&
             !characters::sharedCharacterEffect(0, characters::TeamEffect::randomCards),
         "Global character effects leaked into another trait or player type");
-    for (int item : {21, 54, 64, 246, 249, 260, 333, 376, 402, 414, 656, 670, 691, 711, 721})
+    require(characters::sharedCharacterEffect(ids::player::isaacB,
+                                              characters::TeamEffect::pedestalCycle) &&
+                characters::sharedCharacterEffect(ids::player::isaac,
+                                                  characters::TeamEffect::birthrightCycle) &&
+                !characters::sharedCharacterEffect(ids::player::isaac,
+                                                   characters::TeamEffect::pedestalCycle) &&
+                !characters::sharedCharacterEffect(ids::player::isaacB,
+                                                   characters::TeamEffect::birthrightCycle),
+            "Pedestal cycling confused Tainted Isaac and Isaac's Birthright");
+    for (int item : {21, 54, 64, 76, 246, 249, 260, 333, 376, 402, 414, 602, 656, 664, 689, 691,
+                     692, 711, 721})
         require(items::sharedCollectibleEffect(item), "A public passive effect became personal");
-    for (int item : {0, 1, 105, 381, 577, 590, 622, 628, 665})
+    for (int item : {0, 1, 105, 134, 199, 203, 241, 381, 416, 424, 514, 577, 590, 619, 622, 628,
+                     665, ids::collectible::options, 697})
         require(!items::sharedCollectibleEffect(item), "A personal inventory query became shared");
+    using isaac::roomOptions::RoomType;
+    require(items::sharedTrinketEffect(187) && !items::sharedTrinketEffect(123) &&
+                !items::sharedTrinketEffect(0),
+            "Broken Glasses must affect treasure choices without sharing personal trinkets");
+    require(characters::sharedCharacterEffect(ids::player::lost,
+                                              characters::TeamEffect::birthrightPool) &&
+                !characters::sharedCharacterEffect(ids::player::lostB,
+                                                   characters::TeamEffect::birthrightPool),
+            "The Lost's item filter leaked into Tainted Lost's extra life");
+    require(items::sharedAward(RoomType::boss) && items::sharedAward(RoomType::bossRush) &&
+                !items::sharedAward(RoomType::ordinary) &&
+                !items::sharedAward(RoomType::miniboss) &&
+                !items::sharedAward(RoomType::challenge) && !items::sharedAward(RoomType::shop),
+            "Clear bonuses and cooperative boss rewards need different rosters");
     require(characters::sharedKeeperShopSubtype(4, true) == 104 &&
                 characters::sharedKeeperShopSubtype(104, true) == 104 &&
                 characters::sharedKeeperShopSubtype(4, false) == 4 &&
