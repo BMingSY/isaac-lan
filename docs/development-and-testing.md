@@ -139,7 +139,7 @@ python tools/inspect_engine.py "$ISAAC_GAME_EXE" \
 
 离线场景通过 [`tests/offline/lua_worker.lua`](https://github.com/BMingSY/isaac-lan/blob/main/tests/offline/lua_worker.lua) 执行生产 Lua，[离线夹具](https://github.com/BMingSY/isaac-lan/tree/main/tests/fixtures) 提供有限接口和虚拟时间。新问题优先补能复现它的离线用例，再决定原生验收范围。
 
-两版均可组合运行 `--case boss-reward-pickup --case void-boss-reward --case abyss-boss-reward --case dismantle-boss-reward`，分别检查普通拾取、虚空吸收、无底坑吸收和里该隐分解。确认第二件 Boss 奖励稳定保留后，夹具将其固定为弹簧锁钥匙，核对客机拾取、幸运与魂心、两把钥匙、暂停及跨房保留效果，并检查没有多发奖励。
+两版均可组合运行 `--case boss-reward-pickup --case void-boss-reward --case abyss-boss-reward --case dismantle-boss-reward --case deal-boss-reward`，分别检查普通拾取、虚空吸收、无底坑吸收、里该隐分解和撒但圣经交易。交易场景检查虚空不能吸收未购买的第一件，买家付心后第二件免费，客机看到的价格和实际扣费一致。确认第二件 Boss 奖励稳定保留后，夹具将其固定为弹簧锁钥匙，核对客机拾取、幸运与魂心、两把钥匙、暂停及跨房保留效果，并检查没有多发奖励。
 
 两版的 `--case revive-command` 检查合作幽灵在同房与分房时通过 `/rebirth` 重生。两版的 `--case devil-combat` 在已打开的恶魔房出口旁触发战斗，由客机实际尝试出门，并在清房后沿原路离开。
 

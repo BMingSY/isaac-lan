@@ -74,6 +74,8 @@ local function fixture(plus)
             Index = #f.pickups + 1,
             InitSeed = 47,
             Price = 0,
+            ShopItemId = 0,
+            AutoUpdatePrice = true,
             Wait = 0,
             Timeout = -1,
             sprite = { index = 0 },
@@ -123,13 +125,55 @@ local player = {
         return {}
     end,
 }
+local dealSlot, oneHeart, twoHearts = -2, -1, -2
+do
+    local state, deal = fixture()
+    deal.Price, deal.ShopItemId = twoHearts, dealSlot
+    state.rules.collide(deal, player)
+    assert(deal.Price == twoHearts and deal.ShopItemId == dealSlot)
+    -- The game reuses the pedestal, including the price slot. A second
+    -- collision with the waiting refill can occur before its first update.
+    deal.sprite.index, deal.Wait, deal.Price = 1, 20, oneHeart
+    state.rules.collide(deal, player)
+    state.frame = state.frame + 1
+    state.rules.update(deal)
+    assert(deal.Price == 0 and deal.ShopItemId == 0 and deal.AutoUpdatePrice)
+    assert(deal.sprite.index == 1 and deal.Wait == 20 and deal.Timeout == -1)
+    assert(deal.morphs == 0 and state.rolls == 0)
+    deal.Price, deal.ShopItemId = oneHeart, dealSlot
+    state.rules.update(deal)
+    assert(deal.Price == oneHeart and deal.ShopItemId == dealSlot)
+end
+
+for _, case in ipairs({ "blocked", "use", "ordinary", "manual", "shop", "other-room", "plus" }) do
+    local state, deal = fixture(case == "plus")
+    local slot = case == "shop" and 1 or dealSlot
+    deal.Price, deal.ShopItemId, deal.AutoUpdatePrice = oneHeart, slot, case ~= "manual"
+    if case == "ordinary" then
+        deal.sprite.index = nil
+    end
+    if case == "use" then
+        state.rules.beforeUse()
+    else
+        state.rules.collide(deal, player)
+    end
+    if case == "other-room" then
+        state.room = state.room + 1
+    end
+    if case ~= "blocked" then
+        deal.sprite.index = 1
+    end
+    deal.Wait = 19
+    state.rules.update(deal)
+    assert(deal.Price == oneHeart and deal.ShopItemId == slot and state.rolls == 0, case)
+end
+
 do
     -- A heart-priced deal must not become eligible when its price is cleared
     -- during the same update, even alongside a free reward with the same seed.
     local state, deal = fixture()
     local free = state.add()
-    local oneHeart = -1
-    deal.Price = oneHeart
+    deal.Price, deal.ShopItemId = oneHeart, dealSlot
     state.rules.beforeUse()
     state.rules.collide(deal, player)
     deal.Price, deal.Timeout, free.Timeout = 0, 3, 3
