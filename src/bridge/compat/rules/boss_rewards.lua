@@ -1,9 +1,10 @@
--- Repentance reuses a co-op pedestal. A short removal timer can outlive
--- its reward, or remove the pedestal before the game advances it.
+-- Repentance reuses a co-op pedestal. A removal timer or a Devil deal
+-- price can survive the reward that owned it.
 return function(deps)
     local native = deps.native
     local pending = {}
     local absorbedLifetime, replacedLifetime = 4, 2
+    local devilSlot, ordinarySlot = -2, 0
 
     local function bossRoom()
         if not native.pickup_coop_reward_index then
@@ -19,12 +20,12 @@ return function(deps)
         end
     end
 
-    local function remember(p, room, frame)
-        if p.SubType <= 0 or p.Price ~= 0 or p.Timeout >= 0 then
+    local function remember(p, room, frame, deal)
+        if p.SubType <= 0 or p.Timeout >= 0 or (p.Price ~= 0 and not deal) then
             return
         end
         local index = native.pickup_coop_reward_index(p:GetSprite())
-        if index then
+        if index and (not deal or index == 0) then
             -- Morph can clear GetData() while keeping both the seed and item ID.
             pending[p.Index] = {
                 room = room,
@@ -32,6 +33,7 @@ return function(deps)
                 seed = p.InitSeed,
                 item = p.SubType,
                 index = index,
+                deal = deal,
             }
         end
     end
@@ -51,7 +53,8 @@ return function(deps)
         end
         local room, frame = bossRoom()
         if room then
-            remember(p, room, frame)
+            local deal = p.Price ~= 0 and p.ShopItemId == devilSlot and p.AutoUpdatePrice
+            remember(p, room, frame, deal)
         end
     end
 
@@ -68,8 +71,7 @@ return function(deps)
             not p:Exists()
             or p.InitSeed ~= previous.seed
             or p.SubType <= 0
-            or p.Price ~= 0
-            or p.Timeout <= 0
+            or (not previous.deal and (p.Price ~= 0 or p.Timeout <= 0))
         then
             return
         end
@@ -78,9 +80,18 @@ return function(deps)
             return
         end
         local sprite = p:GetSprite()
-        -- The pickup update has already decremented the timer once.
-        if p.Timeout == replacedLifetime - 1 and p.Wait > 0 then
-            if native.pickup_coop_reward_index(sprite) == previous.index + 1 then
+        -- Only the native refill proves the first purchase succeeded.
+        -- Repentance+ gives the next player an ordinary, unpriced pedestal.
+        if previous.deal or p.Timeout == replacedLifetime - 1 then
+            if p.Wait <= 0 or native.pickup_coop_reward_index(sprite) ~= previous.index + 1 then
+                return
+            end
+            if previous.deal and p.ShopItemId == devilSlot and p.AutoUpdatePrice then
+                p.ShopItemId = ordinarySlot
+                p.Price = 0
+            end
+            -- The pickup update has already decremented the timer once.
+            if p.Price == 0 and p.Timeout == replacedLifetime - 1 then
                 p.Timeout = -1
             end
         elseif
