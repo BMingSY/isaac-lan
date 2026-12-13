@@ -44,14 +44,15 @@ local devilCombat = _IsaacLanModules["compat/routes/devil_combat"](
 )
 callback(ModCallbacks.MC_POST_PEFFECT_UPDATE, devilCombat.update)
 local keeper = _IsaacLanModules["compat/characters/keeper"](native, RoomType, PickupVariant)
-local abyss = _IsaacLanModules["compat/items/abyss"](native, CollectibleType.COLLECTIBLE_ABYSS)
-local taintedCain = _IsaacLanModules["compat/characters/tainted_cain"](
-    native,
-    Game,
-    PlayerType,
-    RoomType,
-    PickupVariant
-)
+local bossRewards = _IsaacLanModules["compat/rules/boss_rewards"]({
+    native = native,
+    game = Game,
+    find = Isaac.FindByType,
+    pickup = EntityType.ENTITY_PICKUP,
+    collectible = PickupVariant.PICKUP_COLLECTIBLE,
+    boss = RoomType.ROOM_BOSS,
+    pool = ItemPoolType.POOL_BOSS,
+})
 local refreshFlatFileDoors = _IsaacLanModules["compat/items/flat_file"]({
     native = native,
     game = Game,
@@ -90,11 +91,10 @@ callback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, entity, amount, flags, sou
 end)
 callback(ModCallbacks.MC_USE_ITEM, function(_, item, _, player)
     friendlyFire.useItem(item, player)
-    abyss.afterUse(item)
 end)
 callback(ModCallbacks.MC_PRE_USE_ITEM, function(_, item, _, player)
     friendlyFire.beforeUseItem(item, player)
-    abyss.beforeUse(item)
+    bossRewards.beforeUse()
 end)
 local chat, feedback
 local function lootAllocation()
@@ -303,17 +303,16 @@ callback(ModCallbacks.MC_POST_PICKUP_INIT, function(_, pickup)
     challenge.pickup(pickup)
 end)
 callback(ModCallbacks.MC_POST_PICKUP_UPDATE, function(_, pickup)
-    taintedCain.update(pickup)
+    bossRewards.update(pickup)
     challenge.pickup(pickup)
 end)
 callback(ModCallbacks.MC_PRE_PICKUP_COLLISION, function(_, pickup, collider)
-    taintedCain.collide(pickup, collider)
+    bossRewards.collide(pickup, collider)
     keeper.collide(pickup, collider)
     return challenge.collide(pickup, collider)
 end)
 callback(ModCallbacks.MC_POST_NEW_LEVEL, function()
-    taintedCain.reset()
-    abyss.reset()
+    bossRewards.reset()
     devilCombat.reset()
     challenge.level()
 end)
@@ -590,8 +589,7 @@ local function prepareCheckpoint()
     end
 end
 callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
-    taintedCain.reset()
-    abyss.reset()
+    bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()
     roomRules.reset()
@@ -623,8 +621,7 @@ callback(ModCallbacks.MC_POST_UPDATE, function()
     prepareCheckpoint()
 end)
 callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
-    taintedCain.reset()
-    abyss.reset()
+    bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()
     roomRules.reset()

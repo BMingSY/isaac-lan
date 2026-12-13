@@ -42,7 +42,9 @@ MenuManager 全局指针 RVA `0x7fd688`，页字段 `+0x38`；标题、存档、
 
 ## 房间调度绑定
 
-`pickup_advance_coop_reward(pickupSprite)` 仅提供给忏悔后端。它在当前权威 Boss 房的渲染名单中核对有效道具底座，按全队原生存活人数判断是否还有下一份奖励。仅当底座的合作奖励序号（有符号整数，`+0x4d4`）非负且未到最后一份时递增一次并返回真。普通底座的序号为 `-1`。接口不持有实体引用，不生成道具，调用方仅在确认当前奖励被消耗时调用。
+`pickup_coop_reward_index(pickupSprite)` 和 `pickup_advance_coop_reward(pickupSprite, expectedIndex)` 仅由《忏悔》后端提供。两者都核对当前权威 Boss 房的渲染名单、实体类型、活动状态和非空道具底座。合作奖励序号是底座持有的有符号整数（`+0x4d4`），从 0 开始。普通底座的序号为 `-1`，与无效目标一样，查询无返回值，推进返回假。
+
+推进时要求当前序号仍等于调用方记录的序号，且按全队原生存活人数计算还有下一份奖励。满足条件时只递增一次并返回真。接口不保留实体引用或分配道具。[合作奖励规则](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/rules/boss_rewards.lua)根据交互前后的序号区分需要补发的底座和已经换过奖励的底座。
 
 `pickup_price(pickupSprite, playerSprite)` 仅对权威恶魔房中的有效买家和拾取物查询价格。临时使用买家名单，按恶魔交易槽位 `-2` 调用原版定价和折扣，不读取商店补货加价，不修改底座槽位。
 
