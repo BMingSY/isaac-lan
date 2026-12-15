@@ -1,5 +1,6 @@
 # Windows PowerShell 5.1. This file only reads process snapshots, Procmon XML and local logs.
 . (Join-Path $PSScriptRoot 'Findings.ps1')
+$script:StartupDiagnosticVersion = '3.1'
 
 function Read-GameSnapshot {
     $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -270,6 +271,9 @@ function Get-GameReport($Game, $Events, [bool]$FromStart, [string]$WindowsRoot, 
         if ($snapshot.Launch.Parent) {
             "启动游戏的父进程　$($snapshot.Launch.Parent)（PID $($snapshot.Launch.ParentId)）"
         }
+        foreach ($path in @($snapshot.Launch.Compatibility | Where-Object Unreadable | Select-Object -ExpandProperty Exe -Unique)) {
+            "未能完整读取兼容性设置　$path"
+        }
         if ($snapshot.Launch.ErrorText) {
             "策略读取提示　$($snapshot.Launch.ErrorText)"
         }
@@ -377,7 +381,7 @@ function Get-GameReport($Game, $Events, [bool]$FromStart, [string]$WindowsRoot, 
 }
 
 function New-StartupReport($Xml, $Snapshots, $Security, [string[]]$Notes, $CaptureStart, [string]$Marker, [switch]$TraceOnly) {
-    'Isaac LAN · Windows 启动诊断 v3'
+    "Isaac LAN · Windows 启动诊断 v$script:StartupDiagnosticVersion"
     "生成时间　$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz')"
     $traceNotes = @()
     $events = @()

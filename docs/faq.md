@@ -21,7 +21,7 @@
 | `collect_steam_logs.ps1` | 读取近期启动及联机日志，整理 Steam 连接事件与线路采样并生成反馈 ZIP。 |
 | `startup-diagnostics/Capture.ps1` | 调度当前进程检查、启动录制或已有录制回放，保存并打开报告。 |
 | `startup-diagnostics/Report.ps1` | 汇总游戏进程、模块路径、Windows 事件和启动日志，生成中文报告。 |
-| `startup-diagnostics/Findings.ps1` | 核对安装文件、进程策略、DLL 访问顺序和菜单错误，给出诊断结论及处理办法。 |
+| `startup-diagnostics/Findings.ps1` | 核对安装文件、游戏与 Steam 的兼容性设置、进程策略、DLL 访问顺序和菜单错误，给出处理办法。 |
 | `startup-diagnostics/ReplayFacts.ps1` | 随录制保存进程快照，回放时核对录制标记、游戏路径、PID 和启动时间。 |
 
 ## Q：安装或卸载报错怎么办？
@@ -70,17 +70,20 @@ STEAM_FEX_MULTIBLOCK=0 WINEDLLOVERRIDES="winmm=n,b" %command%
 
 ## Q：Windows 上装好了 Isaac LAN，游戏里却找不到局域网联机入口怎么办？
 
-A：退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理 → 浏览本地文件」。
+A：先让游戏停在缺少入口的菜单，双击解压目录里的 **`Diagnose-Startup.cmd`**。查看中文报告开头的「结果」和「处理」。这一步不会修改兼容性设置，也不需要录制。
 
-1. 找到 `isaac-ng.exe`，查看同一目录下有没有 `winmm.dll`。如果缺少，重新运行安装包里的 `Install.cmd`，选择这里的 `isaac-ng.exe`。
-2. 右键 `isaac-ng.exe`，打开「属性 → 兼容性」，检查 **「禁用全屏优化」**，再打开「更改所有用户的设置」检查同一项。在哪一处已勾选，就在哪一处取消勾选并保存。
-3. 在 Steam 客户端左上角选择「Steam → 退出」，等客户端完全关闭后重新打开 Steam。也可以直接重启电脑。
+**报告建议检查兼容性时**，注意看列出的程序路径。Steam 和游戏可以分别设置兼容性。
 
-从 Steam 库启动游戏，选择存档后打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
+1. 退出游戏，在 Steam 左上角选择「Steam → 退出」，等客户端完全关闭。
+2. 右键报告列出的 `steam.exe` 或 `isaac-ng.exe`，打开「属性 → 兼容性」。标为所有用户的选项在「更改所有用户的设置」里。
+3. 按报告取消勾选「以兼容模式运行这个程序」（如 Windows 8）或「禁用全屏优化」，保存后重新打开 Steam。
+4. 从 Steam 库启动游戏，选择存档后打开「联机模式（Online）→ 局域网联机」。忏悔在 Steam 联机不可用时会直接显示「创建房间」和「加入房间」。
 
-如果仍找不到入口，双击解压目录里的 **`Diagnose-Startup.cmd`**。游戏已停在菜单时，工具会直接检查这次启动。要查明 Windows 如何选择 `winmm.dll`，先退出游戏再双击，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。
+**报告提示缺少安装文件时**，退出游戏，在 Steam 库中右键《以撒的结合》，选择「管理 → 浏览本地文件」。重新运行安装包里的 `Install.cmd`，选择该目录的 `isaac-ng.exe`。
 
-打开的中文报告会列出结果、依据和处理办法。同时看到游戏目录和系统目录的 `winmm.dll`，以及联机主体 `isaac_lan_probe.dll`，是正常的加载结果。需要反馈时可发送 `诊断报告.txt`。要重读本机上次录制，双击 **`Analyze-Startup-Trace.cmd`**，也可以把已有的 `startup.pml` 拖到这个入口上。
+**仍找不到入口时**，停在菜单再次运行诊断。正常加载时，报告会同时列出游戏目录和系统目录的 `winmm.dll`，以及联机主体 `isaac_lan_probe.dll`。需要反馈时可发送新的 `诊断报告.txt`。
+
+如需录制启动过程，先退出游戏再双击 `Diagnose-Startup.cmd`，按窗口提示允许微软 Process Monitor 录制，然后从 Steam 启动游戏并停在缺少入口的菜单。首次录制需要联网下载微软工具，录制约 90 秒。双击 `Analyze-Startup-Trace.cmd` 可重读本机上次录制，也可把已有的 `startup.pml` 拖到这个入口上。重读时只使用录制时保存的兼容性信息。
 
 ## Q：切换忏悔和忏悔＋需要重装吗？
 
