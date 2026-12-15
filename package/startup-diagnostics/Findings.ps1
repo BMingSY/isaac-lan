@@ -5,8 +5,53 @@ function Import-LaunchPolicy {
     }
 }
 
+function Read-CompatibilityLayer([string]$Path, [string]$Hive, [string]$View) {
+    $base = $key = $null
+    try {
+        $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive, $View)
+        $key = $base.OpenSubKey('SOFTWARE\Microsoft\Windows NT\CurrentVersion\AppCompatFlags\Layers')
+        if ($key) {
+            $key.GetValue($Path, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        }
+    } finally {
+        if ($key) {
+            $key.Dispose()
+        }
+        if ($base) {
+            $base.Dispose()
+        }
+    }
+}
+
+function Get-SavedCompatibility([string]$Path) {
+    if (!$Path) {
+        return
+    }
+    $views = if ([Environment]::Is64BitOperatingSystem) {
+        'Registry64', 'Registry32'
+    } else {
+        'Registry32'
+    }
+    # The two registry views can expose the same value. Report each checkbox once per scope.
+    foreach ($hive in 'CurrentUser', 'LocalMachine') {
+        $unreadable = $false
+        $flags = @(foreach ($view in $views) {
+                try {
+                    (Read-CompatibilityLayer $Path $hive $view) -split '\s+'
+                } catch {
+                    $unreadable = $true
+                }
+            })
+        $mode = $flags -match '^(WIN95|WIN98|WIN2000|WINXPSP[23]|VISTARTM|VISTASP[12]|WIN7RTM|WIN8RTM|WIN81RTM)$' | Select-Object -First 1
+        $fullscreen = $flags -contains 'DISABLEDXMAXIMIZEDWINDOWEDMODE'
+        if ($mode -or $fullscreen -or $unreadable) {
+            [pscustomobject]@{ Exe = $Path; Hive = $hive; Mode = $mode; DisableFullscreen = $fullscreen; Unreadable = $unreadable }
+        }
+    }
+}
+
 function Get-LaunchContext($Snapshot, $Previous) {
-    $context = [pscustomobject]@{ PreferSystem32 = 'UNKNOWN'; Parent = ''; ParentId = $null; ErrorText = '' }
+    $context = [pscustomobject]@{ PreferSystem32 = 'UNKNOWN'; Parent = ''; ParentId = $null; ErrorText = ''; Compatibility = @() }
     if (!$Snapshot.Started) {
         return $context
     }
@@ -30,19 +75,21 @@ function Get-LaunchContext($Snapshot, $Previous) {
         }
         $context.Parent = $Previous.Parent
         $context.ParentId = $Previous.ParentId
+        $context.Compatibility = $Previous.Compatibility
         return $context
     }
+    $context.Compatibility = @(Get-SavedCompatibility $Snapshot.Exe)
     try {
-        $child = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $Snapshot.Id) -Property ParentProcessId, CreationDate -ErrorAction Stop
+        $child = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $Snapshot.Id) -Property ParentProcessId, CreationDate, SessionId -ErrorAction Stop
         if ($child -and [math]::Abs(($child.CreationDate.ToUniversalTime() - $Snapshot.Started).TotalMilliseconds) -lt 1) {
-            $parent = Get-Process -Id $child.ParentProcessId -ErrorAction Stop
-            try {
-                if ($parent.StartTime.ToUniversalTime() -le $Snapshot.Started) {
-                    $context.Parent = $parent.ProcessName + '.exe'
-                    $context.ParentId = $parent.Id
+            # The x86 host cannot reliably read a 64-bit Steam path via Process.MainModule.
+            $parent = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $child.ParentProcessId) -Property Name, ExecutablePath, CreationDate, SessionId -ErrorAction Stop
+            if ($parent -and $parent.SessionId -eq $child.SessionId -and $parent.CreationDate.ToUniversalTime() -le $Snapshot.Started) {
+                $context.Parent = $parent.Name
+                $context.ParentId = $child.ParentProcessId
+                if ($parent.Name -eq 'steam.exe' -and [IO.Path]::GetFileName($parent.ExecutablePath) -eq 'steam.exe') {
+                    $context.Compatibility += @(Get-SavedCompatibility $parent.ExecutablePath)
                 }
-            } finally {
-                $parent.Dispose()
             }
         }
     } catch {
@@ -199,6 +246,42 @@ function New-Finding([string]$Level, [string]$Reason, [string]$Evidence, [string
     [pscustomobject]@{ Level = $Level; Reason = $Reason; Evidence = $Evidence; Action = $Action }
 }
 
+function Get-CompatibilityAction($Settings, [bool]$TraceOnly) {
+    $steps = @(foreach ($item in $Settings) {
+            $options = @()
+            if ($item.Mode -eq 'WIN8RTM') {
+                $options += '「以兼容模式运行这个程序」（Windows 8）'
+            } elseif ($item.Mode) {
+                $options += '「以兼容模式运行这个程序」'
+            }
+            if ($item.DisableFullscreen) {
+                $options += '「禁用全屏优化」'
+            }
+            if (!$options.Count) {
+                continue
+            }
+            $scope = if ($item.Hive -eq 'LocalMachine') {
+                '打开「更改所有用户的设置」'
+            } else {
+                '当前用户'
+            }
+            "         $($item.Exe)（$scope）　$($options -join '、')"
+        })
+    if (!$steps.Count) {
+        return
+    }
+    @(
+        '1. 退出游戏，在 Steam 左上角选择「Steam → 退出」，等客户端完全关闭。'
+        '      2. 右键下列程序，打开「属性 → 兼容性」，取消勾选对应选项并保存。'
+        if ($TraceOnly) {
+            '         以下是录制时保存的设置，已取消的选项可跳过。'
+        }
+        $steps
+        '      3. 重新打开 Steam，从库中启动游戏，选好存档后进入「联机模式（Online）」。'
+        '      看到「局域网联机」或直接看到「创建房间」「加入房间」就可以了。若仍无入口，停在菜单再次运行 Diagnose-Startup.cmd。'
+    ) -join [Environment]::NewLine
+}
+
 function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLines, [bool]$FullTrace, [string]$WindowsRoot, [bool]$TraceOnly) {
     $folder = [IO.Path]::GetDirectoryName($Game.Exe)
     $local = [IO.Path]::Combine($folder, 'winmm.dll')
@@ -297,8 +380,15 @@ function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLine
         return New-Finding '证据不足' '当前记录不足以判定本地加载器是否被跳过。' '尚未同时取得完整模块快照或启动覆盖，以及系统 winmm.dll 的加载记录。' '让游戏停在缺少入口的菜单后双击「Diagnose-Startup.cmd」。如果游戏提前退出，请在启动游戏前运行诊断。'
     }
     $policy = $Game.Snapshot.Launch.PreferSystem32
+    # Saved settings suggest a reversible test. They do not establish which rules ran.
+    $action = if ($LocalDisk.State -eq 'Match') {
+        Get-CompatibilityAction $Game.Snapshot.Launch.Compatibility $TraceOnly
+    }
     if ($policy -eq 'ON' -and $LocalDisk.State -eq 'Match' -and !$Access.First) {
-        return New-Finding '最符合现有证据' '游戏进程启用了 Windows「系统目录优先」，实际加载了系统的 winmm.dll。' '已读到本次游戏进程的生效策略，游戏目录的加载器与安装记录一致。策略由谁设置尚无记录。' '从 Steam 菜单彻底退出客户端，从 Windows 开始菜单打开 Steam，再从库中启动游戏。若同样复现，将报告交给维护者核对策略来源。'
+        if (!$action) {
+            $action = '从 Steam 菜单彻底退出客户端，从 Windows 开始菜单打开 Steam，再从库中启动游戏。若同样复现，将报告交给维护者核对策略来源。'
+        }
+        return New-Finding '最符合现有证据' '游戏进程启用了 Windows「系统目录优先」，实际加载了系统的 winmm.dll。' '已读到本次游戏进程的生效策略，游戏目录的加载器与安装记录一致。策略由谁设置尚无记录。' $action
     }
     if ($Access.Outcome -eq 'SUCCESS') {
         $observed = if ($Access.System) {
@@ -306,7 +396,10 @@ function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLine
         } else {
             '游戏成功访问过本地 winmm.dll，快照中只观察到系统副本。'
         }
-        return New-Finding '原因待确认' $observed (Format-TraceEvent $Access.Last) '文件已能访问，访问成功仍不足以确定是哪一步选择了系统副本。请把这份报告交给维护者。'
+        if (!$action) {
+            $action = '文件已能访问，访问成功仍不足以确定是哪一步选择了系统副本。请把这份报告交给维护者。'
+        }
+        return New-Finding '原因待确认' $observed (Format-TraceEvent $Access.Last) $action
     }
     $evidence = if ($FullTrace -and $Access.System -and !$Access.First) {
         '从游戏启动到系统副本首次加载，跟踪中没有本地 winmm.dll 的打开记录。'
@@ -324,8 +417,11 @@ function Get-StartupFinding($Game, $Paths, $LocalDisk, $Access, $Block, $LogLine
     } else {
         $evidence += ' 未能读取该进程的加载策略。'
     }
-    $action = if ($TraceOnly -and !$Game.Snapshot.Launch) {
-        '下次复现时，游戏停在菜单就可双击「Diagnose-Startup.cmd」，自动补查当前游戏的策略。'
+    if ($action) {
+        return New-Finding '建议检查兼容性' '游戏目录的 winmm.dll 校验通过，但未看到 Isaac LAN 加载器启动。' ($evidence + ' 保存的兼容性设置可能影响启动，需复测确认。') $action
+    }
+    $action = if ($TraceOnly -and $null -eq $Game.Snapshot.Launch.Compatibility) {
+        '这份录制没有保存兼容性设置。请在游戏停在菜单时双击「Diagnose-Startup.cmd」，检查当前游戏和 Steam 的设置。'
     } elseif ($FullTrace) {
         '请将这份报告发给维护者。单凭已加载模块和系统调用栈无法指认某个补丁。'
     } else {

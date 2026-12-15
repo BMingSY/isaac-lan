@@ -816,6 +816,68 @@ foreach ($policy in 'ON', 'OFF', 'UNKNOWN') {
                     self.assertIn("原因待确认", finding)
                 self.assertNotIn("language_unlocker", finding)
 
+    def test_startup_compatibility_advice_and_replay(self):
+        package = self.build_installer_directory("诊断 [compatibility]")
+        output = self.root / "reports.json"
+        result = powershell(
+            ROOT / "tests/fixtures/startup_compatibility.ps1",
+            windows_path(package / "startup-diagnostics"),
+            windows_path(output),
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        reports = json.loads(output.read_bytes())
+        for case in ("steam", "replay"):
+            with self.subTest(case=case):
+                report = reports[case]
+                self.assertIn(r"D:\Steam\steam.exe", report)
+                self.assertIn("当前用户", report)
+                self.assertIn("Windows 8", report)
+                self.assertIn("以兼容模式运行这个程序", report)
+                self.assertEqual(report.count("禁用全屏优化"), 1)
+                self.assertIn("Steam → 退出", report)
+                self.assertIn("局域网联机", report)
+                self.assertNotIn("【已定位】", report)
+                self.assertNotIn("RUNASADMIN", report)
+        self.assertIn("录制时", reports["replay"])
+        self.assertIn("Windows 8", reports["versionOnly"])
+        self.assertNotIn("禁用全屏优化", reports["versionOnly"])
+        self.assertIn("更改所有用户的设置", reports["game"])
+        self.assertIn("禁用全屏优化", reports["game"])
+        self.assertNotIn("以兼容模式运行这个程序", reports["game"])
+        self.assertNotIn(r"D:\Steam\steam.exe", reports["game"])
+        self.assertIn(
+            r"E:\Game\isaac-ng.exe（打开「更改所有用户的设置」）　「禁用全屏优化」",
+            reports["bothPrograms"],
+        )
+        self.assertIn(
+            r"D:\Steam\steam.exe（当前用户）　「以兼容模式运行这个程序」", reports["bothPrograms"]
+        )
+        self.assertIn("系统目录优先", reports["policy"])
+        self.assertIn("Windows 8", reports["policy"])
+        self.assertIn("未能完整读取兼容性设置", reports["unreadable"])
+        self.assertIn("菜单代码已就绪", reports["ready"])
+        self.assertIn("缺少安装文件", reports["missing"])
+        self.assertIn("被拒绝", reports["denied"])
+        for case in (
+            "ready",
+            "missing",
+            "mismatch",
+            "denied",
+            "local",
+            "partial",
+            "unrelated",
+            "reusedChild",
+            "reusedParent",
+            "otherSession",
+            "otherParent",
+            "unreadable",
+            "oldReplay",
+        ):
+            with self.subTest(case=case):
+                self.assertNotIn("取消勾选", reports[case])
+                self.assertNotIn("Windows 8", reports[case])
+        self.assertIn("Diagnose-Startup.cmd", reports["oldReplay"])
+
     def test_packaged_launchers_preserve_exit_code_after_pause(self):
         launchers = self.build_installer_directory("launchers with spaces")
         wrapper = self.root / "run-launcher.ps1"

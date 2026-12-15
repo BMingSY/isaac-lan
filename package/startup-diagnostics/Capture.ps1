@@ -238,7 +238,7 @@ function Save-Snapshots($Map) {
         if ($previous -and $previous.Complete -and !$s.Complete) {
             continue
         }
-        if ($s.Started) {
+        if ($s.Started -and $s.Exe) {
             $s.Launch = Get-LaunchContext $s $previous.Launch
         }
         $Map[$key] = $s
@@ -313,7 +313,7 @@ function Invoke-Capture {
     }
     [void][IO.Directory]::CreateDirectory($work)
     try {
-        Write-Host 'Isaac LAN 启动诊断 v3　｜　完成后会自动打开中文报告。'
+        Write-Host "Isaac LAN 启动诊断 v$script:StartupDiagnosticVersion　｜　完成后会自动打开中文报告。"
         Save-Snapshots $snapshots
         if ($snapshots.Count) {
             $basic = $true
