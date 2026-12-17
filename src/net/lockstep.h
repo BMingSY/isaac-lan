@@ -16,6 +16,10 @@ class Lockstep {
     std::uint64_t digest = 0;
 
   public:
+    // A transport failure may reclaim the seat. Protocol and digest failures
+    // must not trigger an automatic reload of a potentially divergent run.
+    bool reconnectable = true;
+    std::optional<Start> checkpoint;
     struct Desync : std::runtime_error {
         using std::runtime_error::runtime_error;
     };

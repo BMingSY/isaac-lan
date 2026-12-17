@@ -79,6 +79,11 @@ class Session {
     const std::array<Choice, maxPlayers>& choices() const;
     bool submit(std::uint32_t tick, const InputFrame& input, std::optional<InputRoom> room = {});
     bool lockstep() const;
+    bool canReconnect() const;
+    // The native exit transaction protects the local save until it completes.
+    // Only then can a seat join the shared checkpoint restart.
+    bool saveLockstepCheckpoint(Start settings);
+    void lockstepAtMenu();
     bool inputDue() const;
     // State mode coalesces remote samples. Lockstep consumes one per seat in order.
     std::optional<Frame> take();

@@ -535,7 +535,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     else if (!publicRoom)
         setType(privateLobby);
     std::string admission = "1";
-    if (!inLobby && (hostMode == SyncMode::lockstep || appliedType == publicLobby))
+    if (!inLobby && appliedType == publicLobby)
         admission = "0"; // Keep seats private if Steam hasn't applied the visibility change yet.
     else if (!inLobby) {
         admission = reservedPrefix;
@@ -550,7 +550,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     }
     if (inLobby && publicRoom && publishedAdmission == "1")
         setType(publicLobby);
-    updatePresence(!inLobby && hostMode != SyncMode::lockstep);
+    updatePresence(!inLobby);
 }
 void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
                  Logger log) {

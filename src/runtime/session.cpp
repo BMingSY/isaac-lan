@@ -791,7 +791,10 @@ void updateOne(const backend::Call& original) {
     }
     if (session &&
         (session->phase() == lan::Phase::waiting || session->phase() == lan::Phase::closed)) {
-        rooms::requestExit(false);
+        const bool checkpoint =
+            session->phase() == lan::Phase::waiting && session->isHost() && lockstep();
+        authorizedExit = true;
+        rooms::requestExit(checkpoint);
         return;
     }
     if (session && session->phase() == lan::Phase::failed) {
@@ -1109,6 +1112,11 @@ int poll(lua_State* L) {
         input::leaveLan();
     }
     if (session) {
+        // A surviving peer must finish the complete native exit transaction
+        // before the host can transfer a save or launch another run.
+        if (!view.gated && !launch.requested && !saves.networkRun &&
+            !saves.pendingArchive.pending())
+            session->lockstepAtMenu();
         session->poll();
         // Accepting a duplicate invite must not restart a healthy or pending connection.
         if (steamRooms.invitedToCurrent() && !steamRooms.canRejoin() &&
@@ -1172,7 +1180,13 @@ int poll(lua_State* L) {
         lua.pushInteger(L, value);
         lua.setField(L, -2, key);
     };
-    integer("phase", session ? static_cast<int>(session->phase()) : 0);
+    // A disconnected guest can still be waiting for the exit guard to release
+    // the old session. Do not offer another retry while one is scheduled.
+    const bool reconnecting = rejoinAt && guestRecovery && session && session->lockstep();
+    const auto phase = reconnecting ? lan::Phase::connecting
+                       : session    ? session->phase()
+                                    : lan::Phase::idle;
+    integer("phase", static_cast<int>(phase));
     integer("slot", session ? session->slot() : 0);
     integer("hosting", session && session->isHost());
     lua.pushBoolean(L, lockstepAvailable);
@@ -1224,7 +1238,7 @@ int poll(lua_State* L) {
     integer("tick", nextTick);
     integer("verified", session && session->verifiedTick() ? *session->verifiedTick() : -1ll);
     integer("scene", backend::scene());
-    lua.pushString(L, session ? session->error().c_str() : "");
+    lua.pushString(L, session && !reconnecting ? session->error().c_str() : "");
     lua.setField(L, -2, "error");
     if (session && session->phase() == lan::Phase::failed && session->compatibilityFailure()) {
         const auto& failure = *session->compatibilityFailure();
@@ -1775,6 +1789,8 @@ int gate(lua_State* L) {
     view.playingEnding = false;
     view.pendingChallengeFinish.reset();
     view.playingCinematic = view.cinematicReady = false;
+    if (session->lockstep())
+        guestRecovery = false;
     session->ready();
     if (logger) {
         logger(session->isHost() ? "state_authority=HOST"
@@ -1797,7 +1813,7 @@ int close(lua_State* L) {
         gameExit && session && !session->isHost() && (view.gated || launch.requested);
     const auto menu = lobbyMenu();
     const bool canRecover =
-        !session || (!session->lockstep() && (!session->route() || steamRooms.active()));
+        !session || (session->canReconnect() && (!session->route() || steamRooms.active()));
     const bool retry = guestExit && canRecover &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
@@ -1805,11 +1821,13 @@ int close(lua_State* L) {
     guestRecovery = gameExit && canRecover && (guestRecovery || retry);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
-    const bool keep = gameExit && session &&
-                      (returning || restartState.exiting ||
-                       session->phase() == lan::Phase::waiting || (guestRecovery && !steamRetry));
+    const bool waiting = session && session->phase() == lan::Phase::waiting;
+    const bool keep =
+        gameExit && session &&
+        (returning || restartState.exiting || waiting || (guestRecovery && !steamRetry));
     if (returning || (gameExit && !restartState.exiting &&
-                      (guestExit || (session && menu == frontend::LobbyMenu::steam))))
+                      (guestExit || (waiting && session->lockstep()) ||
+                       (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
     rejoinAt = retry && !steamRetry
                    ? std::optional{InputClock::now() + std::chrono::milliseconds(250)}
@@ -1851,7 +1869,7 @@ int close(lua_State* L) {
     return 0;
 }
 bool reconnectGuest() {
-    if (!session || session->isHost() || session->lockstep() || rejoinAt ||
+    if (!session || session->isHost() || !session->canReconnect() || rejoinAt ||
         (session->route() && !steamRooms.active()) ||
         (guestRecovery && session->phase() != lan::Phase::failed) ||
         (session->phase() != lan::Phase::running && session->phase() != lan::Phase::failed &&
@@ -2069,9 +2087,13 @@ void afterExit(bool save) {
     saves.soloDiskChecksum.reset();
     restoreProgress();
     const bool host = saves.exitingHost;
+    const bool recovering =
+        host && session && session->lockstep() && session->phase() == lan::Phase::waiting;
     saves.exitingHost = false;
     try {
         const auto path = archivePath();
+        if (recovering && (!save || saves.exitingTransient))
+            throw std::runtime_error("Cannot save during lockstep recovery");
         if (host && !save && !saves.exitingTransient)
             SessionStore(path).discard();
         if (host && save && !saves.exitingTransient) {
@@ -2080,6 +2102,12 @@ void afterExit(bool save) {
             saves.exitingArchive->game = save::encode(executableImage);
             if (saves.exitingArchive->game.empty())
                 throw std::runtime_error("Native game save failed");
+            if (recovering) {
+                auto restore = saves.exitingArchive->settings;
+                restore.snapshot = saves.exitingArchive->encodeCheckpoint(sessionFingerprint);
+                if (!session->saveLockstepCheckpoint(std::move(restore)))
+                    throw std::runtime_error("Invalid lockstep recovery checkpoint");
+            }
             saves.pendingArchive.retain(path, std::move(*saves.exitingArchive));
             retryArchive();
         }
@@ -2087,6 +2115,8 @@ void afterExit(bool save) {
         if (logger)
             logger("session_save=FAILED " + std::string(error.what()));
         saves.saveError = saveFailureMessage;
+        if (recovering)
+            session->abort(saveFailureMessage);
     }
     saves.exitingArchive.reset();
     if (!saves.soloState.empty()) {

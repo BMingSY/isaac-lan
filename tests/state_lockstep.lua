@@ -19,6 +19,8 @@ local renders, linked, chosen, done = 0, false, false, false
 local ticks, samples, sawMovement, sawTears = 0, 0, false, false
 local origin, other
 local changedFloor = false
+local runs, requested, coins, waited = 0, 0, nil, false
+local phases = native.net_phases()
 function _IsaacLanFrame()
     renders = renders + 1
     if not linked and renders >= (host and 300 or 360) then
@@ -27,26 +29,57 @@ function _IsaacLanFrame()
         report("MENU_READY")
     end
     local s = original()
-    if s.phase == 2 and not chosen then
+    if s.phase == phases.lobby and not chosen then
         assert(s.lockstep, "Missing negotiated mode")
         _IsaacLanCommand("choose", "0:1")
         chosen = true
     end
-    if host and s.phase == 2 and s.players == 2 and s.ready0 == 1 and s.ready1 == 1 then
+    if
+        host
+        and runs == 0
+        and s.phase == phases.lobby
+        and s.players == 2
+        and s.ready0 == 1
+        and s.ready1 == 1
+    then
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
-    if s.phase == 4 or s.phase == 9 then
-        report("FAILED " .. s.error)
-    end
-    if s.verified >= 450 and not done then
-        assert(sawMovement and sawTears and ticks > 450 and changedFloor, "Missing native gameplay")
-        done = true
-        report("PASS same-room lockstep")
+    if s.phase == phases.failed then
+        if not host and _IsaacLanTestDropLink and runs == 1 and s.prepared then
+            report("LOCKSTEP_DISCONNECTED")
+        else
+            report("FAILED " .. s.error)
+        end
+    elseif s.phase == phases.waiting and not waited then
+        waited = true
+        report("LOCKSTEP_WAIT " .. runs)
+    elseif s.phase == phases.running and s.prepared and not done and runs > 0 then
+        if s.verified >= (runs == 1 and 450 or 90) and requested < runs then
+            assert(sawMovement and sawTears and changedFloor, "Missing native gameplay")
+            assert(s.slot == (host and 0 or 1) and s.lockstep, "Changed seat or mode")
+            if runs == 3 then
+                done = true
+                report("PASS same-room lockstep")
+            elseif not host then
+                requested = runs
+                if runs == 1 and _IsaacLanTestDropLink then
+                    report("LOCKSTEP_DROP_LINK")
+                else
+                    _IsaacLanCommand("reconnect")
+                end
+            end
+        end
     end
     return s
 end
 
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+    runs = runs + 1
+    if runs > 1 then
+        assert(sawMovement and sawTears and changedFloor and coins, "Missing initial run")
+        assert(waited, "Skipped the reconnect barrier")
+    end
+    samples, ticks, sawMovement, sawTears, waited = 0, 0, false, false, false
     local level = Game():GetLevel()
     origin = level:GetCurrentRoomIndex()
     for i = 0, level:GetRooms().Size - 1 do
@@ -79,11 +112,17 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         local positions = native.rooms_positions()
         local a, b = positions["0"], positions["1"]
         assert(a.index == b.index and a.dimension == b.dimension, "Party split")
-        if t == 30 then
+        if t == 0 and runs > 1 then
+            assert(level:GetStage() == LevelStage.STAGE1_2, "Lost the current floor")
+            assert(Isaac.GetPlayer(0):GetNumCoins() == coins, "Lost post-transition progress")
+            report("LOCKSTEP_RESUMED " .. runs .. " coins=" .. coins)
+        elseif t == 30 then
             local p = Isaac.GetPlayer(native.rooms_heads()["1"])
             sawMovement = p.Velocity.X > 0
         elseif t == 80 then
             sawTears = #Isaac.FindByType(EntityType.ENTITY_TEAR) > 0
+        elseif runs > 1 then
+            return
         elseif t == 100 then
             assert(native.rooms_move(1, other, 0, -1))
         elseif t == 110 then
@@ -96,6 +135,9 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             report("LOCKSTEP_RETURNED " .. a.index)
         elseif t == 240 then
             Game():StartStageTransition(false, RoomTransitionAnim.FADE, Isaac.GetPlayer(0))
+        elseif t == 410 then
+            Isaac.GetPlayer(0):AddCoins(17)
+            coins = Isaac.GetPlayer(0):GetNumCoins()
         elseif t > 240 and not changedFloor and level:GetStage() == LevelStage.STAGE1_2 then
             changedFloor = true
             report("LOCKSTEP_FLOOR " .. level:GetStage())

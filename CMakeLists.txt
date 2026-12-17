@@ -754,6 +754,7 @@ if(BUILD_TESTING)
         delivery-backpressure
         delta-floor-boundary
         lockstep
+        lockstep-recovery
         inputs-2
         render-inputs
         input-backpressure

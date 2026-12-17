@@ -44,7 +44,7 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 默认构建的 `ISAAC_LAN_ENABLE_LOCKSTEP` 为 `OFF`。实验包的两个后端都用独立的构建目录，在配置时指定 `-DISAAC_LAN_ENABLE_LOCKSTEP=ON`。完成两个后端的构建后，向 [build_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/build_release.py) 传入两次 `--build`、与 VERSION 对应的 `--tag`、`--output` 和 `--experimental-lockstep`。工具检查两个构建目录的开关与选定包类型一致，实验包保留原始二进制，文件名包含 `-lockstep-experimental-`。使用 [check_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_release.py) 校验该 ZIP 时同样指定 `--experimental-lockstep`。配置和使用限制见[同房帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。
 
-离线用例 `net.lockstep` 检查模式协商、输入顺序、队列上限和失同步终止，`bridge.lockstep-digest` 检查摘要字段和实体顺序。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离。
+离线用例 `net.lockstep` 检查模式协商、输入顺序、队列上限和失同步终止，`net.lockstep-recovery` 检查三人等待、身份和 Mod 校验、原席重连及输入重置，`bridge.lockstep-digest` 检查摘要字段和实体顺序。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后连续重连两次，核对原座位、楼层、金币和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。
 
 ## 离线测试
 

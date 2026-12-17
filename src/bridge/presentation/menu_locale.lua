@@ -107,6 +107,7 @@ local english = {
     ["保存并退出"] = "Save and Exit",
     ["关闭菜单"] = "Close Menu",
     ["P%d 暂停了游戏，由发起者恢复"] = "Paused by P%d. Only this player can resume.",
+    ["等待队友重连…"] = "Waiting for players to reconnect...",
     ["正在重连…"] = "Reconnecting...",
     ["重连失败，请重试"] = "Reconnect failed. Try again.",
     ["全员需解锁底片与里该隐"] = "Everyone must unlock The Negative and Tainted Cain",

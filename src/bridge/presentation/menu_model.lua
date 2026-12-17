@@ -189,14 +189,19 @@ return function(Phase, Command, endpoint, characters, text)
                 command("retry_save")
             end)
             row(text("返回"), deps.hide)
+        elseif status.lockstep and phase == Phase.waiting then
+            notice = "lockstep_wait"
+            if not status.prepared then
+                row(text("离开房间"), function()
+                    command("close")
+                end)
+            end
         elseif not host and (status.recovering or phase == Phase.running) then
             local busy = status.recovering and (phase ~= Phase.failed or status.prepared)
             notice = status.recovering and (busy and "reconnecting" or "reconnect_failed") or nil
-            if not status.lockstep then
-                row(text("重连游戏"), function()
-                    command("reconnect")
-                end, not busy)
-            end
+            row(text("重连游戏"), function()
+                command("reconnect")
+            end, not busy)
             row(text("离开游戏"), function()
                 if command("leave") and status.transport == "steam" then
                     ui.page, ui.selection = "steam", 1

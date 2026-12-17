@@ -239,7 +239,7 @@ struct Session::Impl {
         }
         throw std::runtime_error("Cannot connect to host");
     }
-    void fail(const std::string& reason) {
+    void fail(const std::string& reason, bool disconnected = false) {
         if (state == Phase::failed)
             return;
         if (!hosting && peers[0] &&
@@ -249,8 +249,11 @@ struct Session::Impl {
         state = Phase::failed;
         if (logger)
             logger("network_failure=" + reason);
-        Writer w(Message::error);
-        w.string(reason.substr(0, 240));
+        if (lockstep)
+            lockstep->reconnectable = disconnected;
+        Writer w(lockstep && disconnected ? Message::goodbye : Message::error);
+        if (!lockstep || !disconnected)
+            w.string(reason.substr(0, 240));
         for (auto& p : peers)
             if (p) {
                 try {
@@ -520,6 +523,81 @@ struct Session::Impl {
         if (logger)
             logger("network_departure slot=" + std::to_string(slot));
     }
+    void startRun(std::string runId, Start settings) {
+        integrationRun = std::move(runId);
+        integrationEpoch = 0;
+        syncLatency = {};
+        integration.queue.clear();
+        setStartSettings(std::move(settings));
+        startSettings.firstTick = 0;
+        activeMask = (1u << playerCount) - 1;
+        startSettings.connected = activeMask;
+        if (startSettings.snapshot.empty())
+            broadcast(startMessage(Message::start, startSettings));
+        for (auto& p : peers)
+            if (p)
+                p->loadingAt = Clock::now();
+        if (!startSettings.snapshot.empty()) {
+            const auto job = prepareCheckpoint(bulkWorker(), startSettings);
+            for (auto& p : peers)
+                if (p)
+                    p->preparingCheckpoint = job;
+        }
+        state = Phase::running;
+        progress = Clock::now();
+    }
+    void sendWelcome(Peer& peer, unsigned slot) {
+        Writer welcome(lockstep ? Message::lockstepWelcome : Message::welcome);
+        welcome.u8(slot);
+        if (lockstep)
+            welcome.string(mods);
+        peer.sendMessage(welcome);
+    }
+    Writer lockstepWait() const {
+        Writer wait(Message::lockstepWait);
+        wait.string(integrationRun);
+        writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
+        return wait;
+    }
+    void recoverLockstep() {
+        if (!lockstep || ending)
+            return;
+        if (state == Phase::running && activeMask != (1u << playerCount) - 1) {
+            // Stop accepting steps as soon as a seat disappears. Never ask a
+            // remaining participant to exit midway through a native load.
+            if (!localReady || cinematicEpoch ||
+                std::ranges::any_of(peers, [](const auto& p) { return p && !p->ready; }))
+                return;
+            state = Phase::waiting;
+            localReady = false;
+            for (auto& p : peers)
+                if (p) {
+                    p->ready = p->waiting = false;
+                    p->loadingAt.reset();
+                }
+            broadcast(lockstepWait());
+            if (logger)
+                logger("lockstep_recovery=WAITING");
+            return;
+        }
+        if (state != Phase::waiting || !localReady || !lockstep->checkpoint)
+            return;
+        for (unsigned i = 1; i < playerCount; ++i)
+            if (!peers[i] || !peers[i]->waiting)
+                return;
+        // A native save is not an exact in-memory simulation snapshot. Every
+        // participant, including the host, must resume the same archive.
+        auto saved = std::move(*lockstep->checkpoint);
+        resetRun();
+        for (auto& p : peers)
+            if (p) {
+                p->waiting = p->loaded = p->checkpointQueued = false;
+                p->pipe->checkpointSent.store(0);
+            }
+        startRun(newPlayerIdentity(), std::move(saved));
+        if (logger)
+            logger("lockstep_recovery=RESTORING");
+    }
     void acceptHello(unsigned slot, Reader& r) {
         if (r.u16() != protocolVersion || r.string() != fingerprint)
             throw std::runtime_error("Game, extension or protocol mismatch");
@@ -541,11 +619,7 @@ struct Session::Impl {
                 choice.ready = false;
             ++rulesRevision;
         }
-        Writer welcome(lockstep ? Message::lockstepWelcome : Message::welcome);
-        welcome.u8(slot);
-        if (lockstep)
-            welcome.string(mods);
-        p.sendMessage(welcome);
+        sendWelcome(p, slot);
         lobbyDirty = true;
     }
     void message(unsigned slot, Reader& r) {
@@ -631,6 +705,12 @@ struct Session::Impl {
             }
             if (!p.accepted)
                 throw std::runtime_error("Handshake required");
+            if (lockstep && type == Message::lockstepAtMenu && state == Phase::waiting) {
+                if (r.string() != integrationRun)
+                    throw std::runtime_error("Stale lockstep recovery");
+                p.waiting = true;
+                return;
+            }
             if (type == Message::returnLobby) {
                 const auto run = r.string();
                 if (run == integrationRun && ending && *ending != ending::gameOver &&
@@ -725,7 +805,8 @@ struct Session::Impl {
                 const auto run = r.string();
                 const auto sample = readInput(r);
                 r.finish();
-                if (run != integrationRun || ending || state == Phase::returning)
+                if (run != integrationRun || ending || state == Phase::returning ||
+                    state == Phase::waiting)
                     return;
                 if (!p.ready || state != Phase::running || !(activeMask & (1u << slot)))
                     throw std::runtime_error("Unexpected lockstep input");
@@ -775,8 +856,8 @@ struct Session::Impl {
                 sequences[slot] = sequence;
                 return;
             }
-            if (type == Message::control &&
-                (state == Phase::running || state == Phase::returning)) {
+            if (type == Message::control && (state == Phase::running || state == Phase::returning ||
+                                             (lockstep && state == Phase::waiting))) {
                 const auto c = r.u8();
                 if (!c || c > static_cast<unsigned>(Command::leave) ||
                     c == static_cast<unsigned>(Command::saveExit))
@@ -911,6 +992,22 @@ struct Session::Impl {
             activeMask = (1u << playerCount) - 1;
             return;
         }
+        if (lockstep && type == Message::lockstepWait &&
+            (state == Phase::lobby || state == Phase::running)) {
+            const auto run = r.string();
+            decltype(startSettings.characters) characters{};
+            const auto count = readCharacters(r, characters);
+            if (!validPlayerIdentity(run) || localSlot >= count ||
+                (state == Phase::running && (run != integrationRun || count != playerCount ||
+                                             characters != startSettings.characters)))
+                throw std::runtime_error("Invalid lockstep recovery roster");
+            startSettings.characters = characters;
+            integrationRun = run;
+            playerCount = count;
+            state = Phase::waiting;
+            localReady = false;
+            return;
+        }
         if (!lockstep && type == Message::waitFloor) {
             playerCount = readCharacters(r, startSettings.characters);
             failure = r.string();
@@ -930,6 +1027,10 @@ struct Session::Impl {
             if (envelope.players != playerCount)
                 throw std::runtime_error("Start roster does not match the lobby");
             auto value = std::move(envelope.settings);
+            if (lockstep && state == Phase::waiting &&
+                (!localReady || !envelope.size || envelope.run == integrationRun ||
+                 value.characters != startSettings.characters))
+                throw std::runtime_error("Invalid lockstep recovery checkpoint");
             integrationRun = std::move(envelope.run);
             integrationEpoch = envelope.epoch;
             if (restarting && integrationEpoch <= previousEpoch)
@@ -952,6 +1053,8 @@ struct Session::Impl {
             if (state == Phase::lobby && !snapshotSize && !choices[localSlot].candidates.empty() &&
                 !choices[localSlot].accepts(value.characters[localSlot]))
                 throw std::runtime_error("Start is outside the selected candidates");
+            if (lockstep && state == Phase::waiting)
+                resetRun();
             if (restarting) {
                 if (snapshotSize || value.firstTick || value.rules != runRules ||
                     value.characters != startSettings.characters ||
@@ -1120,6 +1223,8 @@ struct Session::Impl {
                         throw std::runtime_error("Game, extension or protocol mismatch");
                     const auto id = r.string();
                     p.mods = r.string();
+                    if (lockstep && (mods.empty() || p.mods != mods))
+                        throw std::runtime_error("帧同步需要完全相同的 Mod 和加载顺序");
                     const auto declaredAccess = r.access();
                     const auto found =
                         std::find(identities.begin() + 1, identities.begin() + playerCount, id);
@@ -1153,14 +1258,16 @@ struct Session::Impl {
                 peers[*slot] = std::move(*it);
                 auto& q = *peers[*slot];
                 q.accepted = true;
-                q.waiting = true;
-                Writer w(Message::welcome);
-                w.u8(*slot);
-                q.sendMessage(w);
-                Writer wait(Message::waitFloor);
-                writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
-                wait.string("");
-                q.sendMessage(wait);
+                sendWelcome(q, *slot);
+                if (lockstep) {
+                    q.sendMessage(lockstepWait());
+                } else {
+                    q.waiting = true;
+                    Writer wait(Message::waitFloor);
+                    writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
+                    wait.string("");
+                    q.sendMessage(wait);
+                }
                 updateMods(true);
             }
             if (slot || rejected)
@@ -1251,8 +1358,11 @@ PlayerRoster Session::playerRoster() const {
     return {impl->route ? IdentitySource::steamAccount : IdentitySource::localFile,
             {impl->identities.begin(), impl->identities.begin() + impl->playerCount}};
 }
+bool Session::canReconnect() const {
+    return !lockstep() || impl->lockstep->reconnectable;
+}
 bool Session::reconnect() {
-    if (lockstep())
+    if (!canReconnect())
         return false;
     if (impl->hosting || (impl->state != Phase::failed && impl->state != Phase::closed) ||
         (!impl->route && impl->hostIP.empty()))
@@ -1456,7 +1566,7 @@ void Session::poll() {
                 throw std::runtime_error("LAN accept failed");
             if (auto accepted = impl->listener->accepted.pop()) {
                 auto peer = std::make_unique<Peer>(impl->io, std::move(*accepted));
-                if (!lockstep() && impl->state == Phase::running &&
+                if (impl->state == (lockstep() ? Phase::waiting : Phase::running) &&
                     impl->incoming.size() < maxPlayers - 1)
                     impl->incoming.push_back(std::move(peer));
                 else {
@@ -1552,30 +1662,26 @@ void Session::poll() {
                             std::chrono::seconds(15))
                         throw ConnectionLost("Player connection timed out");
                 } catch (const std::exception& e) {
-                    if (!impl->hosting || (lockstep() && impl->state == Phase::running &&
-                                           !impl->ending && p.accepted))
+                    const bool lostSeat = lockstep() && dynamic_cast<const ConnectionLost*>(&e);
+                    if (!impl->hosting ||
+                        (lockstep() && !lostSeat && impl->state == Phase::running &&
+                         !impl->ending && p.accepted))
                         throw;
                     if (impl->logger)
                         impl->logger("network_peer_removed slot=" + std::to_string(i) +
                                      " reason=" + e.what());
-                    try {
-                        Writer w(Message::error);
-                        w.string(std::string(e.what()).substr(0, 240));
-                        p.sendMessage(w);
-                        p.flush();
-                    } catch (...) {
+                    if (!lostSeat) {
+                        try {
+                            Writer w(Message::error);
+                            w.string(std::string(e.what()).substr(0, 240));
+                            p.sendMessage(w);
+                            p.flush();
+                        } catch (...) {
+                        }
                     }
                     impl->remove(i);
-                    if (impl->state == Phase::lobby) {
-                        impl->choices[i] = {};
-                        impl->identities[i].clear();
-                        impl->lobbyDirty = true;
-                    }
                 }
             }
-        if (lockstep() && impl->state == Phase::running && !impl->ending &&
-            impl->activeMask != (1u << impl->playerCount) - 1)
-            throw std::runtime_error("帧同步队员离线，本局结束");
         impl->finishReturn();
         if (impl->hosting && impl->lobbyDirty)
             impl->lobby();
@@ -1583,6 +1689,7 @@ void Session::poll() {
             impl->receiveReturning();
             impl->updateMods();
             impl->finishCinematic();
+            impl->recoverLockstep();
             impl->sendPending();
         }
         impl->measureLatency();
@@ -1611,7 +1718,9 @@ void Session::poll() {
                                 ? impl->peers[0]->packetAt
                                 : impl->progress) >
                 std::chrono::seconds(impl->verified ? 20 : 90))
-            throw std::runtime_error("Host state transfer timed out");
+            throw ConnectionLost("Host state transfer timed out");
+    } catch (const ConnectionLost& e) {
+        impl->fail(e.what(), true);
     } catch (const std::exception& e) {
         impl->fail(e.what());
     }
@@ -1720,27 +1829,7 @@ Session::StartResult Session::tryStart(const Start& settings,
         }
         impl->lobby();
     }
-    impl->integrationRun = std::move(runId);
-    impl->integrationEpoch = 0;
-    impl->syncLatency = {};
-    impl->integration.queue.clear();
-    impl->setStartSettings(settings);
-    impl->startSettings.firstTick = 0;
-    impl->activeMask = (1u << impl->playerCount) - 1;
-    impl->startSettings.connected = impl->activeMask;
-    if (settings.snapshot.empty())
-        impl->broadcast(impl->startMessage(Message::start, impl->startSettings));
-    for (auto& p : impl->peers)
-        if (p)
-            p->loadingAt = Clock::now();
-    if (!settings.snapshot.empty()) {
-        const auto job = prepareCheckpoint(impl->bulkWorker(), impl->startSettings);
-        for (auto& p : impl->peers)
-            if (p)
-                p->preparingCheckpoint = job;
-    }
-    impl->state = Phase::running;
-    impl->progress = Clock::now();
+    impl->startRun(std::move(runId), settings);
     return StartResult::started;
 }
 bool Session::restart(const Start& settings) {
@@ -1935,6 +2024,26 @@ bool Session::command(Command c) {
 }
 bool Session::lockstep() const {
     return impl->lockstep.has_value();
+}
+bool Session::saveLockstepCheckpoint(Start settings) {
+    if (!lockstep() || !impl->hosting || impl->state != Phase::waiting ||
+        impl->lockstep->checkpoint || settings.snapshot.empty() ||
+        settings.snapshot.size() > maxSnapshotSize || settings.seed != impl->startSettings.seed ||
+        settings.rules != impl->runRules || settings.difficulty != impl->startSettings.difficulty ||
+        settings.characters != impl->startSettings.characters)
+        return false;
+    impl->lockstep->checkpoint = std::move(settings);
+    return true;
+}
+void Session::lockstepAtMenu() {
+    if (!lockstep() || impl->state != Phase::waiting || impl->localReady)
+        return;
+    if (!impl->hosting) {
+        Writer w(Message::lockstepAtMenu);
+        w.string(impl->integrationRun);
+        impl->peers[0]->sendMessage(w);
+    }
+    impl->localReady = true;
 }
 bool Session::inputDue() const {
     return !lockstep() || Lockstep::canSubmit(impl->nextInput, impl->nextConsume);

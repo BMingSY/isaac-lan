@@ -303,7 +303,7 @@ function _IsaacLanMenuRender(
         end
         _IsaacLan.menu_text_end()
     end
-    if status.recovering then
+    if status.recovering or (status.lockstep and phase == Phase.waiting) then
         visible = true
         ui.page = "lan"
     end
@@ -345,7 +345,7 @@ function _IsaacLanMenuRender(
         if status.steamInviteInGame then
             banner = message("收到 Steam 邀请，返回主菜单后可加入")
         elseif phase == Phase.waiting then
-            banner = message("正在重连…")
+            banner = message(status.lockstep and "等待队友重连…" or "正在重连…")
         elseif status.prepared and (status.pause or 0) > 0 then
             banner =
                 message("P%d 暂停了游戏，由发起者恢复", (status.pauseOwner or 0) + 1)
@@ -451,6 +451,8 @@ function _IsaacLanMenuRender(
         )
     elseif notice == "returning" then
         centered(message("队友结算中"), 110, 100, 12)
+    elseif notice == "lockstep_wait" then
+        centered(message("等待队友重连…"), 110, 100, 12)
     elseif notice == "waiting" then
         centered(message("正在连接..."), 110, 100, 12)
     end

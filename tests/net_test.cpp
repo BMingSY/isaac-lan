@@ -296,7 +296,122 @@ void lockstep() {
         host.poll();
         return host.phase() == Phase::failed;
     });
-    require(!guest.reconnect(), "Loss of seat allowed snapshot-less reconnect");
+    require(!guest.reconnect(), "Digest mismatch allowed reconnect");
+}
+void lockstepRecovery() {
+    if (!isaac::lockstepAvailable)
+        return;
+    TestSession host, survivor;
+    auto returning = std::make_unique<TestSession>();
+    require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
+            "Cannot host lockstep");
+    auto poll = [&] {
+        for (auto* peer : {&host, &survivor, returning.get()}) {
+            peer->poll();
+            if (peer->phase() == Phase::failed)
+                throw std::runtime_error(peer->error());
+        }
+    };
+    for (auto* peer : {returning.get(), &survivor}) {
+        require(peer->join("127.0.0.1", host.port(), "build", {}, "same", testAccess()),
+                "Join failed");
+        until([&] {
+            poll();
+            return peer->phase() == Phase::lobby && peer->players() == host.players();
+        });
+    }
+    Start settings;
+    settings.seed = "YV039KQF";
+    settings.characters = {0, 1, 2};
+    require(host.start(settings), "Lockstep start failed");
+    const auto identity = returning->identity();
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        until([&] {
+            poll();
+            return host.phase() == Phase::running && survivor.phase() == Phase::running &&
+                   returning->phase() == Phase::running;
+        });
+        require(returning->slot() == 1 && survivor.slot() == 2, "Changed original seats");
+        for (auto* peer : {&host, &survivor, returning.get()}) {
+            require(peer->lockstep() && peer->runId() == host.runId() &&
+                        peer->settings().characters == settings.characters &&
+                        peer->settings().firstTick == 0 &&
+                        peer->settings().snapshot == settings.snapshot,
+                    "Did not start from the same checkpoint");
+            require(peer->ready() && !peer->take(), "Replayed an old frame");
+            InputFrame input;
+            input.values[0] = pass + peer->slot();
+            require(peer->submit(0, input), "Input window did not reset");
+        }
+        std::optional<Frame> frame;
+        until([&] {
+            poll();
+            frame = host.take();
+            return frame.has_value();
+        });
+        require(frame->tick == 0 && frame->connected == 7 && frame->inputs[1].values[0] == pass + 1,
+                "Missing seat or stale input");
+        for (auto* guest : {&survivor, returning.get()}) {
+            std::optional<Frame> received;
+            until([&] {
+                poll();
+                received = guest->take();
+                return received.has_value();
+            });
+            require(*frame == *received, "Different first frames");
+            guest->completed(0, 42);
+        }
+        host.completed(0, 42);
+        if (pass == 2)
+            break;
+        const auto run = host.runId();
+        require(host.submit(1, {}) && survivor.submit(1, {}), "Cannot queue input before loss");
+        returning->close();
+        until([&] {
+            poll();
+            require(!host.take(), "Advanced without the full roster");
+            return host.phase() == Phase::waiting && survivor.phase() == Phase::waiting;
+        });
+        require(!host.saveLockstepCheckpoint(settings.metadata()), "Accepted empty checkpoint");
+        settings.snapshot.assign(12000, pass + 1);
+        require(host.saveLockstepCheckpoint(settings) && !host.saveLockstepCheckpoint(settings),
+                "Did not freeze a single checkpoint");
+        host.lockstepAtMenu();
+        if (!pass) {
+            for (const auto& id : {newPlayerIdentity(), identity}) {
+                TestSession rejected;
+                require(rejected.join("127.0.0.1", host.port(), "build", id,
+                                      id == identity ? "different" : "same", testAccess()),
+                        "Rejection test connection failed");
+                until([&] {
+                    poll();
+                    rejected.poll();
+                    return rejected.phase() == Phase::failed;
+                });
+                require(host.phase() == Phase::waiting, "Rejected connection broke the barrier");
+            }
+            require(returning->reconnect(), "Cannot reconnect");
+        } else {
+            returning = std::make_unique<TestSession>();
+            require(
+                returning->join("127.0.0.1", host.port(), "build", identity, "same", testAccess()),
+                "Fresh client cannot reclaim the original identity");
+        }
+        until([&] {
+            poll();
+            return returning->phase() == Phase::waiting;
+        });
+        returning->lockstepAtMenu();
+        for (unsigned i = 0; i < 10; ++i) {
+            poll();
+            require(host.phase() == Phase::waiting, "Resumed before all peers reached the menu");
+        }
+        survivor.lockstepAtMenu();
+        until([&] {
+            poll();
+            return host.runId() != run;
+        });
+    }
 }
 void codec() {
     Writer strings(Message::world);
@@ -4071,6 +4186,7 @@ int main(int argc, char** argv) {
     const auto result = runTests(
         argc, argv,
         {{"lockstep", lockstep},
+         {"lockstep-recovery", lockstepRecovery},
          {"codec", codec},
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},

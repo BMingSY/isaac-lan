@@ -531,8 +531,10 @@ void lockstepLobby() {
         return;
     poll(true);
     require(platform.data[roomId]["il_sync"] == "lockstep", "Missing Steam synchronization mode");
-    poll(false);
-    require(platform.data[roomId]["il_open"] == "0", "Lockstep offered running seats");
+    const std::array seats{accountIdentity(friendId)};
+    rooms.poll({"version", "fingerprint"}, false, seats, nullptr);
+    require(platform.data[roomId]["il_open"] == "rejoin," + seats[0] + ",",
+            "Lockstep did not reserve the original seats");
     poll(true);
     rooms.leave();
     platform.owner = friendId;

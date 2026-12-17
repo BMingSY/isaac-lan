@@ -585,6 +585,16 @@ for i = 1, 3 do
     assert(sent[i][1] == "control" and sent[i][2] == tostring(i))
 end
 assert(sent[4][1] == "reconnect" and sent[5][1] == "leave")
+do
+    local guest = { phase = 3, hosting = 0, slot = 1, lockstep = true }
+    local rows = actions.rows(ui, guest, {}, {}, deps)
+    assert(rows[1].label == "重连游戏" and rows[1].enabled)
+    for _, hosting in ipairs({ 0, 1 }) do
+        local waiting = { phase = 9, hosting = hosting, lockstep = true, recovering = hosting == 0 }
+        local options, notice = actions.rows(ui, waiting, {}, {}, deps)
+        assert(notice == "lockstep_wait" and #options == 1 and options[1].label == "离开房间")
+    end
+end
 for _, phase in ipairs({ 1, 7, 9, 3, 4 }) do
     local recovering = { phase = phase, hosting = 0, slot = 1, recovering = true }
     local rows, notice = actions.rows(ui, recovering, {}, {}, deps)
