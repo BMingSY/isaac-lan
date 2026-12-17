@@ -19,7 +19,7 @@ return function(fields, types)
             return math.floor(value + 0.5)
         end
     end
-    local function project(row, tick)
+    local function project(row, tick, reduceTear, actors)
         local p, v = row[E.position], row[E.velocity]
         local x, y = fixed(p[1], positionScale), fixed(p[2], positionScale)
         local vx, vy = fixed(v[1], velocityScale), fixed(v[2], velocityScale)
@@ -33,6 +33,9 @@ return function(fields, types)
         local age = row[E.frame]
         if math.type(age) == "integer" then
             result[E.frame] = tick - age
+        end
+        if reduceTear and row[E.type] == types.ENTITY_TEAR then
+            reduceTear(result, actors)
         end
         return result
     end
@@ -73,28 +76,29 @@ return function(fields, types)
         end
         return false
     end
-    local function encodeRows(rows, tick, codec, memo)
+    local function encodeRows(rows, view, codec, memo, reduceTear)
         -- layers.split marks shared room lists in this capture's memo. Keep
         -- projected bytes separate from the full-precision diagnostic tuples.
         local shared = memo and memo[rows] ~= nil
+        local key, tick = reduceTear or project, view.tick
         if shared then
-            local known = memo[project] and memo[project][rows]
+            local known = memo[key] and memo[key][rows]
             if known and known.tick == tick then
                 return known.bytes
             end
         end
         local projected = {}
         for i, row in ipairs(rows) do
-            projected[i] = shot(row) and project(row, tick) or row
+            projected[i] = shot(row) and project(row, tick, reduceTear, view.actors) or row
         end
         local data = codec(projected, memo)
         if shared then
-            memo[project] = memo[project] or {}
-            memo[project][rows] = { tick = tick, bytes = data }
+            memo[key] = memo[key] or {}
+            memo[key][rows] = { tick = tick, bytes = data }
         end
         return data
     end
-    local function encode(view, schema, codec, memo)
+    local function encode(view, schema, codec, memo, reduceTear)
         local rows = view.room[entityField]
         if not eligible(rows) then
             return codec(schema.pack(view), memo)
@@ -103,7 +107,7 @@ return function(fields, types)
         headRoom[entityField] = false
         local head = setmetatable({ room = headRoom }, { __index = view })
         local prefix = codec(schema.pack(head), memo)
-        local data = encodeRows(rows, view.tick, codec, memo)
+        local data = encodeRows(rows, view, codec, memo, reduceTear)
         if #prefix + #data + headerBytes > maximumBytes then
             return codec(schema.pack(view), memo)
         end

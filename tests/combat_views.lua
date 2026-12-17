@@ -104,6 +104,55 @@ local blood = dofile(root .. "/src/bridge/sync/combat_visuals.lua")(fields)(
     0,
     classes
 )
+do
+    local list = {}
+    local function pose(frame, play, events, overlay)
+        return string.pack(">BBfBI4I4I2I2i4I2B", 2, 1, frame, play, events, 0, 1, 0, 6, 0, overlay)
+            .. "untouched layer attributes"
+    end
+    local current = fixture.view(1, list)
+    for i = 1, 12 do
+        local r = fixture.entity(i)
+        list[i] = r
+        r[E.spawner] = current.actors[1][A.entity][E.id]
+        r[E.shadow] = string.pack(">ffff", 0.125, 1.0, -1.0, -2.822568)
+        local sprite = r[E.sprite]
+        sprite[S.path], sprite[S.animation] = "gfx/002.050_fetus tear.anm2", "Rotate3"
+        sprite[S.frame], sprite[S.native] = 7, pose(7.16, 0, 0, 0)
+    end
+    list[2][E.type] = types.ENTITY_PROJECTILE
+    list[3][E.spawner] = 0
+    list[4][E.sprite][S.path] = "mods/custom.anm2"
+    list[5][E.compatibility] = { 1 }
+    list[6][E.sprite][S.native] = pose(7.16, 1, 0, 0)
+    list[7][E.sprite][S.native] = pose(7.16, 0, 1, 0)
+    list[8][E.sprite][S.native] = pose(7.16, 0, 0, 1)
+    list[9][E.sprite][S.native] = pose(8.16, 0, 0, 0)
+    list[10][E.sprite][S.native] = "unknown"
+    list[11][E.sprite][S.path] = "gfx/002.000_Tear.anm2"
+    list[11][E.combat] = fields.combat.projectile
+    list[12][E.tether] = {}
+    local original, shared = codec.encode(list), { [list] = false }
+    local function samplePeer(fn)
+        local bytes = frame.encode(current, schema, codec.encode, shared, fn)
+        return schema.unpack(frame.decode(bytes, schema, codec.decode), current.tick).room[R.entities]
+    end
+    for _, reduced in ipairs({ true, false, true }) do
+        local received = samplePeer(reduced and blood.reduceTear)
+        for i, row in ipairs(received) do
+            local expected = list[i]
+            local native = reduced and (i == 1 or i == 11) and pose(7.0, 0, 0, 0)
+                or expected[E.sprite][S.native]
+            assert(row[E.sprite][S.native] == native)
+            if reduced and (i == 1 or i >= 6 and i <= 11) then
+                assert(row[E.shadow] == string.pack(">ffff", 0.125, 1.0, -1.0, -2.828125))
+            else
+                assert(row[E.shadow] == expected[E.shadow])
+            end
+        end
+    end
+    assert(codec.encode(samplePeer()) == original and codec.encode(list) == original)
+end
 local function particle(id)
     return {
         [E.id] = id,
@@ -222,9 +271,13 @@ for id = 1, 100 do
     styles[id], byId[id] = r, r
 end
 local required = classes.mask(variants, variants.BLOOD_PARTICLE, 0)
-local function draw(slot, tick, mask)
-    return ids(blood.project(styles, {}, byId, slot, 1, location, tick, 0, mask))
+local function draw(slot, tick, mask, budget)
+    return ids(blood.project(styles, {}, byId, slot, 1, location, tick, budget or 512, mask))
 end
+assert(not next(draw(4, 1, 0, 0)))
+assert(not next(draw(4, 2, 0, 5000)), "Skipped blood appeared when the link recovered")
+local full = draw(5, 1, 0, 5000)
+assert(full[12] and not full[13] and draw(5, 2, 0, 0)[12])
 local default = draw(1, 1, 0)
 assert(default[1] and not default[40] and not default[100])
 styles[40][E.child] = 100

@@ -91,7 +91,7 @@ return {
         tether = 28,
         combat = 29,
     },
-    laser = { angle = 1, degrees = 2, lastDegrees = 3 },
+    laser = { angle = 1, degrees = 2, lastDegrees = 3, maxDistance = 4 },
     entityCommon = { spriteRotation = 11 },
     room = {
         clear = 1,

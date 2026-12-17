@@ -226,3 +226,66 @@ assert(
 print(
     "Combat core preserves shooter and hazards, player-only refinement and per-peer budgets passed"
 )
+
+-- The arc is attached to a tear whose position is not its drawing origin.
+-- Verify that reconstruction uses only the reported path and keeps the exact
+-- refinement key. Enemy, modded, and mismatching poses keep their scalars.
+do
+    local fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
+    local E, S, L = fields.entity, fields.sprite, fields.laser
+    local rotation = fields.entityCommon.spriteRotation
+    local beams = { fixture.entity(1) }
+    local scene = fixture.view(1, beams)
+    scene.modStates = false
+    local owner = scene.actors[1][Actor.entity][E.id]
+    local path = function(bytes, player)
+        return bytes, player ~= false, 13.0, 14.0, 10.0, 10.0
+    end
+    local split = dofile(root .. "/src/bridge/sync/layers.lua")(fields, path, path)
+    local angle = math.deg(math.atan(4, 3))
+    for i = 2, 8 do
+        local beam = fixture.entity(i)
+        beams[i] = beam
+        beam[E.type], beam[E.laserPath] = types.ENTITY_LASER, "arc"
+        beam[E.spawner], beam[E.parent] = owner, beams[1][E.id]
+        beam[E.position], beam[E.laserEndPoint] = { 10.0, 10.0 }, { 13.0, 14.0 }
+        local degrees = angle + 0.00001
+        beam[E.typed] = { degrees, degrees, degrees, 5.00001 }
+        beam[E.common][rotation] = degrees - 90.0
+        beam[E.sprite][S.path] = "gfx/007.010_Electric Laser.anm2"
+        beam[E.sprite][S.rotation] = degrees - 90.0
+    end
+    beams[3][E.spawner] = enemyId
+    beams[4][E.compatibility] = { 1 }
+    beams[5][E.sprite][S.path] = "mods/beam.anm2"
+    beams[6][E.typed][L.maxDistance] = 5.001
+    beams[7][E.typed][L.angle] = angle + 0.001
+    beams[8][E.common][rotation] = angle
+    local original = codec.encode(beams)
+    local realtime, dependency = split.split(scene)
+    local projected = realtime.room[Room.entities]
+    assert(projected[2][E.typed][L.angle] == true and projected[2][E.typed][L.maxDistance] == true)
+    assert(projected[2][E.common][rotation] == true)
+    for i = 3, #beams do
+        assert(projected[i][E.typed][L.angle] == beams[i][E.typed][L.angle])
+    end
+    local function decode()
+        return schema.unpack(codec.decode(codec.encode(schema.pack(realtime))), scene.tick)
+    end
+    local rebuilt = split.join(decode(), dependency)
+    local actual = rebuilt.room[Room.entities]
+    local arc = actual[2]
+    assert(arc[E.position][1] == 10 and arc[E.laserEndPoint][2] == 14)
+    assert(arc[E.parent] == 1 and rebuilt.laserRefinements[2] == "arc")
+    for _, key in ipairs({ L.angle, L.degrees, L.lastDegrees }) do
+        assert(arc[E.typed][key] == angle)
+    end
+    assert(arc[E.typed][L.maxDistance] == 5 and arc[E.sprite][S.rotation] == angle - 90)
+    for i = 3, #beams do
+        assert(codec.encode(actual[i]) == codec.encode(beams[i]))
+    end
+    local malformed = decode()
+    malformed.room[Room.entities][2][E.typed][L.maxDistance] = 4.0
+    assert(not pcall(split.join, malformed, dependency))
+    assert(codec.encode(beams) == original, "Projection mutated a shared pose")
+end
