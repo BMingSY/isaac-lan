@@ -532,7 +532,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if case and case.combat then
             inspectCombat(t, began)
         elseif case and case.loadout then
-            recordPosition(late.observe(t, began))
+            recordPosition(late.observe(t, began, bytes:sub(1, 4) == "IRF\2"))
         end
         sample("capture", Isaac.GetTime() - began)
         sample("raw_bytes", #bytes)

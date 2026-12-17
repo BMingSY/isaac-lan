@@ -79,9 +79,10 @@ std::vector<std::uint8_t> StateCompression::compress(std::span<const std::uint8_
 std::vector<std::uint8_t> StateCompression::compressWorld(std::span<const std::uint8_t> bytes,
                                                           std::span<const std::uint8_t> baseline) {
     auto ordinary = compress(bytes, baseline);
-    // Stationary rooms can encode to a single shard even with hundreds of records.
-    // An unmarked dependency bundle or baseline stays on the opaque byte path.
-    if (ordinary.size() <= 1024 || !core::record_delta::framed(bytes) ||
+    // Predictable records can save bytes even when the ordinary frame already
+    // fits a datagram. Skip tiny updates and unmarked dependency bundles.
+    constexpr std::size_t minimumRecordCandidate = 256;
+    if (ordinary.size() < minimumRecordCandidate || !core::record_delta::framed(bytes) ||
         (!baseline.empty() && !core::record_delta::framed(baseline)))
         return ordinary;
     std::vector<std::uint8_t> patch;

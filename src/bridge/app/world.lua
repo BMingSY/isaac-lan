@@ -147,7 +147,7 @@ function _IsaacLanRoomEntered(door)
     )
 end
 local worldSchema = assert(modules["sync/world_schema"])
-local combatFrame = component("sync/combat_frame")
+local combatFrame = modules["sync/combat_frame"](fields, EntityType)
 local combatVisuals = component("sync/combat_visuals")(
     EntityType,
     EffectVariant,

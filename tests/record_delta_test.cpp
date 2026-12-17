@@ -7,6 +7,7 @@
 
 namespace {
 namespace records = isaac::core::record_delta;
+using isaac::tests::records::burst;
 using isaac::tests::records::frame;
 using Buffer = std::vector<std::uint8_t>;
 void require(bool valid) {
@@ -21,9 +22,36 @@ template <class F> void rejects(F action) {
     }
     throw std::runtime_error("Invalid records accepted");
 }
+void motion() {
+    const auto start = burst(0), irregular = burst(0, true), later = burst(16);
+    const auto births = records::encode(start, {}), individual = records::encode(irregular, {});
+    require(records::expand(births, {}, start.size()) == start);
+    require(records::expand(individual, {}, irregular.size()) == irregular);
+    require(births.size() < individual.size());
+    // The single launch command at the end of this one-family frame is
+    // (one-based first row, count, terminator). No count may escape the group.
+    require(births[births.size() - 3] == 1 && births[births.size() - 2] == 64 && !births.back());
+    for (auto count : {0, 7, 65, 127}) {
+        auto malformed = births;
+        malformed[malformed.size() - 2] = static_cast<std::uint8_t>(count);
+        rejects([&] { records::expand(malformed, {}, start.size()); });
+    }
+    const auto move = records::encode(later, start);
+    // A 16-tick jump needs no intermediate packets or position corrections.
+    require(move.size() <= records::encode(start, start).size() + 4);
+    require(records::expand(move, start, later.size()) == later);
+    for (const auto& view : {burst(4, false, true), burst(31), burst(255)}) {
+        const auto patch = records::encode(view, start);
+        require(records::expand(patch, start, view.size()) == view);
+    }
+    const auto turned = burst(16, false, true);
+    require(records::encode(turned, start).size() > move.size());
+    rejects([&] { records::expand(move, irregular, later.size()); });
+}
 } // namespace
 int main() {
     try {
+        motion();
         std::vector<int> ids(76);
         for (unsigned i = 0; i < ids.size(); ++i)
             ids[i] = i + 1;
