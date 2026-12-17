@@ -234,6 +234,7 @@ struct DatagramConnection {
         pipe->incoming.invalidate();
         world.resetSender();
         redundancy = {};
+        pipe->detailBudget.store(0, std::memory_order_relaxed);
         world.epoch(generation.epoch);
         publication.reset();
         detail.reset();
@@ -684,10 +685,13 @@ struct DatagramConnection {
         // Detail is replaceable and never holds a capture slot or gameplay receipt.
         // Admit it only after its own gameplay bytes and parity, within a small
         // fraction of one update's link budget. Otherwise leave the complete core alone.
+        constexpr auto maximumDetailAge = std::chrono::milliseconds(150);
+        const auto allowance = !closingAt && bulk.empty() && world.hasBaseline() &&
+                                       world.oldestMs() < maximumDetailAge.count()
+                                   ? redundancy.detailBudget(world.optionalBudget(), Clock::now())
+                                   : 0;
         if (detail && outgoingShards.empty() && world.trace.tick == detail->tick) {
-            const auto allowance = world.optionalBudget();
-            if (!closingAt && bulk.empty() && world.hasBaseline() && world.oldestMs() < 150 &&
-                detail->bytes.size() <= allowance) {
+            if (detail->bytes.size() <= allowance) {
                 auto packed = detailCodec.compress(detail->bytes);
                 Writer refinement(Message::world);
                 refinement.u32(detail->tick);
@@ -703,7 +707,7 @@ struct DatagramConnection {
             }
             detail.reset();
         }
-        pipe->detailBudget.store(world.optionalBudget(), std::memory_order_relaxed);
+        pipe->detailBudget.store(allowance, std::memory_order_relaxed);
         observe();
         // Request game-thread work only when it can feed the bounded sender.
         // A stale unfinished emission may request one fresh replacement; its

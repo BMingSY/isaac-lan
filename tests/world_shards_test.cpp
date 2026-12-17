@@ -103,6 +103,7 @@ static void adaptive() {
     using namespace std::chrono_literals;
     WorldRedundancy policy;
     auto now = WorldRedundancy::Clock::time_point{};
+    require(policy.detailBudget(501, now) == 501, "A path without fragments lost optional detail");
     require(policy.parity(now) == 2, "Unknown path lost its conservative redundancy");
     for (unsigned report = 0; report <= 6; ++report) {
         policy.observe({report * 15, 0, 0}, now + report * 500ms);
@@ -111,16 +112,26 @@ static void adaptive() {
     }
     require(policy.parity(now + 3s) == 1, "Clean path never reduced redundant traffic");
     require(policy.parity(now + 5s) == 2, "Stale feedback retained weak protection");
+    require(policy.detailBudget(501, now + 3s) == 501 && !policy.detailBudget(501, now + 5s),
+            "Stale feedback did not suspend optional traffic");
     policy.observe({91, 1, 0}, now + 3500ms);
     require(policy.parity(now + 3500ms) == 2,
             "A repaired view failed to restore two parity shards");
     policy.observe({90, 0, 0}, now + 3600ms);
     require(policy.parity(now + 3600ms) == 2, "Reordered feedback erased loss evidence");
+    require(!policy.detailBudget(501, now + 3600ms), "Repaired view still spent spare bytes");
+    require(policy.detailBudget(501, now + 4500ms) == 250, "Recovery probe exceeded half budget");
     for (unsigned report = 1; report <= 6; ++report)
         policy.observe({91 + report * 15, 1, 0}, now + 3500ms + report * 500ms);
     require(policy.parity(now + 6500ms) == 1, "Recovered path could not reduce redundancy again");
+    require(policy.detailBudget(501, now + 6500ms) == 501, "Clean path never recovered detail");
     policy.observe({182, 1, 1}, now + 7s);
     require(policy.parity(now + 7s) == 2, "Discarded incomplete view was ignored");
+    require(!policy.detailBudget(501, now + 7s), "Discarded view did not suspend detail");
+    WorldRedundancy other;
+    require(other.detailBudget(501, now + 7s) == 501, "One peer throttled another");
+    other.penalize(now + 7s);
+    require(!other.detailBudget(501, now + 7s), "Backlog did not suspend detail");
     rejects([&] { policy.observe({1, 2, 0}, now); }, "Invalid quality accepted");
     std::vector<std::uint8_t> bytes(88001, 42);
     WorldShards receiver;

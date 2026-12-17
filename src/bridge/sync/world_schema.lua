@@ -26,7 +26,7 @@ local names = {
     "challenge",
     "modStates",
 }
-local version = 49
+local version = 51
 local VERSION_FIELD, TICK_FIELD = 1, 2
 return {
     VERSION = version,
