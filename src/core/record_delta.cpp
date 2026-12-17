@@ -1,4 +1,5 @@
 #include "core/record_delta.h"
+#include "core/record_motion.h"
 #include "core/state_codec.h"
 #include <algorithm>
 #include <array>
@@ -9,7 +10,9 @@ namespace isaac::core::record_delta {
 namespace {
 using Buffer = std::vector<std::uint8_t>;
 using state_codec::Tag;
-constexpr std::array<std::uint8_t, 4> signature{'I', 'R', 'F', 1};
+namespace motion = record_motion;
+constexpr std::array<std::uint8_t, 4> signature{'I', 'R', 'F', 2};
+constexpr unsigned tickBytes = 4;
 constexpr unsigned maxRows = 4096, transposeAt = 8;
 constexpr std::uint8_t zeroLane = 0, literalLane = 1, sparseLane = 2;
 
@@ -95,6 +98,7 @@ struct Row {
     Bytes header, bytes;
 };
 struct Frame {
+    std::uint32_t tick = 0;
     Bytes prefix;
     std::vector<Row> rows;
     std::unordered_map<std::uint64_t, unsigned> identities;
@@ -104,6 +108,7 @@ struct Frame {
             return;
         require(framed(data) && data.size() <= state_codec::maxBytes);
         Input in{data.subspan(signature.size())};
+        tick = static_cast<std::uint32_t>(in.integer(tickBytes));
         in.take(in.integer(4));
         require(in.integer(1) == static_cast<unsigned>(Tag::array));
         const auto count = in.integer(2);
@@ -139,6 +144,66 @@ std::uint32_t checksum(Bytes bytes) {
     for (auto b : bytes)
         value = (value ^ b) * 16777619u;
     return value;
+}
+// A batch instruction covers only adjacent creations in one family. Headers,
+// identity/order and non-motion fields retain their normal per-record deltas.
+Buffer launchBatches(const Frame& value, const Frame& base, const std::vector<unsigned>& order,
+                     Bytes common, Buffer& changes) {
+    Buffer commands;
+    const auto width = common.size();
+    auto row = [&](unsigned i) -> const Row& { return value.rows[order[i]]; };
+    auto birth = [&](unsigned i) {
+        return motion::packed(row(i).bytes) && !base.identities.contains(row(i).id);
+    };
+    for (unsigned first = 0; first + transposeAt <= order.size(); ++first) {
+        if (!birth(first) || !birth(first + 1))
+            continue;
+        auto a = motion::read(row(first).bytes), b = motion::read(row(first + 1).bytes);
+        const auto turn = motion::Turn::from(a.velocity, b.velocity);
+        if (!turn)
+            continue;
+        unsigned end = first + 2;
+        while (end < order.size() && birth(end)) {
+            const auto current = motion::read(row(end).bytes);
+            if (!motion::close(current, turn->next(a, b)))
+                break;
+            a = b;
+            b = current;
+            ++end;
+        }
+        if (end - first < transposeAt)
+            continue;
+        number(commands, first + 1);
+        number(commands, end - first);
+        for (unsigned i = first + 2; i < end; ++i) {
+            const auto predicted =
+                turn->next(motion::read(row(i - 2).bytes), motion::read(row(i - 1).bytes));
+            motion::predict<false>(std::span(changes).subspan(i * width, width), common, predicted);
+        }
+        first = end - 1;
+    }
+    number(commands, 0);
+    return commands;
+}
+void restoreBatches(Input& in, const std::vector<motion::Mutable>& rows,
+                    const std::vector<bool>& created, Bytes common) {
+    unsigned next = 0;
+    while (const unsigned command = in.number()) {
+        const auto first = command - 1, count = in.number();
+        require(first >= next && first < rows.size() && count >= transposeAt &&
+                count <= rows.size() - first);
+        next = first + count;
+        for (unsigned i = first; i < next; ++i)
+            require(created[i] && motion::packed(rows[i]));
+        auto a = motion::read(rows[first]), b = motion::read(rows[first + 1]);
+        const auto turn = motion::Turn::from(a.velocity, b.velocity);
+        require(turn.has_value());
+        for (unsigned i = first + 2; i < next; ++i) {
+            motion::predict<true>(rows[i], common, turn->next(a, b));
+            a = b;
+            b = motion::read(rows[i]);
+        }
+    }
 }
 void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
                  const std::vector<unsigned>& order) {
@@ -183,11 +248,15 @@ void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
             append(out, row.header);
         for (unsigned j = 0; j < width; ++j)
             changes[i * width + j] = static_cast<std::uint8_t>(row.bytes[j] - ref[j]);
+        if (retained)
+            motion::advance<false>(std::span(changes).subspan(i * width, width), ref,
+                                   value.tick - base.tick);
     }
     if (count < transposeAt) {
         append(out, changes);
         return;
     }
+    const auto commands = launchBatches(value, base, order, proto, changes);
     // Keep presence masks together. Repeated zero lanes then cost very little
     // after compression, including long shared asset names and numeric prefixes.
     const auto modes = out.size();
@@ -216,6 +285,7 @@ void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
             append(out, lane);
         }
     }
+    append(out, commands);
 }
 Bytes reference(const Frame& base, unsigned index, unsigned width) {
     require(index && index <= base.rows.size());
@@ -256,6 +326,8 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
     const auto prefix = in.take(in.number());
     const unsigned count = in.number();
     require(framed(prefix) && prefix.size() < expectedSize && count && count <= maxRows);
+    const auto tick =
+        static_cast<std::uint32_t>(Input{prefix.subspan(signature.size())}.integer(tickBytes));
     std::vector<Buffer> rows(count);
     std::size_t remaining = expectedSize - prefix.size();
     unsigned produced = 0;
@@ -265,6 +337,7 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
         remaining -= group * width;
         const auto common = prototype ? reference(base, prototype, width) : in.take(width);
         std::vector<std::span<std::uint8_t>> batch;
+        std::vector<bool> created(group);
         batch.reserve(group);
         unsigned next = 0;
         int displacement = 0;
@@ -295,6 +368,9 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
             append(row, header);
             append(row, ref);
             batch.push_back(std::span(row).last(width));
+            created[i] = !match;
+            if (match)
+                motion::advance<true>(batch.back(), ref, tick - base.tick);
         }
         if (group < transposeAt) {
             for (auto row : batch) {
@@ -313,6 +389,7 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
                     if (mask.empty() || (mask[i / 8] & (1u << (i % 8))))
                         batch[i][j] += static_cast<std::uint8_t>(in.integer(1));
             }
+            restoreBatches(in, batch, created, common);
         }
         produced += group;
     }

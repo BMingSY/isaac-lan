@@ -6,11 +6,12 @@ local reference = dofile(root .. "/src/bridge/sync/codec.lua")
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local makeLayers = dofile(root .. "/src/bridge/sync/layers.lua")
-local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields)
+local types = dofile(root .. "/tests/fixtures/game_enums.lua").EntityType
+local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields, types)
 local layers, workloads, fixture
 if arg[3] then
     -- Recorded player beams can be approximated for drawing. Retain the raw
-    -- geometry here so snapshots still require a byte-exact round trip.
+    -- geometry here so only the declared motion projection can differ.
     layers = makeLayers(fields)
     local file = assert(io.open(arg[3], "rb"))
     local bytes = file:read("*a")
@@ -28,6 +29,24 @@ else
     layers = makeLayers(fields, assert(native.laser_project), assert(native.laser_expand))
     fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
     workloads = dofile(root .. "/tests/fixtures/codec_workloads.lua")(root, fixture)
+end
+local function checkProjection(actual, expected, dynamic)
+    if dynamic:sub(1, 4) == "IRF\2" then
+        local E = fields.entity
+        local rows = actual.room[fields.room.entities]
+        for i, source in ipairs(expected.room[fields.room.entities]) do
+            if source[E.type] == types.ENTITY_TEAR or source[E.type] == types.ENTITY_PROJECTILE then
+                local row = rows[i]
+                for key, limit in pairs({ [E.position] = 1 / 128, [E.velocity] = 1 / 2048 }) do
+                    for axis = 1, 2 do
+                        assert(math.abs(row[key][axis] - source[key][axis]) <= limit)
+                    end
+                    row[key] = source[key]
+                end
+            end
+        end
+    end
+    assert(reference.encode(schema.pack(actual)) == reference.encode(schema.pack(expected)))
 end
 local function transferWorkload(case, peers, splitRooms)
     local source = reference.decode(reference.encode(case.value))
@@ -61,14 +80,17 @@ local function transferWorkload(case, peers, splitRooms)
             assert(dynamic ~= packed, "Missing dense combat frame")
         end
         local decoded = frame.decode(dynamic, schema, native.state_decode_view)
-        assert(reference.encode(decoded) == packed, "Native view changed real-time fields")
+        local portable = frame.decode(dynamic, schema, reference.decode)
+        assert(
+            reference.encode(decoded) == reference.encode(portable),
+            "Native view changed real-time fields"
+        )
+        checkProjection(schema.unpack(decoded, view.tick), realtime, dynamic)
         expected[slot] = { realtime = dynamic, stable = dependency }
         size = size + #dynamic + #dependency
-        local restored = layers.join(
-            schema.unpack(frame.decode(dynamic, schema, reference.decode), view.tick),
-            reference.decode(dependency)
-        )
-        assert(reference.encode(schema.pack(restored)) == reference.encode(schema.pack(projection)))
+        local restored =
+            layers.join(schema.unpack(portable, view.tick), reference.decode(dependency))
+        checkProjection(restored, projection, dynamic)
     end
     return {
         bytes = size,

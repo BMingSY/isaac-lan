@@ -1903,6 +1903,13 @@ void compressionLimits() {
     auto tiny = isaac::tests::records::frame({7}, 1);
     require(compression.compressWorld(tiny) == compression.compress(tiny),
             "Small combat frames gained a record header");
+    const auto initial = isaac::tests::records::burst(0);
+    const auto moving = isaac::tests::records::burst(4);
+    const auto ordinary = compression.compress(moving, initial);
+    const auto predicted = compression.compressWorld(moving, initial);
+    require(ordinary.size() <= 1024 && predicted.size() < ordinary.size() &&
+                compression.expandWorld(predicted, initial) == moving,
+            "Sub-datagram motion did not use its acknowledged baseline");
     Writer raw(Message::world);
     raw.bytes.clear();
     raw.u8(0);

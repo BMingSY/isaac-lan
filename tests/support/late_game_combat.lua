@@ -52,7 +52,7 @@ local function advance(case, t)
         e.Velocity = Vector(-math.sin(age) * radius * 0.03, math.cos(age) * radius * 0.03)
     end
 end
-local function observe(t, at)
+local function observe(t, at, projected)
     local players, records = {}, {}
     for i = 0, Game():GetNumPlayers() - 1 do
         players[GetPtrHash(Isaac.GetPlayer(i))] = -(i + 1)
@@ -80,14 +80,21 @@ local function observe(t, at)
             local key = id(e)
             assert(key ~= 0, "Attack missing authority identity")
             local p, v = e.Position, e.Velocity
+            local x, y, vx, vy = p.X, p.Y, v.X, v.Y
+            -- Only round the expected host values. Hash the actual client
+            -- floats, every identity and every attachment without a tolerance.
+            if projected and e.Type ~= EntityType.ENTITY_LASER then
+                x, y = math.floor(x * 64 + 0.5) / 64, math.floor(y * 64 + 0.5) / 64
+                vx, vy = math.floor(vx * 1024 + 0.5) / 1024, math.floor(vy * 1024 + 0.5) / 1024
+            end
             records[#records + 1] = string.pack(
                 ">i8I4ffffi8i8i8i8",
                 key,
                 e.Type,
-                p.X,
-                p.Y,
-                v.X,
-                v.Y,
+                x,
+                y,
+                vx,
+                vy,
                 id(e.Parent),
                 id(e.SpawnerEntity),
                 id(e.Child),

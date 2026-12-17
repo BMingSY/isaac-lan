@@ -3,6 +3,69 @@
 return function(fields)
     local E, A, S = fields.entity, fields.actor, fields.sprite
     local denseRoom, minimumBlood, lowBudget, normalBudget = 64, 24, 4, 12
+    local fullBloodBytes = 1024
+    local tearFile, fetusFile = "gfx/002.000_Tear.anm2", "gfx/002.050_fetus tear.anm2"
+    -- Sprite format 2 and core/animation_pose.h. Match only a stopped,
+    -- event-free base animation with a single layer and no nulls or overlay.
+    local posePrefix = string.pack(">BB", 2, 1)
+    local stoppedLayer = string.pack(">BI4I4I2I2", 0, 0, 0, 1, 0)
+    local noAttachments = string.pack(">I2B", 0, 0)
+    local frameStart = #posePrefix + 1
+    local flagsStart = frameStart + string.packsize(">f")
+    local nullsStart = flagsStart + #stoppedLayer + string.packsize(">i4")
+    local function stoppedPose(bytes, frame)
+        if
+            type(bytes) ~= "string"
+            or math.type(frame) ~= "integer"
+            or frame < 0
+            or bytes:sub(1, #posePrefix) ~= posePrefix
+            or bytes:sub(flagsStart, flagsStart + #stoppedLayer - 1) ~= stoppedLayer
+            or bytes:sub(nullsStart, nullsStart + #noAttachments - 1) ~= noAttachments
+        then
+            return
+        end
+        local actual = string.unpack(">f", bytes, frameStart)
+        if actual > frame and actual < frame + 1 then
+            -- Keep the displayed frame and the independent layer cursor,
+            -- including the full texture, blend and color state after it.
+            return posePrefix .. string.pack(">f", frame) .. bytes:sub(flagsStart)
+        end
+    end
+    local shadowLayout, heightScale = ">ffff", 64.0
+    local function reduceTear(row, actors)
+        local sprite = row[E.sprite]
+        if
+            not sprite
+            or row[E.compatibility]
+            or row[E.tether]
+            or row[E.subtype] ~= 0
+            or not (
+                sprite[S.path] == tearFile and row[E.combat] == fields.combat.projectile
+                or sprite[S.path] == fetusFile and sprite[S.animation]:match("^Rotate%d+$")
+            )
+        then
+            return
+        end
+        for _, actor in ipairs(actors) do
+            if actor[A.entity][E.id] == row[E.spawner] then
+                local native = stoppedPose(sprite[S.native], sprite[S.frame])
+                if native then
+                    sprite = table.move(sprite, 1, #sprite, 1, {})
+                    sprite[S.native] = native
+                    row[E.sprite] = sprite
+                end
+                local shadow = row[E.shadow]
+                if type(shadow) == "string" and #shadow == string.packsize(shadowLayout) then
+                    local size, x, y, height = string.unpack(shadowLayout, shadow)
+                    local rounded = math.floor(height * heightScale + 0.5) / heightScale
+                    if rounded ~= height then
+                        row[E.shadow] = string.pack(shadowLayout, size, x, y, rounded)
+                    end
+                end
+                return
+            end
+        end
+    end
     local particleFile = "gfx/1000.005_Blood Particle.anm2"
     local explosionFile = "gfx/1000.002_Blood Explosion.anm2"
     local bloodAnimations =
@@ -133,10 +196,14 @@ return function(fields)
                     end
                 end
             end
-            local dense = #rows >= denseRoom and count >= minimumBlood
-            local budget = dense
-                    and (detailBudget and detailBudget > 0 and normalBudget or lowBudget)
-                or #rows
+            local budget = #rows
+            if #rows >= denseRoom then
+                if detailBudget == 0 then
+                    budget = 0
+                elseif count >= minimumBlood then
+                    budget = (detailBudget or 0) >= fullBloodBytes and normalBudget or lowBudget
+                end
+            end
             local cursor = 1
             local function keepDependencies()
                 while cursor <= #queue do
@@ -166,6 +233,7 @@ return function(fields)
             return #result == #rows and rows or result
         end
         return {
+            reduceTear = reduceTear,
             eligible = eligible,
             project = project,
             reset = function()

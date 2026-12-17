@@ -1,13 +1,14 @@
 local root = assert(arg[1])
 local fields = dofile(root .. "/src/bridge/sync/fields.lua")
-local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields)
+local types = dofile(root .. "/tests/fixtures/game_enums.lua").EntityType
+local frame = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields, types)
 local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
 local view = fixture.view()
 local E, R, A, S = fields.entity, fields.room, fields.actor, fields.sprite
 local sample = codec.encode(fixture.entity(1))
-for _, count in ipairs({ 0, 63, 64, 100 }) do
+for _, count in ipairs({ 0, 7, 8, 63, 64, 100 }) do
     local rows = {}
     for i = 1, count do
         rows[i] = codec.decode(sample)
@@ -16,10 +17,83 @@ for _, count in ipairs({ 0, 63, 64, 100 }) do
     view.room[R.entities] = rows
     local packed = codec.encode(schema.pack(view))
     local bytes = frame.encode(view, schema, codec.encode, {})
-    assert((bytes == packed) == (count < 64))
+    assert((bytes == packed) == (count < 8))
     assert(codec.encode(frame.decode(bytes, schema, codec.decode)) == packed)
     assert(view.room[R.entities] == rows)
     assert(not pcall(frame.decode, bytes:sub(1, -2), schema, codec.decode))
+end
+
+do
+    local rows = {}
+    for i = 1, 10 do
+        rows[i] = fixture.entity(i)
+    end
+    local tear, hostile, extreme, laser = rows[1], rows[2], rows[3], rows[4]
+    tear[E.position], tear[E.velocity] = { -1.0078125, 12.995 }, { 0.0016, -0.25 }
+    tear[E.frame] = 57
+    hostile[E.type], hostile[E.frame] = types.ENTITY_PROJECTILE, false
+    hostile[E.position], hostile[E.velocity] = { 320.1234, -40.1122 }, { -0.0042, 1.0042 }
+    extreme[E.position] = { 2.0 ^ 25, 0.012345 }
+    laser[E.type], laser[E.position] = types.ENTITY_LASER, { 1.234, 2.345 }
+    local source = codec.encode(rows)
+    local current = fixture.view(1, rows)
+    local memo = { [rows] = false }
+    local bytes = frame.encode(current, schema, codec.encode, memo)
+    assert(
+        bytes:sub(1, 4) == "IRF\2" and bytes == frame.encode(current, schema, codec.encode, memo)
+    )
+    assert(codec.encode(rows) == source, "A peer projection mutated the host or another peer")
+    local tick, size, start = string.unpack(">I4I4", bytes, 5)
+    local wire = codec.decode(bytes:sub(start + size))
+    assert(tick == current.tick and wire[1][E.frame] == tick - 57 and wire[1][E.velocity] == false)
+    assert(wire[1][E.position] == string.pack(">i4i4i4i4", -64, 832, 2, -256))
+    assert(wire[2][E.frame] == false and type(wire[2][E.position]) == "string")
+    assert(
+        codec.encode(wire[3]) == codec.encode(extreme)
+            and codec.encode(wire[4]) == codec.encode(laser)
+    )
+    local decoded = schema.unpack(frame.decode(bytes, schema, codec.decode), tick).room[R.entities]
+    for i, row in ipairs(rows) do
+        local actual = decoded[i]
+        for _, key in ipairs({ E.position, E.velocity }) do
+            if i ~= 3 and i ~= 4 then
+                for axis = 1, 2 do
+                    local error = math.abs(actual[key][axis] - row[key][axis])
+                    assert(error <= (key == E.position and 1 / 128 or 1 / 2048))
+                end
+                actual[key] = row[key]
+            end
+        end
+        assert(codec.encode(actual) == codec.encode(row), "Non-motion field or fallback changed")
+    end
+    current.tick = tick + 7
+    local later = frame.encode(current, schema, codec.encode, memo)
+    assert(
+        schema.unpack(frame.decode(later, schema, codec.decode), current.tick).room[R.entities][1][E.frame]
+            == 57
+    )
+    assert(
+        not pcall(
+            frame.decode,
+            bytes:sub(1, 4) .. string.pack(">I4", current.tick) .. bytes:sub(9),
+            schema,
+            codec.decode
+        )
+    )
+    local function malformed()
+        return not pcall(
+            frame.decode,
+            bytes:sub(1, start + size - 1) .. codec.encode(wire),
+            schema,
+            codec.decode
+        )
+    end
+    wire[1][E.velocity] = { 0, 0 }
+    assert(malformed())
+    wire[1][E.velocity], wire[1][E.position] = false, "short"
+    assert(malformed())
+    wire[1][E.position], wire[1][E.type] = wire[2][E.position], types.ENTITY_LASER
+    assert(malformed())
 end
 
 local variants = { BLOOD_PARTICLE = 5, BLOOD_EXPLOSION = 2 }
@@ -30,6 +104,55 @@ local blood = dofile(root .. "/src/bridge/sync/combat_visuals.lua")(fields)(
     0,
     classes
 )
+do
+    local list = {}
+    local function pose(frame, play, events, overlay)
+        return string.pack(">BBfBI4I4I2I2i4I2B", 2, 1, frame, play, events, 0, 1, 0, 6, 0, overlay)
+            .. "untouched layer attributes"
+    end
+    local current = fixture.view(1, list)
+    for i = 1, 12 do
+        local r = fixture.entity(i)
+        list[i] = r
+        r[E.spawner] = current.actors[1][A.entity][E.id]
+        r[E.shadow] = string.pack(">ffff", 0.125, 1.0, -1.0, -2.822568)
+        local sprite = r[E.sprite]
+        sprite[S.path], sprite[S.animation] = "gfx/002.050_fetus tear.anm2", "Rotate3"
+        sprite[S.frame], sprite[S.native] = 7, pose(7.16, 0, 0, 0)
+    end
+    list[2][E.type] = types.ENTITY_PROJECTILE
+    list[3][E.spawner] = 0
+    list[4][E.sprite][S.path] = "mods/custom.anm2"
+    list[5][E.compatibility] = { 1 }
+    list[6][E.sprite][S.native] = pose(7.16, 1, 0, 0)
+    list[7][E.sprite][S.native] = pose(7.16, 0, 1, 0)
+    list[8][E.sprite][S.native] = pose(7.16, 0, 0, 1)
+    list[9][E.sprite][S.native] = pose(8.16, 0, 0, 0)
+    list[10][E.sprite][S.native] = "unknown"
+    list[11][E.sprite][S.path] = "gfx/002.000_Tear.anm2"
+    list[11][E.combat] = fields.combat.projectile
+    list[12][E.tether] = {}
+    local original, shared = codec.encode(list), { [list] = false }
+    local function samplePeer(fn)
+        local bytes = frame.encode(current, schema, codec.encode, shared, fn)
+        return schema.unpack(frame.decode(bytes, schema, codec.decode), current.tick).room[R.entities]
+    end
+    for _, reduced in ipairs({ true, false, true }) do
+        local received = samplePeer(reduced and blood.reduceTear)
+        for i, row in ipairs(received) do
+            local expected = list[i]
+            local native = reduced and (i == 1 or i == 11) and pose(7.0, 0, 0, 0)
+                or expected[E.sprite][S.native]
+            assert(row[E.sprite][S.native] == native)
+            if reduced and (i == 1 or i >= 6 and i <= 11) then
+                assert(row[E.shadow] == string.pack(">ffff", 0.125, 1.0, -1.0, -2.828125))
+            else
+                assert(row[E.shadow] == expected[E.shadow])
+            end
+        end
+    end
+    assert(codec.encode(samplePeer()) == original and codec.encode(list) == original)
+end
 local function particle(id)
     return {
         [E.id] = id,
@@ -148,9 +271,13 @@ for id = 1, 100 do
     styles[id], byId[id] = r, r
 end
 local required = classes.mask(variants, variants.BLOOD_PARTICLE, 0)
-local function draw(slot, tick, mask)
-    return ids(blood.project(styles, {}, byId, slot, 1, location, tick, 0, mask))
+local function draw(slot, tick, mask, budget)
+    return ids(blood.project(styles, {}, byId, slot, 1, location, tick, budget or 512, mask))
 end
+assert(not next(draw(4, 1, 0, 0)))
+assert(not next(draw(4, 2, 0, 5000)), "Skipped blood appeared when the link recovered")
+local full = draw(5, 1, 0, 5000)
+assert(full[12] and not full[13] and draw(5, 2, 0, 0)[12])
 local default = draw(1, 1, 0)
 assert(default[1] and not default[40] and not default[100])
 styles[40][E.child] = 100

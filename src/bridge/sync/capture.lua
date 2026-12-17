@@ -268,7 +268,16 @@ return function(fields)
                         particles and deps.requiredEffects(slot) or 0
                     )
                 end
-                local bytes = deps.combatFrame.encode(realtime, worldSchema, encode, captureEncoded)
+                local reduceTear = detailBudget == 0
+                    and deps.combatVisuals
+                    and deps.combatVisuals.reduceTear
+                local bytes = deps.combatFrame.encode(
+                    realtime,
+                    worldSchema,
+                    encode,
+                    captureEncoded,
+                    reduceTear
+                )
                 return bytes, encode(stable, captureEncoded), detail
             end
             return encode(worldSchema.pack(value), captureEncoded)

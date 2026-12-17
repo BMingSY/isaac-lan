@@ -71,6 +71,64 @@ return function(fields, project, expand)
             entity[key] = true
         end
     end
+    -- A player arc can start away from its parent tear. Derive the pose only
+    -- from the actual path, never from a nearby entity or an earlier tick.
+    local arcFile, rotationOffset = "gfx/007.010_Electric Laser.anm2", 90.0
+    local poseTolerance = 1 / 4096
+    local function matches(value, expected)
+        return math.type(value) == "float" and math.abs(value - expected) <= poseTolerance
+    end
+    local function arcPose(entity, allowed, x, y, ox, oy, restoring)
+        local a, common, sprite = entity[Entity.typed], entity[Entity.common], entity[Entity.sprite]
+        if type(a) ~= "table" or type(common) ~= "table" then
+            return
+        end
+        local angle, length = fields.laser.angle, fields.laser.maxDistance
+        local rotation = fields.entityCommon.spriteRotation
+        if restoring and a[angle] ~= true and a[length] ~= true and common[rotation] ~= true then
+            return
+        end
+        if
+            not (
+                allowed
+                and x
+                and y
+                and ox
+                and oy
+                and sprite
+                and sprite[fields.sprite.path] == arcFile
+            )
+            or entity[Entity.compatibility]
+            or entity[Entity.tether]
+            or (x == ox and y == oy)
+        then
+            assert(not restoring, "Missing player arc geometry")
+            return
+        end
+        local dx, dy = x - ox, y - oy
+        local degrees = math.deg(math.atan(dy, dx))
+        local distance = math.sqrt(dx * dx + dy * dy)
+        local turn = degrees - rotationOffset
+        if restoring then
+            assert(
+                a[angle] == true and a[length] == true and common[rotation] == true,
+                "Incomplete player arc geometry"
+            )
+        elseif
+            not (
+                matches(a[angle], degrees)
+                and matches(a[length], distance)
+                and matches(common[rotation], turn)
+            )
+        then
+            return
+        end
+        a, common = copy(a), copy(common)
+        a[angle] = restoring and degrees or true
+        a[length] = restoring and distance or true
+        common[rotation] = restoring and turn or true
+        entity[Entity.typed], entity[Entity.common] = a, common
+    end
     -- Immutable leaves may be shared by the capture cache or the view decoder.
     local function laserPose(entity, x, y, ox, oy, restoring)
         posePoint(entity, Entity.laserEndPoint, x, y, restoring)
@@ -123,6 +181,7 @@ return function(fields, project, expand)
                 local value = copy(entity)
                 value[Entity.laserPath] = bytes
                 laserPose(value, x, y, ox, oy, false)
+                arcPose(value, refine and players[owner], x, y, ox, oy, false)
                 projected[index] = value
                 if refine then
                     details = details or {}
@@ -237,6 +296,7 @@ return function(fields, project, expand)
                 if entity[Entity.laserPath] then
                     local wire = entity[Entity.laserPath]
                     local raw, refinable, x, y, ox, oy = expand(wire)
+                    arcPose(entity, refinable, x, y, ox, oy, true)
                     laserPose(entity, x, y, ox, oy, true)
                     entity[Entity.laserPath] = raw
                     if refinable then
