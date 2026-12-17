@@ -2196,6 +2196,12 @@ bool lockstep() {
 void lockstepRoomEntry(const std::function<void()>& enter) {
     backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::room), enter);
 }
+void lockstepEffectUpdate(std::uint32_t seed, const std::function<void()>& update) {
+    // Visual particles may consume a different number of draws even when
+    // the players agree. Isolate each native effect (including shockwaves)
+    // from the room stream and from the other effects in this same frame.
+    backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::logic) ^ seed, update);
+}
 bool replica() {
     return view.gated && session && !session->isHost() && !session->lockstep();
 }

@@ -18,6 +18,14 @@ local currentStage, won, endedAt, localProgress = 1, false, nil, nil
 local winCallback, exitCallback
 local exitContact
 local endingChestMove = false
+local chestRetryFrames, chestClearFrames = 90, 20
+local chestApproaches = campaign
+    and {
+        { offset = Vector(1, 0), action = ButtonAction.ACTION_LEFT },
+        { offset = Vector(-1, 0), action = ButtonAction.ACTION_RIGHT },
+        { offset = Vector(0, 1), action = ButtonAction.ACTION_UP },
+        { offset = Vector(0, -1), action = ButtonAction.ACTION_DOWN },
+    }
 local function report(text)
     Isaac.DebugString("LAN_NETWORK GREED mode=" .. difficulty .. " " .. text)
 end
@@ -555,6 +563,11 @@ local function advance(t)
             mark("ending-chest", t)
         end
     elseif step == "ending-chest" then
+        -- The gold statue can block one side of the chest and deflect a
+        -- walking player. Retry from another side with the same real input.
+        local elapsed = t - stepAt
+        local approach =
+            chestApproaches[math.floor(elapsed / chestRetryFrames) % #chestApproaches + 1]
         local chestPosition
         actor(1, function(p)
             for _, e in ipairs(Isaac.GetRoomEntities()) do
@@ -566,10 +579,10 @@ local function advance(t)
                     -- Clear both actors, then let normal guest movement enter
                     -- the solid chest instead of repeatedly teleporting into it.
                     chestPosition = e.Position
-                    local away = (t - stepAt) % 90 < 20
-                    endingChestMove = not away
+                    local away = elapsed % chestRetryFrames < chestClearFrames
+                    endingChestMove = not away and approach.action
                     if away and p:IsExtraAnimationFinished() then
-                        p.Position, p.Velocity = e.Position + Vector(60, 0), Vector.Zero
+                        p.Position, p.Velocity = e.Position + approach.offset * 60, Vector.Zero
                     end
                     return
                 end
@@ -577,7 +590,7 @@ local function advance(t)
         end)
         if chestPosition then
             actor(0, function(p)
-                p.Position, p.Velocity = chestPosition + Vector(-80, 0), Vector.Zero
+                p.Position, p.Velocity = chestPosition - approach.offset * 80, Vector.Zero
             end)
         end
     elseif step == "done" and t - stepAt >= 90 then
@@ -592,7 +605,7 @@ end
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
     return gate(function()
         if not host and endingChestMove then
-            return testInput.buttons(1 << ButtonAction.ACTION_LEFT)
+            return testInput.buttons(1 << endingChestMove)
         end
         return capture()
     end, function(t, n, b)
@@ -607,7 +620,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         local bytes, offset = string.unpack(">s4", packet)
         local metadata = _IsaacLanState.decode(packet:sub(offset))
         local phase = metadata[1]
-        endingChestMove = metadata[2] == true
+        endingChestMove = metadata[2]
         if restore(bytes, t, ack, betweenUpdates, stable) == false then
             return false
         end

@@ -416,7 +416,11 @@ def main():
             idle(labs, exclusive=True)
             report["performance_host_exclusive"] = True
         if args.lockstep:
-            check_lockstep(output, report)
+            expected_runs = None
+            if set(cases) <= {"greed", "greedier", "knife", "hornfel"}:
+                # Hornfel checks the native fight on both sides of a rejoin.
+                expected_runs = len(cases) + int("hornfel" in cases)
+            check_lockstep(output, report, expected_runs=expected_runs)
     finally:
         finish_run(protected, report, output)
     print(

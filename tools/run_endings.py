@@ -104,7 +104,7 @@ def main():
             for peer in peers.values()
         )
         if args.lockstep:
-            check_lockstep(output, report)
+            check_lockstep(output, report, expected_runs=len(cases))
     finally:
         # Do not restore files beneath a surviving process, including if a
         # native crash prevented the runner from completing owned cleanup.

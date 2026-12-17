@@ -2655,7 +2655,7 @@ void __attribute__((fastcall)) trapdoorUpdate(void* trapdoor, void*) {
     }
     originalTrapdoorUpdate(trapdoor);
 }
-void __attribute__((fastcall)) replicaEntityUpdate(void* entity, void*) {
+void __attribute__((fastcall)) networkEntityUpdate(void* entity, void*) {
     const auto address = reinterpret_cast<Address>(entity);
     if (runtime::replica() &&
         !presentation::localAmbientEffect(at<unsigned>(address, layout.entity.type),
@@ -2670,11 +2670,19 @@ void __attribute__((fastcall)) replicaEntityUpdate(void* entity, void*) {
         return;
     }
     const auto entry = at<Address>(at<Address>(address, 0), layout.entity.updateMethod);
-    entityUpdates.at(entry)(entity);
+    const auto original = entityUpdates.at(entry);
+    if (runtime::lockstep() &&
+        at<unsigned>(address, layout.entity.type) == compat::ids::entity::effect) {
+        runtime::lockstepEffectUpdate(at<unsigned>(address, layout.entity.initSeed),
+                                      [&] { original(entity); });
+    } else {
+        original(entity);
+    }
 }
-bool interceptReplicaEntities(Room& room) {
-    // Preserve room cleanup, doors and background updates, while the server
-    // owns entity gameplay. Native containers and allocation remain untouched.
+bool interceptEntityUpdates(Room& room) {
+    // Replicas suppress entity simulation. Lockstep runs it normally and
+    // only needs the effect update entries for deterministic random scopes.
+    const bool effectsOnly = runtime::lockstep();
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
                                layout.entityList.effectArray}) {
         const auto list = room.pointer + layout.room.entities + offset;
@@ -2682,17 +2690,19 @@ bool interceptReplicaEntities(Room& room) {
                    count = at<unsigned>(list, layout.entityList.count);
         for (unsigned i = 0; i < count; ++i) {
             const auto entity = at<Address>(data, i * 4);
-            if (at<unsigned>(entity, layout.entity.type) == 1)
+            const auto type = at<unsigned>(entity, layout.entity.type);
+            if (type == compat::ids::entity::player ||
+                (effectsOnly && type != compat::ids::entity::effect))
                 continue;
             const auto entry = at<Address>(at<Address>(entity, 0), layout.entity.updateMethod);
             if (entityUpdates.contains(entry))
                 continue;
             RoomCall original = nullptr;
             if (MH_CreateHook(reinterpret_cast<void*>(entry),
-                              reinterpret_cast<void*>(replicaEntityUpdate),
+                              reinterpret_cast<void*>(networkEntityUpdate),
                               reinterpret_cast<void**>(&original)) != MH_OK ||
                 MH_EnableHook(reinterpret_cast<void*>(entry)) != MH_OK) {
-                runtime::abort("Cannot isolate replica entity updates");
+                runtime::abort("Cannot isolate network entity updates");
                 return false;
             }
             entityUpdates.emplace(entry, original);
@@ -2742,7 +2752,7 @@ bool update(void* pointer, RoomCall original) {
                 runtime::abort("Replica cleanup escaped its room scope");
                 return true;
             }
-            if (!interceptReplicaEntities(*room))
+            if (!interceptEntityUpdates(*room))
                 return true;
         }
         return false;
@@ -2787,7 +2797,7 @@ bool update(void* pointer, RoomCall original) {
                 reinterpret_cast<void*>(game() + layout.game.targetColor),
                 reinterpret_cast<void*>(game() + layout.game.lerpColor));
         }
-        if (runtime::replica() && !interceptReplicaEntities(*room))
+        if ((runtime::replica() || runtime::lockstep()) && !interceptEntityUpdates(*room))
             return true;
         original(reinterpret_cast<void*>(room->pointer));
         if (!runtime::replica() && (soundAudience() & connectedMask) != connectedMask &&

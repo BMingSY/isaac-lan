@@ -109,6 +109,7 @@ struct Bindings {
             unsigned child;
             unsigned flagsHigh;
             unsigned index;
+            unsigned initSeed;
             unsigned interpolated;
             unsigned parent;
             unsigned positionX;

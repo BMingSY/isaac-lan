@@ -16,6 +16,12 @@ for _, scenario in ipairs({ { 2, false }, { 3, false }, { 2, true }, { 3, true }
     local actorScope = false
     local vector
     local vectorMethods = {
+        __mul = function(a, scale)
+            return vector(a.X * scale, a.Y * scale)
+        end,
+        __sub = function(a, b)
+            return vector(a.X - b.X, a.Y - b.Y)
+        end,
         __add = function(a, b)
             return vector(a.X + b.X, a.Y + b.Y)
         end,
@@ -211,6 +217,7 @@ for _, scenario in ipairs({ { 2, false }, { 3, false }, { 2, true }, { 3, true }
             port = "30420",
             greedCampaign = campaign,
         },
+        ButtonAction = { ACTION_LEFT = 0, ACTION_RIGHT = 1, ACTION_UP = 2, ACTION_DOWN = 3 },
         Vector = setmetatable({ Zero = vector(0, 0) }, {
             __call = function(_, x, y)
                 return vector(x, y)
@@ -511,6 +518,13 @@ for _, scenario in ipairs({ { 2, false }, { 3, false }, { 2, true }, { 3, true }
         assert(
             players[1].Position == approachPosition and players[1].Velocity == approachVelocity,
             "Chest approach overwrote normal guest movement with a teleport"
+        )
+        -- A dead Ultra Greed statue can deflect the guest on the right.
+        players[1].Position = vector(140, 335)
+        tick(t + 90)
+        assert(
+            players[1].Position.X < 320 and players[0].Position.X > 320,
+            "A blocked chest approach repeated from the same side"
         )
         assert(not pcall(callbacks[1], nil, true), "Defeat was accepted as a win")
         callbacks[1](nil, false)

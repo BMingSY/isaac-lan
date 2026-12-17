@@ -16,6 +16,7 @@ namespace isaac::runtime {
 void configureNetwork(unsigned hz, SyncMode mode);
 bool lockstep();
 void lockstepRoomEntry(const std::function<void()>& enter);
+void lockstepEffectUpdate(std::uint32_t seed, const std::function<void()>& update);
 void roomEntered(int door);
 void roomLeaving();
 void requestWindowClose();

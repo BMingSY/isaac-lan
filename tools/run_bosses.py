@@ -92,7 +92,7 @@ def main():
             peer["passed"] for peer in report["peers"].values()
         )
         if args.lockstep:
-            check_lockstep(output, report)
+            check_lockstep(output, report, expected_runs=1)
     finally:
         finish_run(protected, report, output)
     print(json.dumps({key: report[key] for key in ("passed", "restored")}, indent=2))
