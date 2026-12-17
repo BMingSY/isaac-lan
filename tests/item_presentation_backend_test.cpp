@@ -48,7 +48,7 @@ std::array<Address, 5> roster{};
 std::array<unsigned char, 32> category{}, sentinel{};
 std::array<Address, 2> strings{};
 std::array<int, 2> itemConfig{1, 123};
-unsigned tick = 100, epoch = 7, connected = 15;
+unsigned tick = 100, epoch = 7, connected = 15, audience = 0;
 int localSlot = 0, selectedRoom = -1;
 bool replica = false, ending = false, virtualized = true, loadSucceeds = true;
 bool gatherAccepted = true, lookupMissing = false;
@@ -315,6 +315,7 @@ void resetFixture() {
     tick = 100;
     epoch = 7;
     connected = 15;
+    audience = 0;
     localSlot = 0;
     selectedRoom = -1;
     replica = ending = lookupMissing = false;
@@ -404,6 +405,9 @@ bool virtualized() {
 }
 unsigned connected() {
     return ::connected;
+}
+unsigned soundAudience() {
+    return ::audience;
 }
 std::uintptr_t presentationPlayer(void* explicitPlayer) {
     return word(explicitPlayer);
@@ -501,6 +505,36 @@ int main() {
         require(shows == 1 && updates == 1 && renders == 1 && texts == 1 && pixelCalls == 1 &&
                     titleObserved == "ordinary" && !loads && collect(0).empty(),
                 "Ordinary presentation was virtualized or its native arguments changed");
+
+        resetFixture();
+        std::cout << "fixture room book" << std::endl;
+        constexpr unsigned necronomicon = 1;
+        audience = 0b1110;
+        connected = 0b0111;
+        call(backend::entry::itemOverlayShow, overlay(), {necronomicon, 3, 0});
+        audience = 1;
+        auto bookPose = [](unsigned slot) {
+            lua_State packet;
+            packet.arguments[0] = slot;
+            items::pose(&packet);
+            return packet.output;
+        };
+        const auto roomBook = hexBytes("010100000003") + screenBytes({});
+        const auto noBook = hexBytes("000000000000") + screenBytes({});
+        require(bookPose(1) == roomBook && bookPose(2) == roomBook && bookPose(0) == noBook &&
+                    bookPose(3) == noBook && shows == 1 && collect(1).empty(),
+                "A room-wide Necronomicon needs one native effect and the original audience");
+        call(backend::entry::itemOverlayRender, overlay());
+        require(!renders, "A remote room's book was displayed on the host");
+        localSlot = 1;
+        call(backend::entry::itemOverlayRender, overlay());
+        require(renders == 1, "The source room lost its book");
+        field<unsigned>(overlay(), 0) = 0;
+        require(bookPose(1) == noBook, "A finished room book survived in the replica pose");
+        call(backend::entry::itemOverlayShow, overlay(),
+             {necronomicon, 3, word(players[1].data())});
+        require(bookPose(1) == roomBook && bookPose(2) == noBook,
+                "An owned book was shared with another player");
 
         resetFixture();
         std::cout << "fixture mega" << std::endl;

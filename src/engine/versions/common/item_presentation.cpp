@@ -26,7 +26,8 @@ namespace {
 using engine::native_item_presentation::bindings;
 const auto& layout = bindings.layout;
 bool installed = false;
-constexpr unsigned homeSleepBook = 44, megaMushBook = 45, beastScene = 3, nightmareScene = 5;
+constexpr unsigned necronomiconBook = 1, homeSleepBook = 44, megaMushBook = 45;
+constexpr unsigned beastScene = 3, nightmareScene = 5;
 constexpr unsigned maxOverlayDelay = 900, maxBodyRoles = 8;
 constexpr int trinketType = 2;
 using Address = std::uintptr_t;
@@ -118,6 +119,11 @@ struct Overlay {
     }
 };
 std::array<std::unique_ptr<Overlay>, party::maxPlayers> owned;
+unsigned roomBookAudience = 0;
+bool roomBookActive(Address overlay) {
+    return roomBookAudience && at<unsigned>(overlay, layout.overlay.state) &&
+           at<unsigned>(overlay, layout.overlay.id) == necronomiconBook;
+}
 Address displayOverlay(unsigned slot) {
     if (!game())
         return 0;
@@ -125,6 +131,8 @@ Address displayOverlay(unsigned slot) {
     // Native Game observes the global Home book to change the run to night.
     if (at<unsigned>(global, layout.overlay.state) &&
         at<unsigned>(global, layout.overlay.id) == homeSleepBook)
+        return global;
+    if ((roomBookAudience & (1u << slot)) && roomBookActive(global))
         return global;
     return runtime::replica() ? global : owned[slot] ? owned[slot]->address() : 0;
 }
@@ -348,6 +356,12 @@ void __attribute__((fastcall)) show(void* overlay, void*, int id, int delay, voi
     }
     const auto actor = owner(target);
     if (!actor.player) {
+        // Dry Baby can show an ownerless Necronomicon during the room update.
+        // Keep one native effect and expose its pose to that room's viewers.
+        if (rooms::virtualized() && !runtime::replica()) {
+            roomBookAudience =
+                id == necronomiconBook && !target ? rooms::soundAudience() & rooms::connected() : 0;
+        }
         originalShow(overlay, id, delay, target);
         return;
     }
@@ -393,13 +407,17 @@ void __attribute__((fastcall)) show(void* overlay, void*, int id, int delay, voi
     }
 }
 void __attribute__((fastcall)) render(void* overlay, void*) {
-    originalRender(overlay);
     const int slot = runtime::localViewSlot();
-    if (!runtime::replica() && rooms::virtualized() && party::validSlot(slot) && owned[slot] &&
-        reinterpret_cast<Address>(overlay) == game() + layout.game.overlay)
+    const bool hostView = !runtime::replica() && rooms::virtualized() && party::validSlot(slot) &&
+                          reinterpret_cast<Address>(overlay) == game() + layout.game.overlay;
+    if (!hostView || !roomBookActive(reinterpret_cast<Address>(overlay)) ||
+        (roomBookAudience & (1u << slot)))
+        originalRender(overlay);
+    if (hostView && owned[slot])
         originalRender(owned[slot]->data());
 }
 bool __attribute__((fastcall)) load(void* overlay, void*, const char* path) {
+    roomBookAudience = 0;
     owned = {};
     configuration = path;
     return originalLoad(overlay, path);
@@ -1086,6 +1104,7 @@ void reset(bool preservePixels) {
     }
     actionPlayer = nullptr;
     homeSleepSerial = 0;
+    roomBookAudience = 0;
     owned = {};
     events.clear();
     lookups.clear();

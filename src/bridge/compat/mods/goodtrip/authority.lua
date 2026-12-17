@@ -2,6 +2,9 @@
 local bridge, native = _IsaacLanModules["api/public"], _IsaacLan
 local authority = { id = "isaac-lan.compat.goodtrip" }
 local entrances, previous, epoch = {}, {}, nil
+local function unavailable(player)
+    return player:IsDead() or player:IsCoopGhost()
+end
 local function roomMap(level, dimension)
     local rooms = {}
     for index = 0, 168 do
@@ -121,7 +124,7 @@ function authority.install(api)
         execute = function(context, payload)
             local game, player = Game(), context.player
             local level, room = game:GetLevel(), game:GetRoom()
-            if player:IsDead() then
+            if unavailable(player) then
                 return reject("player_dead")
             end
             if payload.dimension ~= context.room.dimension then
@@ -274,7 +277,7 @@ function authority.install(api)
                     0
                 )
             end
-            if player:IsDead() then
+            if unavailable(player) then
                 move.cancel()
                 return { status = "cancelled", code = "player_dead" }
             end
@@ -282,7 +285,7 @@ function authority.install(api)
             -- to be removed globally while another participant is simulating.
             return context:Wait({
                 poll = function()
-                    if player:IsDead() then
+                    if unavailable(player) then
                         return { status = "cancelled", code = "player_dead" }
                     end
                     local result = move.poll()

@@ -34,12 +34,15 @@ local function resetRooms()
     }
     curses, stage, doors, entities = 0, 1, {}, {}
     actor.damage, actor.hp, actor.dead, actor.flat, actor.flying = 0, 6, false, false, false
-    actor.collectible = nil
+    actor.collectible, actor.ghost = nil, false
     host.positions["1"].index, guest.positions["1"].index = 84, 84
     host.queuedMove = nil
 end
 function actor:IsDead()
     return self.dead
+end
+function actor:IsCoopGhost()
+    return self.ghost
 end
 function actor:GetHearts()
     return self.hp
@@ -167,6 +170,12 @@ assert(
     "Curse cost or duplicate handling wrong"
 )
 local cases = {
+    {
+        code = "player_dead",
+        change = function()
+            actor.ghost = true
+        end,
+    },
     {
         code = "source_not_clear",
         change = function()

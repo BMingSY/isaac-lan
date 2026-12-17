@@ -2945,6 +2945,10 @@ bool receiveRoomRequest(unsigned slot, const lan::RoomRequest& request) {
     const auto target = destination(*from, request.destination, request.dimension);
     if (!target)
         return false;
+    if (compat::bosses::rotgutReplicaReturn(
+            from->key.index, target->index, at<int>(game(), layout.game.specialRoomOrigin),
+            from->key.dimension, target->dimension, request.teleport))
+        return false;
     // Requests carry a validated source/destination, not the guest's native
     // EnterDoor. Reconstruct an unambiguous adjacent entrance on authority;
     // keeping source coordinates would land on the opposite wall of a resident

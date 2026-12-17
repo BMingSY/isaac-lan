@@ -145,7 +145,15 @@ local function setup(options)
     info.roomOptions = options == nil and gatherFlag or options
     for slot = 0, 3 do
         enter(slot, 84)
-        actors[slot] = { { Position = vector(40 + slot * 80, 120), Size = 10 } }
+        actors[slot] = {
+            {
+                Position = vector(40 + slot * 80, 120),
+                Size = 10,
+                IsCoopGhost = function(self)
+                    return self.ghost == true
+                end,
+            },
+        }
     end
     rules.step()
 end
@@ -330,6 +338,29 @@ rules.step()
 assert(not next(queued), "Challenge veto must cancel a pending gather")
 
 -- Selecting all types also gathers on departures into ordinary rooms.
+for _, ghost in ipairs({ 0, 1 }) do
+    setup(allGatherFlag)
+    info.connected = 3
+    local living = 1 - ghost
+    actors[ghost][1].ghost = true
+    -- A Mod can move a ghost before native following returns it to its survivor.
+    starts(ghost, 87)
+    assert(not next(queued), "A ghost pulled its survivor into a room it was leaving")
+    starts(ghost, 84)
+    assert(#moves == 0, "Ghost following started a new gather")
+    starts(living, 87)
+    assert(queued[ghost].index == 87)
+    complete()
+    rules.step()
+    assert(#moves == 1, "Following a living player caused a return trip")
+    actors[ghost][1].ghost = false
+    starts(ghost, 84)
+    assert(queued[living].index == 84, "Revived leader could not gather the party")
+    actors[ghost][1].ghost = true
+    rules.step()
+    assert(not next(queued), "Death left a gather towards the ghost pending")
+end
+
 for _, options in ipairs({ allGatherFlag }) do
     for owner = 0, 3 do
         for _, kind in ipairs({ types.ROOM_DEFAULT, types.ROOM_SHOP, types.ROOM_ERROR }) do

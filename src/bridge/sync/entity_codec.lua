@@ -231,9 +231,9 @@ return function(wire)
             end
             return value
         end
-        local npcAssets = {}
-        local function npcAssetAvailable(path, current, layer)
-            local known = npcAssets[path]
+        local visualAssets = {}
+        local function assetAvailable(path, current, layer)
+            local known = visualAssets[path]
             if known == nil then
                 -- Loading a missing resource into the live sprite discards its working art.
                 local probe = newSprite()
@@ -246,23 +246,28 @@ return function(wire)
                     probe:LoadGraphics()
                     known = native.sprite_graphics_loaded(probe, layer)
                 end
-                npcAssets[path] = known
+                visualAssets[path] = known
             end
             return known
         end
-        local function applySprite(s, v, npc)
+        local function applySprite(s, v, npc, pedestal)
+            local checkAssets = npc or pedestal
             local useLocalPose = false
             if s:GetFilename() ~= v[Sprite.path] then
                 if v[Sprite.path] == "" then
                     s:Reset()
-                elseif npc and not npcAssetAvailable(v[Sprite.path]) then
+                elseif checkAssets and not assetAvailable(v[Sprite.path]) then
                     useLocalPose = true
                 else
                     s:Load(v[Sprite.path], true)
                 end
             end
+            -- The local pedestal owns its item layer and animation names.
+            -- A missing replacement ANM2 cannot drive either cursor.
+            local preservePedestal = useLocalPose and pedestal
             if
-                v[Sprite.animation] ~= ""
+                not preservePedestal
+                and v[Sprite.animation] ~= ""
                 and (useLocalPose or s:GetAnimation() ~= v[Sprite.animation])
             then
                 s:SetFrame(v[Sprite.animation], v[Sprite.frame])
@@ -270,12 +275,14 @@ return function(wire)
                     s:SetFrame(s:GetDefaultAnimation(), v[Sprite.frame])
                 end
             end
-            if v[Sprite.overlay] ~= "" then
-                if useLocalPose or s:GetOverlayAnimation() ~= v[Sprite.overlay] then
-                    s:SetOverlayFrame(v[Sprite.overlay], v[Sprite.overlayFrame])
+            if not preservePedestal then
+                if v[Sprite.overlay] ~= "" then
+                    if useLocalPose or s:GetOverlayAnimation() ~= v[Sprite.overlay] then
+                        s:SetOverlayFrame(v[Sprite.overlay], v[Sprite.overlayFrame])
+                    end
+                elseif s:GetOverlayAnimation() ~= "" then
+                    s:RemoveOverlay()
                 end
-            elseif s:GetOverlayAnimation() ~= "" then
-                s:RemoveOverlay()
             end
             if spritePlan then
                 assert(native.sprite_fields_apply(s, spritePlan, v))
@@ -289,7 +296,11 @@ return function(wire)
                 local reload = false
                 for _, layer in ipairs(changed) do
                     local id, path = layer[Spritesheet.layer], layer[Spritesheet.path]
-                    if not npc or path == "" or npcAssetAvailable(path, s:GetFilename(), id) then
+                    if
+                        not checkAssets
+                        or path == ""
+                        or assetAvailable(path, s:GetFilename(), id)
+                    then
                         s:ReplaceSpritesheet(id, path)
                         reload = true
                     end
@@ -410,7 +421,9 @@ return function(wire)
             -- Entity.Color resets the Sprite color (including alpha/colorize). Apply
             -- the complete native visual state last so fading creep stays faded.
             if v[Entity.sprite] then
-                applySprite(s, v[Entity.sprite], v[Entity.npc])
+                local pedestal = kind == types.ENTITY_PICKUP
+                    and v[Entity.variant] == PickupVariant.PICKUP_COLLECTIBLE
+                applySprite(s, v[Entity.sprite], v[Entity.npc], pedestal)
             end
             if v[Entity.shadow] then
                 assert(native.entity_shadow(s, v[Entity.shadow]))
@@ -483,7 +496,7 @@ return function(wire)
             vector = vector,
             vec = vec,
             reset = function()
-                npcAssets = {}
+                visualAssets = {}
                 nextID, numericCapture = 1, {}
                 fallbackIDs = setmetatable({}, { __mode = "k" })
                 if tethers then
@@ -491,7 +504,7 @@ return function(wire)
                 end
             end,
             resetView = function()
-                npcAssets = {}
+                visualAssets = {}
                 if tethers then
                     tethers.reset()
                 end

@@ -35,7 +35,11 @@ return function(deps)
     local function selected(slot, options)
         local kind
         native.api_with_owner(slot, function()
-            kind = deps.game():GetRoom():GetType()
+            -- Ghost following already targets a survivor. Gathering towards a
+            -- moving ghost would swap their rooms on every committed frame.
+            if not deps.player(0):IsCoopGhost() then
+                kind = deps.game():GetRoom():GetType()
+            end
         end)
         -- Ordinary red rooms retain ROOM_DEFAULT. Room identity includes the
         -- dimension, but selection uses the entrant's actual original type.
@@ -68,6 +72,7 @@ return function(deps)
         if pending then
             local valid = sameRoom(current[pending.owner], pending.destination)
                 and info.nowMs - pending.started < arrivalTimeout
+                and selected(pending.owner, options)
             for slot, source in pairs(pending.waiting) do
                 consumed[slot] = true
                 local position = current[slot]
