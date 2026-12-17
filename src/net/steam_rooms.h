@@ -10,6 +10,7 @@ struct Listing {
     std::string name;
     int players;
     std::optional<int> pingMs;
+    bool lockstep = false;
 };
 class Rooms {
     using Clock = std::chrono::steady_clock;
@@ -49,6 +50,7 @@ class Rooms {
     std::vector<Listing> listings;
     std::string error;
     BuildIdentity build;
+    SyncMode hostMode = SyncMode::state;
     bool compatible(Id id) const;
     bool allowsJoin(Id id, bool invited) const;
     void updateAdmission(bool inLobby, std::span<const std::string> seats);
@@ -78,7 +80,7 @@ class Rooms {
     bool ownsLobby(Id id) const;
     void poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
               Logger log);
-    bool create();
+    bool create(SyncMode mode = SyncMode::state);
     bool browse();
     bool join(Id id);
     bool accept();

@@ -12,6 +12,10 @@
 
 Lua ABI 为 5.3，符号加载复用 [lua_api.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/lua_api.h)。该游戏导入表没有 `SteamAPI_RestartAppIfNecessary`；隔离启动不能把该导入的存在当成必要条件。资料隔离仍须在游戏入口前完成，不能在 Lua 初始化后才更改存档位置。
 
+## 帧同步的随机序列
+
+[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的原生逻辑更新、半帧更新及进房初始化期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x7ffe10` 起的 624 个 32 位字）和游标（RVA `0x7c5304` 的 32 位字），调用原生初始化函数（RVA `0x2c3d50`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
+
 ## 主菜单入口
 
 [前端绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/frontend.cpp)与忏悔＋共用[前端装配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/frontend.cpp)和[菜单边界](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/menu_context.h)。选定存档后，第三项“联机模式”位于“继续游戏”和“挑战”之间，支持上下选择、确认和鼠标点击。确认后直接进入局域网联机，退出局域网页面即回到主菜单。

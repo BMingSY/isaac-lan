@@ -6,6 +6,7 @@
 
 namespace isaac::lan::steam {
 namespace {
+constexpr char modeKey[] = "il_sync";
 constexpr char marker[] = "isaac_lan", kind[] = "room-v1";
 constexpr char protocolKey[] = "il_protocol", versionKey[] = "il_version", buildKey[] = "il_build",
                hostKey[] = "il_host", openKey[] = "il_open", nameKey[] = "il_name",
@@ -134,9 +135,11 @@ bool Rooms::start(Op type, Call call) {
     event(std::string("request op=") + name(type));
     return true;
 }
-bool Rooms::create() {
-    if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid())
+bool Rooms::create(SyncMode mode) {
+    if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid() ||
+        (mode == SyncMode::lockstep && !lockstepAvailable))
         return false;
+    hostMode = mode;
     return start(Op::create, api.create(api.match, privateLobby, maxPlayers));
 }
 bool Rooms::browse() {
@@ -369,7 +372,7 @@ bool Rooms::publish() {
     return set(hostKey, std::to_string(host)) && set(protocolKey, std::to_string(build.protocol)) &&
            set(versionKey, build.version) && set(buildKey, build.fingerprint) &&
            set(nameKey, name ? name : "") && set(membersKey, "1") && set(openKey, "1") &&
-           set(marker, kind);
+           (hostMode != SyncMode::lockstep || set(modeKey, "lockstep")) && set(marker, kind);
 }
 Id Rooms::enteredLobby(Op action, Call call, bool failed, int* response) {
     if (failed)
@@ -457,7 +460,8 @@ void Rooms::finishCall() {
                 auto members = parseId(field(id, membersKey));
                 if (members && members < maxPlayers)
                     listings.push_back({id, displayName(field(id, nameKey)),
-                                        static_cast<int>(members), std::nullopt});
+                                        static_cast<int>(members), std::nullopt,
+                                        field(id, modeKey) == "lockstep"});
             }
         }
         event("listed returned=" + std::to_string(count) +
@@ -531,7 +535,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     else if (!publicRoom)
         setType(privateLobby);
     std::string admission = "1";
-    if (!inLobby && appliedType == publicLobby)
+    if (!inLobby && (hostMode == SyncMode::lockstep || appliedType == publicLobby))
         admission = "0"; // Keep seats private if Steam hasn't applied the visibility change yet.
     else if (!inLobby) {
         admission = reservedPrefix;
@@ -546,7 +550,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     }
     if (inLobby && publicRoom && publishedAdmission == "1")
         setType(publicLobby);
-    updatePresence(!inLobby);
+    updatePresence(!inLobby && hostMode != SyncMode::lockstep);
 }
 void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
                  Logger log) {

@@ -13,6 +13,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 include(CTest)
 include(cmake/Tests.cmake)
 include(cmake/Backend.cmake)
+option(ISAAC_LAN_ENABLE_LOCKSTEP "Enable experimental same-room input synchronization" OFF)
+if(ISAAC_LAN_ENABLE_LOCKSTEP)
+    add_compile_definitions(ISAAC_LAN_ENABLE_LOCKSTEP)
+endif()
 option(ISAAC_LAN_BUILD_ENGINE "Build the Windows x86 engine adapter and tools" ON)
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/miniz_export.h"
      "#pragma once\n#define MINIZ_EXPORT\n")
@@ -454,6 +458,7 @@ if(BUILD_TESTING)
         isaac_add_lua_test(bridge.sdk bridge_sdk.lua)
         isaac_add_lua_test(bridge.hud-sdk hud_sdk.lua)
         isaac_add_lua_test(bridge.effect-sync effect_sync.lua)
+        isaac_add_lua_test(bridge.lockstep-digest lockstep_digest.lua)
         isaac_add_lua_test(bridge.compat-observation compat_observation.lua)
         isaac_add_lua_test(bridge.goodtrip goodtrip_rules.lua)
         isaac_add_lua_test(bridge.prediction prediction.lua)
@@ -748,6 +753,7 @@ if(BUILD_TESTING)
         capture-demand
         delivery-backpressure
         delta-floor-boundary
+        lockstep
         inputs-2
         render-inputs
         input-backpressure
@@ -882,6 +888,9 @@ target_include_directories(isaac_lan_loader PRIVATE src "${PROJECT_BINARY_DIR}/g
 target_compile_definitions(isaac_lan_loader PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
                                                     ISAAC_LAN_VERSION="${ISAAC_LAN_VERSION}")
 target_link_libraries(isaac_lan_loader PRIVATE bcrypt)
+if(ISAAC_LAN_ENABLE_LOCKSTEP)
+    target_compile_definitions(isaac_lan_loader PRIVATE ISAAC_LAN_PIN_INSTALLED)
+endif()
 if(BUILD_TESTING)
     foreach(kind compatible incompatible failing missing_export)
         add_library(isaac_lan_extension_${kind}_fixture SHARED tests/extension_fixture.cpp)

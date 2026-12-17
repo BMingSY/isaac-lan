@@ -42,6 +42,12 @@ assert(action == "steam_browse" and ui.page == "steamList")
 menu = byLabel()
 assert(menu["Other  1/8  --ms"].roomSummary == "1/8  --ms")
 assert(menu["Room  7/8  50ms"].roomName == "Room")
+status.lockstepAvailable = true
+assert(byLabel()["Room  状态同步  7/8  50ms"].roomName == "Room")
+room.lockstep = true
+assert(byLabel()["Room  帧同步  7/8  50ms"].roomName == "Room")
+room.lockstep = false
+status.lockstepAvailable = false
 ui.selection = 2
 other.pingMs = 0
 rooms = { other, room }

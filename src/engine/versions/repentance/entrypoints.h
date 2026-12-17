@@ -5,6 +5,7 @@
 // Layouts and native calling conventions belong to this backend.
 namespace isaac::engine::repentance {
 namespace entry {
+inline constexpr std::uint32_t seedRandom = 0x2c3d50;
 inline constexpr std::uint32_t backdropInit = 0x4987a0;
 inline constexpr std::uint32_t ambushStart = 0x3ed6e0;
 inline constexpr std::uint32_t ambushUpdate = 0x3ee390;
@@ -300,6 +301,7 @@ inline constexpr std::uint32_t entity = entry::entityRTTIName - name;
 inline constexpr std::uint32_t npc = entry::npcRTTIName - name;
 } // namespace rtti
 namespace globals {
+inline constexpr std::uint32_t randomWords = 0x7ffe10, randomCursor = 0x7c5304;
 inline constexpr std::uint32_t completionDefinitions = 0x7c5fe0;
 inline constexpr std::uint32_t menuManager = 0x7fd688;
 inline constexpr std::uint32_t renderer = 0x7c7a30;

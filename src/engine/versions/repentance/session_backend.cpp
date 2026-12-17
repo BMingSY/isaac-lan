@@ -41,6 +41,9 @@ bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby) 
 constinit const Bindings bindings{
     .manager = backend::globals::manager,
     .game = backend::globals::game,
+    .randomWords = backend::globals::randomWords,
+    .randomCursor = backend::globals::randomCursor,
+    .seedRandom = backend::entry::seedRandom,
     .entry =
         {
             .save = backend::entry::managerSave,

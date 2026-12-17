@@ -4,6 +4,7 @@
 // Audited Repentance+ entrypoints. signatures.inc uses the same constants for startup checks.
 namespace isaac::engine::repentance_plus {
 namespace entry {
+inline constexpr std::uint32_t seedRandom = 0x2f58d0;
 inline constexpr std::uint32_t backdropInit = 0x5532b0;
 inline constexpr std::uint32_t ambushStart = 0x43bd30;
 inline constexpr std::uint32_t ambushUpdate = 0x43cc60;
@@ -347,6 +348,7 @@ inline constexpr std::uint32_t entity = entry::entityRTTIName - name;
 inline constexpr std::uint32_t npc = entry::npcRTTIName - name;
 } // namespace rtti
 namespace globals {
+inline constexpr std::uint32_t randomWords = 0x8a0d20, randomCursor = 0x85d454;
 inline constexpr std::uint32_t steamLobbyVtable = 0x7c3420;
 inline constexpr std::uint32_t inputManager = 0x880068;
 inline constexpr std::uint32_t renderer = 0x89f950;

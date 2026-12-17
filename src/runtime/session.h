@@ -1,6 +1,8 @@
 #pragma once
+#include "core/sync_mode.h"
 #include "core/lua_version.h"
 #include <windows.h>
+#include <functional>
 #include <cstdint>
 #include <string>
 #include <span>
@@ -11,7 +13,9 @@ namespace isaac::lan {
 struct RoomRequest;
 }
 namespace isaac::runtime {
-void configureNetwork(unsigned hz);
+void configureNetwork(unsigned hz, SyncMode mode);
+bool lockstep();
+void lockstepRoomEntry(const std::function<void()>& enter);
 void roomEntered(int door);
 void roomLeaving();
 void requestWindowClose();
@@ -19,8 +23,7 @@ bool install(std::uintptr_t image, void (*logger)(const std::string&), void (*ha
              void (*restorePositions)());
 bool bind(lua_State* state, HMODULE luaModule, isaac::lua::Version version);
 bool halfAllowed();
-void halfStarted();
-void halfCompleted();
+void halfStep(const std::function<void()>& update);
 int localViewSlot();
 bool replica();
 bool challengeActive();

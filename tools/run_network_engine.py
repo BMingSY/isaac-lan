@@ -168,6 +168,9 @@ def main():
     parser.add_argument(
         "--installed-package", type=Path, help="Extracted installer to exercise in installed mode"
     )
+    parser.add_argument(
+        "--lockstep", action="store_true", help="Request same-room lockstep on the host only"
+    )
     parser.add_argument("--completion", required=True, help="Required per-peer completion evidence")
     parser.add_argument(
         "--scenario-timeout",
@@ -736,6 +739,7 @@ def main():
                 + str(bool(args.performance)).lower()
                 + "\nsample_interval_ms=1000\n"
                 + "\n[network]\n"
+                + ("sync_mode=lockstep\n" if role == "host" and args.lockstep else "")
                 + f"input_hz={args.client_input_hz if role != 'host' and args.client_input_hz else 60}\n"
                 + (
                     "\n[chat]\ntoggle_key=119\n"

@@ -8,6 +8,10 @@
 
 后端能力 `native_emotes` 表示可使用原版轮盘和表情接口。应用装配只在能力存在时安装与绑定这些接口；文字聊天可在缺少表情接口时使用普通气泡绘制。核心房间、会话和存档能力仍是启动所必需的，不支持时不能以空实现进入联机。
 
+## 帧同步的随机序列
+
+[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的原生逻辑更新、半帧更新及进房初始化期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x8a0d20` 起的 624 个 32 位字）和游标（RVA `0x85d454` 的 32 位字），调用原生初始化函数（RVA `0x2f58d0`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
+
 ## 更新入口与诊断实验
 
 正式更新、半帧更新和渲染入口使用[共享更新组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/bootstrap.cpp)。忏悔＋ [绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/bootstrap.cpp) 分别提供 `0x40b030`、`0x304230`、`0x3028a0`；房间与渲染方法使用 ECX 接收对象，半帧方法无参数。更新组安装失败只撤销自身 Hook，渲染安装独立重试；仅成功的半帧推进才通知运行层完成。

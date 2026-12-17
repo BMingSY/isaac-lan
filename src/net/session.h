@@ -31,7 +31,7 @@ class Session {
     Session& operator=(const Session&) = delete;
     bool host(std::uint16_t port, const std::string& fingerprint, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {},
-              const std::string& identity = {});
+              const std::string& identity = {}, SyncMode mode = SyncMode::state);
     bool join(const std::string& address, std::uint16_t port, const std::string& fingerprint,
               const std::string& identity = {}, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
@@ -78,7 +78,9 @@ class Session {
     bool command(Command command);
     const std::array<Choice, maxPlayers>& choices() const;
     bool submit(std::uint32_t tick, const InputFrame& input, std::optional<InputRoom> room = {});
-    // Only the host consumes inputs; missing remote samples never stall it.
+    bool lockstep() const;
+    bool inputDue() const;
+    // State mode coalesces remote samples. Lockstep consumes one per seat in order.
     std::optional<Frame> take();
     bool ready();
     bool publish(unsigned slot, WorldState state);
@@ -107,7 +109,7 @@ class Session {
     int networkLatency(unsigned slot) const;
     int syncLatency(unsigned slot) const;
     void recordSyncLatency(double milliseconds);
-    void completed(std::uint32_t tick);
+    void completed(std::uint32_t tick, std::uint64_t digest = 0);
     const std::string& identity() const;
     Phase phase() const;
     unsigned slot() const;

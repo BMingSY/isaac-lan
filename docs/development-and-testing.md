@@ -40,6 +40,12 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 游戏文件、存档、测试产物与构建目录不提交。加载器在扩展初始化后恢复游戏入口，游戏对象和 Lua 在主线程处理，网络收发由独立线程负责。原生改动须核对调用约定、布局、签名和所有权，见[分层约定](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md)。
 
+### 同房帧同步实验包
+
+默认构建的 `ISAAC_LAN_ENABLE_LOCKSTEP` 为 `OFF`。实验包的两个后端都用独立的构建目录，在配置时指定 `-DISAAC_LAN_ENABLE_LOCKSTEP=ON`。完成两个后端的构建后，向 [build_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/build_release.py) 传入两次 `--build`、与 VERSION 对应的 `--tag`、`--output` 和 `--experimental-lockstep`。工具检查两个构建目录的开关与选定包类型一致，实验包保留原始二进制，文件名包含 `-lockstep-experimental-`。使用 [check_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_release.py) 校验该 ZIP 时同样指定 `--experimental-lockstep`。配置和使用限制见[同房帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。
+
+离线用例 `net.lockstep` 检查模式协商、输入顺序、队列上限和失同步终止，`bridge.lockstep-digest` 检查摘要字段和实体顺序。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离。
+
 ## 离线测试
 
 需要 Python 3.10+、CMake、C++ 编译器和 **Lua 5.3**；Lua 版本不符时检查失败。Linux 原生编解码对照另需 Lua 5.3 开发库（Ubuntu 的 `liblua5.3-dev`；非标准安装可设置 CMake 的 `LUA_INCLUDE_DIR`／`LUA_LIBRARY`）。安装 Python 依赖，并将 [StyLua 2.0.2](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.0.2) 放入 `PATH`：

@@ -1314,7 +1314,8 @@ bool queue(Address player, int index, int dimension, int door, bool teleport = f
     if (!runtime::allowRoomEntry(slotOf(player), it->second->key.dimension, it->second->key.index,
                                  key.dimension, key.index, teleport))
         return false;
-    if (std::any_of(pending.begin(), pending.end(),
+    if ((runtime::lockstep() && !pending.empty()) ||
+        std::any_of(pending.begin(), pending.end(),
                     [player](const auto& r) { return r.player == player; }))
         return true;
     if (!teleport && door >= 0 && door < 8 && key.dimension == it->second->key.dimension) {
@@ -3190,7 +3191,21 @@ struct RoomTransfer {
     std::optional<Vec2> landing;
 
     explicit RoomTransfer(const Request& value)
-        : request(value), from(findRoom(value.player)), actors(controlledActors(value.player)) {}
+        : request(value), from(findRoom(value.player)),
+          actors(runtime::lockstep() && from ? occupants(*from) : controlledActors(value.player)) {}
+
+    void changeRoom() {
+        auto enter = [&] {
+            originalChange(reinterpret_cast<void*>(game()), request.destination.index,
+                           request.destination.dimension);
+        };
+        // Native initialization also rolls the initial pathfinding delay of
+        // enemies. Departure effects can consume different numbers beforehand.
+        if (runtime::lockstep())
+            runtime::lockstepRoomEntry(enter);
+        else
+            enter();
+    }
 
     void leave() {
         auto collect = [&] {
@@ -3383,10 +3398,7 @@ struct RoomTransfer {
                         at<int>(game(), layout.game.enterDoor) = request.door;
                     return true;
                 },
-                [&] {
-                    originalChange(reinterpret_cast<void*>(game()), request.destination.index,
-                                   request.destination.dimension);
-                });
+                [&] { changeRoom(); });
         };
         if (runtime::replica() || restoringSavedLocations ||
             request.routing == RoomRouting::resolved)
@@ -3514,10 +3526,7 @@ struct RoomTransfer {
                             at<int>(game(), layout.game.enterDoor) = request.door;
                         return created;
                     },
-                    [&] {
-                        originalChange(reinterpret_cast<void*>(game()), request.destination.index,
-                                       request.destination.dimension);
-                    });
+                    [&] { changeRoom(); });
             }
             arrive();
         } else {
@@ -3530,8 +3539,14 @@ struct RoomTransfer {
             }
             arrive();
         }
-        if (!runtime::replica() && !restoringSavedLocations && from->key != to->key)
-            previousSeatRoom[slotOf(request.player)] = from->key;
+        if (!runtime::replica() && !restoringSavedLocations && from->key != to->key) {
+            if (runtime::lockstep()) {
+                for (auto actor : actors)
+                    previousSeatRoom[slotOf(actor)] = from->key;
+            } else {
+                previousSeatRoom[slotOf(request.player)] = from->key;
+            }
+        }
         canonical();
         logger("room_transfer slot=" + std::to_string(slotOf(request.player)) +
                " from=" + std::to_string(from->key.index) + " to=" + std::to_string(to->key.index) +
@@ -3771,7 +3786,7 @@ void finishFrame() {
             beginTeamTransition();
         return;
     }
-    if (!runtime::replica())
+    if (!runtime::replica() && !runtime::lockstep())
         gatherGenesisParty();
     auto requests = std::move(pending);
     pending.clear();

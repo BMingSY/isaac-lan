@@ -8,6 +8,13 @@
 
 namespace isaac::loader {
 namespace {
+// Experimental packages must use their own installed backend even when the
+// Workshop has a newer state-only build.
+#ifdef ISAAC_LAN_PIN_INSTALLED
+constexpr bool pinInstalled = true;
+#else
+constexpr bool pinInstalled = false;
+#endif
 bool labGame(const std::filesystem::path& game) {
     wchar_t root[32768]{};
     const auto length = GetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", root, std::size(root));
@@ -45,7 +52,7 @@ Extension load(const std::filesystem::path& game, std::string_view baselineVersi
                const void* image, std::size_t imageSize) {
     const auto detection = engine::identifyGame(image, imageSize);
     const auto* version = detection.installed;
-    const auto isolated = labGame(game);
+    const auto isolated = pinInstalled || labGame(game);
     const Extension unsupported{
         nullptr,
         nullptr,

@@ -10,6 +10,7 @@ namespace {
 void defaults() {
     const auto parsed = isaac::configuration::parse(isaac::configuration::defaults);
     require(parsed.warnings.empty(), "Default configuration is invalid");
+    require(parsed.settings.syncMode == isaac::SyncMode::state, "Lockstep must be opt-in");
     require(parsed.settings.inputHz == 60, "Default guest input rate changed");
     require(parsed.settings.otherPlayersOpacity == 100, "Default player appearance changed");
     require(parsed.settings.movementPrediction, "Movement prediction must default to enabled");
@@ -25,6 +26,14 @@ void defaults() {
 }
 void validation() {
     using isaac::configuration::parse;
+    const auto lockstep = parse("[network]\nsync_mode = lockstep");
+    require(lockstep.warnings.empty() == isaac::lockstepAvailable &&
+                (lockstep.settings.syncMode == isaac::SyncMode::lockstep) ==
+                    isaac::lockstepAvailable,
+            "Build gating did not match configured mode");
+    const auto unknown = parse("[network]\nsync_mode = guessed");
+    require(!unknown.warnings.empty() && unknown.settings.syncMode == isaac::SyncMode::state,
+            "Unknown mode must preserve the default");
     for (const unsigned code : {8u, 48u, 84u, 119u, 192u, 254u}) {
         const auto parsed = parse("[chat]\ntoggle_key = " + std::to_string(code));
         require(parsed.warnings.empty() && parsed.settings.chatToggleKey == code,

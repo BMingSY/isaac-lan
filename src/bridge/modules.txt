@@ -1,5 +1,6 @@
 core/party
 sync/fields
+sync/lockstep
 sync/entity_schema
 sync/pills
 diagnostics/performance

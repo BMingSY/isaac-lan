@@ -737,6 +737,26 @@ local model = dofile(root .. "/src/bridge/presentation/menu_model.lua")(
     _IsaacLanModules["presentation/menu_characters"](),
     _IsaacLanModules["presentation/menu_locale"](true)
 )
+for _, host in ipairs({ 0, 1 }) do
+    local lobby =
+        { phase = phaseValues.lobby, hosting = host, players = 2, slot = 1 - host, lockstep = true }
+    local page = { page = "lan", difficulty = 3, seed = "" }
+    local deps = {
+        character = tostring,
+        command = function(name, value)
+            assert(name == "challenge" and value == "0")
+        end,
+    }
+    local labels = {}
+    for _, row in ipairs(model.rows(page, lobby, { 0 }, {}, deps)) do
+        labels[row.label] = row
+    end
+    assert(not labels["帧同步（同房）"].enabled)
+    if host == 1 then
+        labels["贪婪加强"].action()
+        assert(page.difficulty == 0 and page.page == "lan")
+    end
+end
 do
     local registry = dofile(root .. "/src/bridge/api/menu_settings.lua")(error)
     local value = 1

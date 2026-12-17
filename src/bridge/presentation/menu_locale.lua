@@ -2,6 +2,10 @@
 -- pages choose their translation from Options.Language, including live changes.
 local english = {
     ["同步"] = "Sync",
+    ["帧同步"] = "Lockstep",
+    ["状态同步"] = "State sync",
+    ["状态同步 · 规则：%s"] = "State sync · Rules: %s",
+    ["帧同步（同房）"] = "Lockstep (same room)",
     ["跳过 "] = "Skip ",
     ["联机模式"] = "Online",
     ["局域网联机"] = "LAN Co-op",

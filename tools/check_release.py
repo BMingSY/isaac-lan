@@ -157,10 +157,12 @@ def check_payload(zipped, root, prefix, backend, tag, require_stripped, bundled)
     return imports
 
 
-def check(archive, tag, *, require_stripped=False, allow_legacy=False):
+def check(archive, tag, *, require_stripped=False, allow_legacy=False, experimental_lockstep=False):
     if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
         raise ValueError("Expected a version tag such as v0.1.0")
-    standard = release_name(tag) + ".zip"
+    if experimental_lockstep and allow_legacy:
+        raise ValueError("Legacy layouts do not support lockstep")
+    standard = release_name(tag, experimental_lockstep=experimental_lockstep) + ".zip"
     legacy_names = {
         standard: DEFAULT_BACKEND,
         f"Isaac-LAN-{tag}-j835-windows-x86.zip": "repentance",
@@ -191,6 +193,8 @@ def check(archive, tag, *, require_stripped=False, allow_legacy=False):
                 raise ValueError("Unexpected release archive name for a bundle")
             backends = bundle_backends(index, allow_legacy=allow_legacy)
             expected = bundle_files(backends)
+            if experimental_lockstep:
+                expected = expected | {"LOCKSTEP.md"}
             directories = {b: root + f"backends/{b}/" for b in backends}
         if allow_legacy and not any(root + name in names for name in STEAM_LOG_TOOLS):
             expected = expected - STEAM_LOG_TOOLS
@@ -241,6 +245,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--allow-legacy", action="store_true", help="Also accept historical release layouts"
     )
+    parser.add_argument("--experimental-lockstep", action="store_true")
     args = parser.parse_args()
     print(
         json.dumps(
@@ -249,6 +254,7 @@ if __name__ == "__main__":
                 args.tag,
                 require_stripped=args.require_stripped,
                 allow_legacy=args.allow_legacy,
+                experimental_lockstep=args.experimental_lockstep,
             ),
             indent=2,
         )

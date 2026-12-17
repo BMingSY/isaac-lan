@@ -1,0 +1,106 @@
+#pragma once
+#include "net/messages.h"
+#include <deque>
+
+namespace isaac::lan {
+// The reliable channel preserves each sender's order. Limit lead in simulation
+// steps, independent of rendering rate and the number of calls to poll().
+class Lockstep {
+    static constexpr std::uint32_t maxLead = 3;
+    struct Confirmed {
+        Frame frame;
+        std::uint64_t previousDigest;
+    };
+    std::array<std::deque<InputSample>, maxPlayers> pending;
+    std::deque<Confirmed> confirmed;
+    std::uint64_t digest = 0;
+
+  public:
+    struct Desync : std::runtime_error {
+        using std::runtime_error::runtime_error;
+    };
+    static constexpr std::uint32_t checkPeriod = 30;
+    static bool canSubmit(std::uint32_t sequence, std::uint32_t next) {
+        return sequence - next < maxLead;
+    }
+    void complete(std::uint64_t value) {
+        digest = value;
+    }
+    void submit(unsigned slot, std::uint32_t next, const InputSample& sample) {
+        auto& queue = pending.at(slot);
+        if (queue.size() >= maxLead || sample.sequence != next + queue.size())
+            throw std::runtime_error("Invalid lockstep input sequence");
+        queue.push_back(sample);
+    }
+    static Writer input(std::string_view run, const InputSample& sample) {
+        Writer w(Message::lockstepInput);
+        w.string(run);
+        writeInput(w, sample);
+        return w;
+    }
+    std::optional<Frame> assemble(unsigned players, std::uint32_t tick) {
+        for (unsigned i = 0; i < players; ++i)
+            if (pending.at(i).empty())
+                return {};
+        Frame frame;
+        frame.players = players;
+        frame.connected = (1u << players) - 1;
+        frame.tick = tick;
+        for (unsigned i = 0; i < players; ++i) {
+            auto& queue = pending[i];
+            if (queue.front().sequence != tick)
+                throw std::runtime_error("Lockstep input gap");
+            frame.inputs[i] = queue.front().input;
+            frame.inputRooms[i] = queue.front().room;
+            queue.pop_front();
+        }
+        return frame;
+    }
+    Writer encode(std::string_view run, const Frame& frame) const {
+        Writer w(Message::lockstepFrame);
+        w.string(run);
+        w.u64(digest);
+        for (unsigned i = 0; i < frame.players; ++i) {
+            writeInput(w, {frame.tick, frame.inputs[i], frame.inputRooms[i]});
+            w.u8(static_cast<unsigned>(frame.commands[i]));
+        }
+        return w;
+    }
+    void receive(Reader& r, std::string_view run, unsigned players, std::uint32_t next,
+                 std::uint32_t submitted) {
+        if (r.string() != run || confirmed.size() >= maxLead ||
+            next + confirmed.size() >= submitted)
+            throw std::runtime_error("Unexpected lockstep frame");
+        Confirmed value{{}, r.u64()};
+        auto& frame = value.frame;
+        frame.players = players;
+        frame.connected = (1u << players) - 1;
+        frame.tick = next + confirmed.size();
+        for (unsigned i = 0; i < players; ++i) {
+            const auto sample = readInput(r);
+            const auto command = static_cast<Command>(r.u8());
+            if (sample.sequence != frame.tick || command > Command::saveExit ||
+                (i && command == Command::saveExit))
+                throw std::runtime_error("Invalid lockstep frame");
+            frame.inputs.at(i) = sample.input;
+            frame.inputRooms[i] = sample.room;
+            frame.commands[i] = command;
+        }
+        r.finish();
+        confirmed.push_back(value);
+    }
+    std::optional<Frame> take(std::uint32_t next) {
+        if (confirmed.empty())
+            return {};
+        const auto& value = confirmed.front();
+        if (value.frame.tick != next)
+            throw std::runtime_error("Lockstep frame gap");
+        if (value.previousDigest != digest)
+            throw Desync("Lockstep desync tick=" + std::to_string(next - 1) + " host=" +
+                         std::to_string(value.previousDigest) + " local=" + std::to_string(digest));
+        auto result = value.frame;
+        confirmed.pop_front();
+        return result;
+    }
+};
+} // namespace isaac::lan

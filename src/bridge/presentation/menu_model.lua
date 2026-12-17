@@ -118,7 +118,7 @@ return function(Phase, Command, endpoint, characters, text)
                 and (status.players or 0)
             or 0
         local host = status.hosting == 1
-        local rulesLocked = challenge and challenge.roomOptionsLocked
+        local rulesLocked = status.lockstep or (challenge and challenge.roomOptionsLocked)
         local rulesEditable = host and not rulesLocked
         local ready = status["ready" .. localSlot] == 1
         local choice = status["choice" .. localSlot] or 0
@@ -151,11 +151,20 @@ return function(Phase, Command, endpoint, characters, text)
                 summary = summary .. " +" .. (selectedRules - 1)
             end
             local index = #rows + 1
-            row(text("房间规则：%s", summary), function()
-                if not rulesLocked then
-                    ui.page, ui.selection, ui.listScroll, ui.ruleReturn = "rules", 1, 1, index
-                end
-            end, not rulesLocked, nil, nil, not host and not rulesLocked and deps.accent or nil)
+            row(
+                status.lockstep and text("帧同步（同房）")
+                    or status.lockstepAvailable and text("状态同步 · 规则：%s", summary)
+                    or text("房间规则：%s", summary),
+                function()
+                    if not rulesLocked then
+                        ui.page, ui.selection, ui.listScroll, ui.ruleReturn = "rules", 1, 1, index
+                    end
+                end,
+                not rulesLocked,
+                nil,
+                nil,
+                not host and not rulesLocked and deps.accent or nil
+            )
         end
         local teleport, roomChoices, selectedRooms = nil, {}, 0
         for _, definition in ipairs(deps.options or {}) do
@@ -183,9 +192,11 @@ return function(Phase, Command, endpoint, characters, text)
         elseif not host and (status.recovering or phase == Phase.running) then
             local busy = status.recovering and (phase ~= Phase.failed or status.prepared)
             notice = status.recovering and (busy and "reconnecting" or "reconnect_failed") or nil
-            row(text("重连游戏"), function()
-                command("reconnect")
-            end, not busy)
+            if not status.lockstep then
+                row(text("重连游戏"), function()
+                    command("reconnect")
+                end, not busy)
+            end
             row(text("离开游戏"), function()
                 if command("leave") and status.transport == "steam" then
                     ui.page, ui.selection = "steam", 1
@@ -262,6 +273,11 @@ return function(Phase, Command, endpoint, characters, text)
             for _, room in ipairs(rooms) do
                 local ping = room.pingMs and tostring(room.pingMs) or "--"
                 local summary = string.format("%d/%d  %sms", room.players, room.limit, ping)
+                if room.lockstep or status.lockstepAvailable then
+                    summary = text(room.lockstep and "帧同步" or "状态同步")
+                        .. "  "
+                        .. summary
+                end
                 row(room.name .. "  " .. summary, function()
                     command("steam_join", room.id)
                 end, not status.steamBusy)
@@ -456,7 +472,7 @@ return function(Phase, Command, endpoint, characters, text)
             if host then
                 local function changeMode(delta)
                     local nextMode = ((challenge and CHALLENGE_MODE or ui.difficulty) + delta)
-                        % MODE_COUNT
+                        % (status.lockstep and CHALLENGE_MODE or MODE_COUNT)
                     if nextMode == CHALLENGE_MODE then
                         ui.page, ui.selection, ui.listScroll = "challenges", 1, 1
                     elseif command("challenge", "0") then

@@ -539,6 +539,9 @@ local function modFingerprint()
     log("MOD_FINGERPRINT " .. (result ~= "" and result or "unknown"))
     return result
 end
+function _IsaacLanLockstepDigest()
+    return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities)
+end
 local function apply(frame)
     tick = frame
 end

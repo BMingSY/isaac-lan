@@ -207,6 +207,97 @@ void greedSettings() {
                 "Greed rejoin lost its mode or current-floor checkpoint");
     }
 }
+void lockstep() {
+    TestSession host, guest, rejected;
+    const auto open =
+        host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep);
+    if (!isaac::lockstepAvailable) {
+        require(!open, "State-only package opened a lockstep room");
+        return;
+    }
+    require(open && host.lockstep(), "Lockstep unavailable");
+    require(rejected.join("127.0.0.1", host.port(), "build", {}, "different", testAccess()),
+            "Mismatch connection failed");
+    until([&] {
+        host.poll();
+        rejected.poll();
+        return rejected.phase() == Phase::failed;
+    });
+    require(host.phase() == Phase::lobby && host.players() == 1, "Mod mismatch consumed a seat");
+    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", testAccess()), "Join failed");
+    const auto poll = [&] {
+        host.poll();
+        guest.poll();
+        if (host.phase() == Phase::failed || guest.phase() == Phase::failed)
+            throw std::runtime_error(host.error() + guest.error());
+    };
+    until([&] {
+        poll();
+        return host.players() == 2 && guest.players() == 2;
+    });
+    require(guest.lockstep(), "Guest did not adopt host mode");
+    RunRules unsupported;
+    unsupported.options = 1;
+    require(!host.configureRules(unsupported) && !guest.rulesAvailable(unsupported),
+            "Lockstep allowed room options");
+    Start settings;
+    settings.seed = "YV039KQF";
+    require(host.start(settings), "Lockstep start failed");
+    until([&] {
+        poll();
+        return guest.phase() == Phase::running;
+    });
+    require(host.ready() && guest.ready(), "Not ready");
+    require(!host.captureRequested(1) && !host.publish(1, {}), "Published a world in lockstep");
+    const InputRoom room{0, 84, 0};
+    for (unsigned i = 0; i < 3; ++i) {
+        InputFrame local;
+        local.values[0] = i + 1;
+        require(host.submit(i, local, room) && !host.take(), "Simulated without guest input");
+    }
+    require(!host.inputDue() && !host.submit(3, {}), "Unbounded input lead");
+    InputFrame remote;
+    remote.triggered = 1;
+    remote.pointer = {true, 17, 2};
+    for (unsigned i = 0; i < 3; ++i)
+        require(guest.submit(i, i == 1 ? remote : InputFrame{}, room), "Guest input failed");
+    for (unsigned i = 0; i < 3; ++i) {
+        std::optional<Frame> a, b;
+        until([&] {
+            poll();
+            a = host.take();
+            return a.has_value();
+        });
+        require(a->tick == i && a->inputs[0].values[0] == i + 1 &&
+                    a->inputs[1] == (i == 1 ? remote : InputFrame{}),
+                "Merged or lost input edges");
+        until([&] {
+            poll();
+            b = guest.take();
+            return b.has_value();
+        });
+        require(*a == *b && !guest.take(), "Frame mismatch or replay");
+        host.completed(i, 42);
+        guest.completed(i, i == 2 ? 43 : 42);
+    }
+    require(host.submit(3, {}) && guest.submit(3, {}), "Window did not reopen");
+    until([&] {
+        poll();
+        return host.take().has_value();
+    });
+    until([&] {
+        host.poll();
+        guest.poll();
+        require(!guest.take(), "Simulated beyond mismatch");
+        return guest.phase() == Phase::failed;
+    });
+    require(guest.error().find("第 2 帧") != std::string::npos, "Missing divergence tick");
+    until([&] {
+        host.poll();
+        return host.phase() == Phase::failed;
+    });
+    require(!guest.reconnect(), "Loss of seat allowed snapshot-less reconnect");
+}
 void codec() {
     Writer strings(Message::world);
     const std::string_view binary("a\0b", 3);
@@ -3972,7 +4063,8 @@ int main(int argc, char** argv) {
             {{"udp-loss", udpLossRecovery}, {"udp-large-recovery", udpFragmentedRecovery}});
     const auto result = runTests(
         argc, argv,
-        {{"codec", codec},
+        {{"lockstep", lockstep},
+         {"codec", codec},
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},
          {"sampled-compression", sampledCompression},
