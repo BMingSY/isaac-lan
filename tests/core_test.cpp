@@ -583,6 +583,15 @@ void roomTransitionContext() {
                 !rotgutReturn(-15, 87, 87, -1, 2, -1) && !rotgutReturn(-15, 87, 87, -1, 0, 1) &&
                 !rotgutReturn(-15, -15, -15, -1, 0, -1) && !rotgutReturn(-15, 169, 169, -1, 0, -1),
             "Rotgut must return only its final stomach to its recorded source");
+    for (int origin : {19, -3}) {
+        require(rotgutReplicaReturn(-15, origin, origin, 0, 0, false) &&
+                    !rotgutReplicaReturn(-14, origin, origin, 0, 0, false) &&
+                    !rotgutReplicaReturn(-15, 86, origin, 0, 0, false) &&
+                    !rotgutReplicaReturn(-15, origin, origin, 0, 0, true) &&
+                    !rotgutReplicaReturn(-15, origin, origin, 1, 0, false) &&
+                    !rotgutReplicaReturn(-15, origin, origin, 0, 1, false),
+                "Only the authority may return the party from Rotgut's heart");
+    }
     require(gatherHomeCombat(13, 1, true, 2, 3) && !gatherHomeCombat(13, 1, true, 3, 3) &&
                 !gatherHomeCombat(13, 0, true, 2, 3) && !gatherHomeCombat(12, 1, true, 2, 3) &&
                 !gatherHomeCombat(13, 1, false, 2, 3),

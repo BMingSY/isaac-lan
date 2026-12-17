@@ -127,7 +127,6 @@ compat/mods/observation
 compat/mods/registry
 compat/mods/stats_plus
 compat/mods/eid
-compat/mods/eid_online_plus
 compat/mods/goodtrip/authority
 compat/mods/goodtrip/client
 runtime/session

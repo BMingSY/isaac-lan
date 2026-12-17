@@ -2,6 +2,7 @@ local root = assert(arg[1])
 local enums = dofile(root .. "/tests/fixtures/game_enums.lua")
 local schemas = dofile(root .. "/src/bridge/sync/entity_schema.lua")(enums.EntityType)
 local env = setmetatable({
+    PickupVariant = enums.PickupVariant,
     Vector = function(x, y)
         return { X = x, Y = y }
     end,
@@ -140,6 +141,9 @@ local function entity(kind, flags, npc)
         return self
     end
     function e:ToTear()
+        return self
+    end
+    function e:ToPickup()
         return self
     end
     function e:ToPlayer()
@@ -484,6 +488,33 @@ do
     component.apply(boss, state)
     assert(live.sheets[1] == "absent.png" and live.reloads == 2)
     spriteChanges = true
+    -- A host-only cosmetic Mod animates the entire pedestal. The replica
+    -- must not clear its local item art or select an absent animation.
+    local pedestal = entity(enums.EntityType.ENTITY_PICKUP, 0)
+    pedestal.Variant, pedestal.SubType = enums.PickupVariant.PICKUP_COLLECTIBLE, 42
+    local pickup = component.capture(pedestal, false)
+    local animated = wire.decode(wire.encode(expectedSprite))
+    animated[fields.sprite.path] = "animated-pedestal.anm2"
+    animated[fields.sprite.animation] = "AnimatedPedestal"
+    animated[fields.sprite.overlay] = ""
+    pickup[fields.entity.sprite] = animated
+    pedestal.sprite = setmetatable({
+        entity = pedestal,
+        file = "local-item.anm2",
+        loads = 0,
+        animation = "Idle",
+    }, { __index = live })
+    local attempts = probes
+    for _ = 1, 3 do
+        component.apply(pedestal, pickup)
+        assert(pedestal.sprite.file == "local-item.anm2" and pedestal.sprite.animation == "Idle")
+        assert(pedestal.sprite.usedLocalPose and pedestal.sprite.loads == 0)
+    end
+    assert(probes == attempts + 1, "Missing collectible asset was probed every frame")
+    component.resetView()
+    assets["animated-pedestal.anm2"] = true
+    component.apply(pedestal, pickup)
+    assert(pedestal.sprite.animation == "AnimatedPedestal" and pedestal.sprite.loads == 1)
 end
 source.MaxDistance = {}
 assert(not pcall(component.capture, source, false), "Unsupported userdata scalar must be rejected")
