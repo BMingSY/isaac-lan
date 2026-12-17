@@ -1,12 +1,16 @@
 #pragma once
 #include "net/messages.h"
+#include <algorithm>
 #include <deque>
 
 namespace isaac::lan {
 // The reliable channel preserves each sender's order. Limit lead in simulation
 // steps, independent of rendering rate and the number of calls to poll().
 class Lockstep {
-    static constexpr std::uint32_t maxLead = 3;
+    static constexpr std::uint32_t minLead = 3;
+    static constexpr std::uint32_t maxLead = 12;
+    static constexpr std::uint32_t stepsPerSecond = 30;
+    static constexpr std::uint32_t schedulingSteps = 2;
     struct Confirmed {
         Frame frame;
         std::uint64_t previousDigest;
@@ -24,8 +28,13 @@ class Lockstep {
         using std::runtime_error::runtime_error;
     };
     static constexpr std::uint32_t checkPeriod = 30;
-    static bool canSubmit(std::uint32_t sequence, std::uint32_t next) {
-        return sequence - next < maxLead;
+    // The guest must keep one round trip of inputs in flight. The two
+    // simulation boundaries add up to two steps of scheduling delay. Never
+    // discard queued inputs if an improved path reduces the desired lead.
+    static bool canSubmit(std::uint32_t sequence, std::uint32_t next, int roundTripMs) {
+        const auto ms = static_cast<std::uint32_t>(std::max(0, roundTripMs));
+        const auto inFlight = (ms * stepsPerSecond + 999) / 1000;
+        return sequence - next < std::clamp(inFlight + schedulingSteps, minLead, maxLead);
     }
     void complete(std::uint64_t value) {
         digest = value;

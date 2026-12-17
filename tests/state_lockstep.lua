@@ -21,6 +21,21 @@ local origin, other
 local changedFloor = false
 local runs, requested, coins, waited = 0, 0, nil, false
 local phases = native.net_phases()
+local soakFrames = _IsaacLanSoakFrames or 0
+local roomInterval, switches, destination = 450, 0, nil
+local turnInterval, inputTimes = 12, {}
+local walk = {
+    ButtonAction.ACTION_LEFT,
+    ButtonAction.ACTION_UP,
+    ButtonAction.ACTION_RIGHT,
+    ButtonAction.ACTION_DOWN,
+}
+local fire = {
+    ButtonAction.ACTION_SHOOTLEFT,
+    ButtonAction.ACTION_SHOOTUP,
+    ButtonAction.ACTION_SHOOTRIGHT,
+    ButtonAction.ACTION_SHOOTDOWN,
+}
 function _IsaacLanFrame()
     renders = renders + 1
     if not linked and renders >= (host and 300 or 360) then
@@ -54,10 +69,28 @@ function _IsaacLanFrame()
         waited = true
         report("LOCKSTEP_WAIT " .. runs)
     elseif s.phase == phases.running and s.prepared and not done and runs > 0 then
-        if s.verified >= (runs == 1 and 450 or 90) and requested < runs then
+        local goal = runs == 1 and 450 or runs == 3 and (90 + soakFrames) or 90
+        if s.verified >= goal and requested < runs then
             assert(sawMovement and sawTears and changedFloor, "Missing native gameplay")
             assert(s.slot == (host and 0 or 1) and s.lockstep, "Changed seat or mode")
             if runs == 3 then
+                assert(
+                    switches >= math.floor(soakFrames / roomInterval),
+                    "Missing room changes in long session"
+                )
+                if soakFrames > 0 then
+                    report("LOCKSTEP_SOAK ticks=" .. ticks .. " switches=" .. switches)
+                    assert(#inputTimes > 0, "No input timing samples")
+                    table.sort(inputTimes)
+                    report(
+                        ("LOCKSTEP_INPUT samples=%d median_ms=%d p95_ms=%d max_ms=%d"):format(
+                            #inputTimes,
+                            inputTimes[math.ceil(#inputTimes * 0.5)],
+                            inputTimes[math.ceil(#inputTimes * 0.95)],
+                            inputTimes[#inputTimes]
+                        )
+                    )
+                end
                 done = true
                 report("PASS same-room lockstep")
             elseif not host then
@@ -81,7 +114,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
     end
     samples, ticks, sawMovement, sawTears, waited = 0, 0, false, false, false
     local level = Game():GetLevel()
-    origin = level:GetCurrentRoomIndex()
+    origin, other = level:GetCurrentRoomIndex(), nil
     for i = 0, level:GetRooms().Size - 1 do
         local d = level:GetRooms():Get(i)
         if d.Data and d.Data.Type == RoomType.ROOM_DEFAULT and d.SafeGridIndex ~= origin then
@@ -93,11 +126,23 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
     local function unexpected()
         error("World replication was invoked in lockstep")
     end
+    -- Time local capture to application of the same numbered input. The
+    -- wall clock is diagnostic only and never selects a gameplay action.
+    local submitted = {}
     return gate(function()
         local t = samples
         samples = samples + 1
         if t >= 20 and t < 40 and not host then
             return input.buttons(1 << ButtonAction.ACTION_RIGHT)
+        end
+        if runs == 3 and soakFrames > 0 and t >= 90 then
+            if t % turnInterval == 0 then
+                submitted[t] = native.api_info().nowMs
+            end
+            local offset = host and 0 or 2
+            local move = walk[(math.floor(t / turnInterval) + offset) % #walk + 1]
+            local shoot = fire[(math.floor(t / 30) + offset) % #fire + 1]
+            return input.buttons((1 << move) | (1 << shoot))
         end
         if t >= 50 and t < 180 then
             return input.buttons(
@@ -109,6 +154,10 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         before(t, n, bytes)
         assert(t == ticks and n == 2, "Gap in simulation")
         ticks = ticks + 1
+        if submitted[t] then
+            inputTimes[#inputTimes + 1] = native.api_info().nowMs - submitted[t]
+            submitted[t] = nil
+        end
         local positions = native.rooms_positions()
         local a, b = positions["0"], positions["1"]
         assert(a.index == b.index and a.dimension == b.dimension, "Party split")
@@ -119,8 +168,45 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         elseif t == 30 then
             local p = Isaac.GetPlayer(native.rooms_heads()["1"])
             sawMovement = p.Velocity.X > 0
+            if _IsaacLanCheckCommonMods then
+                assert(EID and EID.setPlayer, "Missing External Item Descriptions")
+                EID:setPlayer()
+                assert(
+                    #EID.coopAllPlayers == 1
+                        and EID.player.ControllerIndex == (host and 1 or 2)
+                        and not EID.isMultiplayer,
+                    "EID did not resolve the local player's view"
+                )
+                assert(ModConfigMenu and ModConfigMenu.GetSave, "Missing Mod Config Menu")
+                assert(
+                    PlanetariumChance and PlanetariumChance.initialized,
+                    "Planetarium Chance not initialized"
+                )
+                report(
+                    "LOCKSTEP_MODS run="
+                        .. runs
+                        .. " EID="
+                        .. EID.ModVersion
+                        .. " MCM PlanetariumChance"
+                )
+            end
         elseif t == 80 then
             sawTears = #Isaac.FindByType(EntityType.ENTITY_TEAR) > 0
+        elseif runs == 3 and soakFrames > 0 then
+            for slot = 0, 1 do
+                local p = Isaac.GetPlayer(native.rooms_heads()[tostring(slot)])
+                assert(not p:IsDead() and not p:IsCoopGhost(), "Lost a player during the soak")
+                p:SetMinDamageCooldown(120)
+            end
+            if destination and t % roomInterval == 10 then
+                assert(a.index == destination, "Missing room change during the soak")
+                switches = switches + 1
+                report("LOCKSTEP_SWITCH n=" .. switches .. " tick=" .. t .. " room=" .. destination)
+                destination = nil
+            elseif t > 0 and t % roomInterval == 0 then
+                destination = a.index == origin and other or origin
+                assert(native.rooms_move(switches % 2, destination, 0, -1))
+            end
         elseif runs > 1 then
             return
         elseif t == 100 then

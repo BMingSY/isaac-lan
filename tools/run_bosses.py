@@ -2,20 +2,19 @@
 """Run an owned Boss shard, record both peers, and restore all isolated saves."""
 
 import argparse
-from testing.bosses import evidence
 import json
 from pathlib import Path
 import shutil
 import subprocess
 
-from testing.bosses import build, scenario_timeout
+from testing.bosses import COMPLETION, build, evidence, scenario_timeout
 from testing.results import finish_run
+from testing.lockstep import check_lockstep
 from testing.engine import configure_interrupts, engine_command, run_engine
 from lab_profile import validate_labs as validate_owned_labs
 from lab_profile import ProtectedLabs, idle
 
 ROOT = Path(__file__).resolve().parents[1]
-from testing.bosses import COMPLETION
 
 
 def main():
@@ -30,6 +29,11 @@ def main():
     parser.add_argument("--shards", type=int, default=1)
     parser.add_argument("--case", action="append")
     parser.add_argument("--heap-check", action="store_true")
+    parser.add_argument(
+        "--lockstep",
+        action="store_true",
+        help="Run native encounters on both peers in same-room lockstep",
+    )
     args = parser.parse_args()
     labs = validate_owned_labs(
         [args.host.resolve(), args.client.resolve()], args.output.resolve(), count=None
@@ -62,6 +66,8 @@ def main():
         "--scenario-timeout",
         str(scenario_timeout(len(cases))),
     )
+    if args.lockstep:
+        command.append("--lockstep")
     if args.heap_check:
         command.append("--heap-check")
     report = {
@@ -73,6 +79,7 @@ def main():
         "command": command,
     }
     try:
+        (output / "backup.json").write_text(json.dumps(protected.report(), indent=2))
         with (output / "engine.log").open("w") as log:
             result = run_engine(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         report["peers"] = {}
@@ -84,6 +91,8 @@ def main():
         report["passed"] = result.returncode == 0 and all(
             peer["passed"] for peer in report["peers"].values()
         )
+        if args.lockstep:
+            check_lockstep(output, report)
     finally:
         finish_run(protected, report, output)
     print(json.dumps({key: report[key] for key in ("passed", "restored")}, indent=2))

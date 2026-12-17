@@ -60,3 +60,68 @@ assert(probe(enemy, tear) ~= baseline)
 player.Position.X = 10
 current = 85
 assert(probe(enemy, tear) ~= baseline)
+
+-- Independent combat streams. Consumption by a different kind or in the
+-- previous frame must not change the first laser in the next frame.
+local factory = dofile(root .. "/src/bridge/sync/lockstep_seeds.lua")
+local types = { ENTITY_LASER = 7, ENTITY_PROJECTILE = 9, ENTITY_PICKUP = 5 }
+local owner, event, priority = {}, 12, 100
+local function peer()
+    local spawn
+    local callbacks = {
+        AddPriorityCallback = function(mod, id, order, fn)
+            assert(mod == owner and id == event and order == priority and not spawn)
+            spawn = fn
+        end,
+        RemoveCallback = function(mod, id, fn)
+            assert(mod == owner and id == event and fn == spawn)
+            spawn = nil
+        end,
+    }
+    local function rng()
+        local value
+        return {
+            SetSeed = function(_, seed, shift)
+                assert(seed > 0 and seed <= 0xffffffff and shift >= 0 and shift < 81)
+                value = seed
+            end,
+            Next = function()
+                value = value + 1
+                return value
+            end,
+        }
+    end
+    local controller = factory(owner, callbacks, event, priority, types, rng)
+    return controller,
+        function(kind)
+            if spawn then
+                local result = spawn(owner, kind, 3, 4)
+                if result then
+                    assert(result[1] == kind and result[2] == 3 and result[3] == 4)
+                    return result[4]
+                end
+            end
+        end
+end
+local a, drawA = peer()
+local b, drawB = peer()
+local laser, shot = types.ENTITY_LASER, types.ENTITY_PROJECTILE
+assert(drawA(laser) == nil)
+a.start(789)
+b.start(789)
+assert(drawA(types.ENTITY_PICKUP) == nil)
+local first = drawA(laser)
+assert(first and first ~= drawA(laser))
+assert(first ~= drawB(shot))
+assert(first == drawB(laser))
+a.step(30)
+b.step(30)
+local second = drawA(laser)
+assert(second ~= first and second == drawB(laser))
+a.start(789)
+assert(drawA(laser) == first)
+a.start(790)
+assert(drawA(laser) ~= first)
+a.clear()
+a.clear()
+assert(drawA(laser) == nil)

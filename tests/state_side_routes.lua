@@ -6,6 +6,7 @@ local linked, chosen, finished, renders = false, false, false, 0
 local snapshots, checkpoint, observed = 0, {}, {}
 local endTick = route == "poop" and 1000 or route == "hush" and 2200 or 7000
 local frame = _IsaacLanFrame
+local lockstep = false
 local guestType = route == "poop" and 25 or route == "knife" and 7 or 0
 local reportRoute = _IsaacLanTest.abyssEscape and "abyss-escape" or route
 local function report(s)
@@ -39,6 +40,7 @@ function _IsaacLanFrame()
         Isaac.DebugString("LAN_NETWORK MENU_READY")
     end
     if s.phase == 2 and not chosen then
+        lockstep = s.lockstep
         chosen = true
         _IsaacLanCommand("choose", (not host and tostring(guestType) or "0") .. ":1")
     end
@@ -50,11 +52,11 @@ function _IsaacLanFrame()
         not finished
         and (
             s.verified >= endTick
-            or host and checkpoint.complete
+            or (host or lockstep) and checkpoint.complete
             or not host and observed.complete and snapshots > 200
         )
     then
-        if host then
+        if host or lockstep then
             assert(checkpoint.complete, "Native route did not complete: " .. route)
         else
             assert(snapshots > 200, "Insufficient route snapshots")
@@ -417,6 +419,13 @@ end
 local function mines(t)
     if abyssProbe then
         abyssProbe.observe(t)
+    elseif lockstep and knife then
+        local party = native.rooms_positions()
+        assert(
+            party["0"].index == party["1"].index and party["0"].dimension == party["1"].dimension,
+            "Escape split the team"
+        )
+        knifeRoom = knifeRoom or party["1"].index
     elseif knife and not checkedTeleport and splitEscape(t) then
         return
     end
@@ -601,7 +610,10 @@ local function mines(t)
                         count = count + 1
                     end
                     assert(count >= 2 and chaseMotion > 20, "Shadow did not chase across rooms")
-                    assert(abyssProbe or checkedTeleport, "Party teleport was not exercised")
+                    assert(
+                        lockstep or abyssProbe or checkedTeleport,
+                        "Party teleport was not exercised"
+                    )
                     report("CHECKED chase_rooms=" .. count .. " movement_ticks=" .. chaseMotion)
                     checkpoint.complete = true
                     mark("done", t)

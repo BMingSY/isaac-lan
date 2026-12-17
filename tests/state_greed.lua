@@ -3,6 +3,7 @@
 local native = assert(_IsaacLan)
 local testInput = assert(_IsaacLanTestInput)
 local host, port = _IsaacLanTest.host, _IsaacLanTest.port
+local lockstep = false
 local difficulty = _IsaacLanTest.route == "greedier" and 3 or 2
 local frame, gate = _IsaacLanFrame, native.net_gate
 local linked, chosen, finished, renders = false, false, false, 0
@@ -22,7 +23,7 @@ local function report(text)
 end
 local function passed()
     report(
-        (host and "PASS native Greed gameplay" or "PASS replica Greed gameplay")
+        ((host or lockstep) and "PASS native Greed gameplay" or "PASS replica Greed gameplay")
             .. " snapshots="
             .. snapshots
             .. " renders="
@@ -125,7 +126,10 @@ if campaign then
         assert(not gameOver and not won, "Greed campaign did not win exactly once")
         for stage = 1, 7 do
             assert(visitedFloors[stage], "Greed campaign skipped floor " .. stage)
-            assert(stage == 7 or not host or completedFloors[stage], "Greed campaign skipped waves")
+            assert(
+                stage == 7 or (not host and not lockstep) or completedFloors[stage],
+                "Greed campaign skipped waves"
+            )
         end
         assert(
             bossVariants[0] and (difficulty == 2 or bossVariants[1]),
@@ -133,6 +137,7 @@ if campaign then
         )
         assert(
             host
+                or lockstep
                 or floorEvents >= 6
                     and snapshots > 60
                     and splitSnapshots > 20
@@ -165,6 +170,7 @@ function _IsaacLanFrame()
     local status = frame()
     assert(status.phase ~= 4 and status.phase ~= 9, status.error)
     if status.phase == 2 and not chosen then
+        lockstep = status.lockstep
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
@@ -240,8 +246,10 @@ local function advance(t)
         assert(wave == 0 and level:GetStage() == currentStage)
         main, shop =
             level:GetStartingRoomIndex(), assert(find(RoomType.ROOM_SHOP), "Missing Greed shop")
-        move(0, shop)
-        move(1, main)
+        if not lockstep then
+            move(0, shop)
+            move(1, main)
+        end
         actor(1, function()
             local room = game:GetRoom()
             for index = 0, room:GetGridSize() - 1 do
@@ -256,11 +264,20 @@ local function advance(t)
         press(t)
         mark(currentStage == 1 and "first-wave" or "waves", t)
     elseif step == "first-wave" and wave >= 1 and enemies(1, false) > 0 then
-        assert(
-            native.rooms_positions()["0"].index ~= native.rooms_positions()["1"].index,
-            "Ordinary Greed wave forced team gathering"
-        )
-        report("CHECK native guest button spawned enemies with host in shop")
+        local positions = native.rooms_positions()
+        if lockstep then
+            assert(
+                positions["0"].index == main and positions["1"].index == main,
+                "Greed wave split the team"
+            )
+            report("CHECK native guest button spawned enemies with both players")
+        else
+            assert(
+                positions["0"].index ~= positions["1"].index,
+                "Ordinary Greed wave forced team gathering"
+            )
+            report("CHECK native guest button spawned enemies with host in shop")
+        end
         press(t)
         stopWave = wave
         mark("stop", t)

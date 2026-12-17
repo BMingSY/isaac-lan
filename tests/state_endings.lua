@@ -5,6 +5,7 @@ local testInput = assert(_IsaacLanTestInput)
 local assert = assert
 local native = assert(_IsaacLan)
 local host, port = _IsaacLanTest.host, _IsaacLanTest.port
+local lockstep = false
 local frame = _IsaacLanFrame
 local owner = { Name = "Six native ending routes" }
 local cases = _IsaacLanTest.endingRoutes
@@ -83,7 +84,7 @@ local protectedDamage = {}
 -- Route checks hold actors in scripted positions and do not dodge attacks.
 -- Protect both players throughout floor transitions and native Boss phases.
 Isaac.AddCallback(owner, ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, _, _, flags, source)
-    if host and not finished then
+    if (host or lockstep) and not finished then
         local signature = cases[caseIndex]
             .. ":"
             .. flags
@@ -583,7 +584,10 @@ local function winCallback(_, gameOver)
         for _, stage in ipairs({ 1, 2, 3, 4, 5, 6, 7, 8, 10, 11 }) do
             assert(visitedFloors[stage], "Campaign missed generated floor " .. stage)
         end
-        assert(floorEvents >= 9 or host, "Replica campaign did not receive all floor transitions")
+        assert(
+            floorEvents >= 9 or host or lockstep,
+            "Replica campaign did not receive all floor transitions"
+        )
         report("CAMPAIGN_PASS first_floor=1 terminal=lamb native_win=true")
     end
     if dogmaWarning then
@@ -844,6 +848,7 @@ function _IsaacLanFrame()
         )
     end
     if s.phase == 2 and not chosen then
+        lockstep = s.lockstep
         chosen = true
         _IsaacLanCommand("choose", homeOnly and not host and "7:1" or "0:1")
     end
@@ -886,7 +891,11 @@ local function checkTerminalDoor(t, stage, name)
             return true
         end
         assert(position.index == terminalDoor.neighbor, "Cleared Boss pulled the guest back")
-        assert(native.rooms_positions()["0"].index == terminalDoor.arena, "Host followed the guest")
+        local expectedRoom = lockstep and terminalDoor.neighbor or terminalDoor.arena
+        assert(
+            native.rooms_positions()["0"].index == expectedRoom,
+            "Unexpected host room after leaving Boss"
+        )
         local canReturn
         actor(1, function(p)
             protect(p)
@@ -912,6 +921,10 @@ local function checkTerminalDoor(t, stage, name)
             assert(t - stepAt < 45, "Cannot reenter a cleared terminal Boss room")
             return true
         end
+        assert(
+            native.rooms_positions()["0"].index == terminalDoor.arena,
+            "Team did not return to Boss"
+        )
         if terminalDoor.maze ~= 0 then
             Game():GetLevel():AddCurse(terminalDoor.maze, false)
         end
@@ -1061,6 +1074,15 @@ local function advance(t)
             report("ARRIVED stage=" .. stage .. " type=" .. kind)
             lastFloor = stage .. ":" .. kind
         elseif exitContact then
+            if lockstep then
+                -- In the shared room the other actor may be standing on the
+                -- closed trapdoor. Leave space for its native opening animation.
+                actor(0, function(p)
+                    local room = Game():GetRoom()
+                    p.Position = room:GetClampedPosition(exitContact + Vector(0, 96), 32)
+                    p.Velocity = Vector.Zero
+                end)
+            end
             actor(1, function(p)
                 -- Walk into the native exit after its opening animation.
                 -- A stationary overlap can miss its first collision.

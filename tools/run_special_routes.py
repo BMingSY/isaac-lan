@@ -9,6 +9,7 @@ import re
 import subprocess
 from testing.special_routes import CASES, DIAGNOSTICS, build
 from testing.results import finish_run
+from testing.lockstep import check_lockstep
 from testing.delivery import analyze_delivery, assess_delivery, validate_delivery_limits
 from testing.input_response import measure as measure_response, passed as response_passed
 from testing.engine import configure_interrupts, engine_command, run_engine
@@ -82,6 +83,9 @@ def main():
     parser.add_argument(
         "--frame-ms", type=int, default=250, help="Recording interval (16..1000 ms)"
     )
+    parser.add_argument(
+        "--lockstep", action="store_true", help="Run both native simulations in same-room lockstep"
+    )
     args = parser.parse_args()
     cases = args.case or CASES
     delivery_limits = None
@@ -153,6 +157,8 @@ def main():
         )
         else "900",
     )
+    if args.lockstep:
+        command.append("--lockstep")
     if args.no_client_movement_prediction:
         command.append("--no-client-movement-prediction")
     if not args.injected:
@@ -211,6 +217,7 @@ def main():
             command += ["--" + option.replace("_", "-"), str(mod.resolve())]
     report = {"passed": False, "restored": False, "cases": {}, "command": command}
     try:
+        (output / "backup.json").write_text(json.dumps(protected.report(), indent=2))
         native_options = {}
         if any(
             name in cases
@@ -408,6 +415,8 @@ def main():
         if "pickup-pressure" in cases:
             idle(labs, exclusive=True)
             report["performance_host_exclusive"] = True
+        if args.lockstep:
+            check_lockstep(output, report)
     finally:
         finish_run(protected, report, output)
     print(

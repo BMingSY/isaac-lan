@@ -412,7 +412,12 @@ void executeStart(const backend::Call& original) {
         input::prepareControllers();
         beginProgress();
     }
-    original();
+    // Continue reconstructs active enemies before the first network input.
+    // Keep its native random draws independent of menu time on each peer.
+    if (resume && session->lockstep())
+        backend::withSimulationRandom(backend::parseSeed(session->settings().seed), original);
+    else
+        original();
     // Manager invokes ExecuteStart every frame, even without a queued launch.
     // Reset only after an actual new/continued run, preserving later prompts.
     if ((launch.promptsPending || resume) && session && session->phase() == lan::Phase::running)
@@ -439,7 +444,13 @@ void startGame(const backend::Call& original) {
     }
     if (networkStart)
         beginProgress();
-    engine::items::startingRewards(original, networkStart);
+    // The starting room can already contain active enemies. Their first
+    // cooldowns must not inherit random draws from the local menu.
+    const auto initialize = [&] { engine::items::startingRewards(original, networkStart); };
+    if (networkStart && session->lockstep())
+        backend::withSimulationRandom(backend::parseSeed(session->settings().seed), initialize);
+    else
+        initialize();
     if (networkStart)
         launch.promptsPending = true;
 }
@@ -763,8 +774,17 @@ void updateOne(const backend::Call& original) {
     if (view.playingCinematic && session && session->phase() == lan::Phase::running) {
         session->poll();
         if (!view.cinematicReady) {
-            original();
-            rooms::finishFrame();
+            const auto advance = [&] {
+                original();
+                rooms::finishFrame();
+            };
+            // A cinematic can take a different number of local updates. The
+            // update that builds the destination room must start at the same
+            // random state, independent of when each player skips the movie.
+            if (lockstep())
+                backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::room), advance);
+            else
+                advance();
             if (backend::cinematicFinished() && rooms::stateReady()) {
                 view.cinematicReady = session->cinematicReady();
                 if (logger)
@@ -2553,7 +2573,7 @@ std::uint64_t lockstepDigest() {
 void halfStep(const std::function<void()>& update) {
     if (view.gated)
         input::finishUpdate();
-    if (lockstep() && view.pendingHalf)
+    if (lockstep() && (view.pendingHalf || view.playingCinematic))
         backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::half), update);
     else
         update();

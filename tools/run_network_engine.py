@@ -1146,6 +1146,10 @@ def main():
                     if "frontend_error=" in line
                     or "native_exception" in line
                     or "integration_error=_IsaacLanRoomEntered" in line
+                    or (
+                        args.lockstep
+                        and ("Lockstep desync" in line or "Game bridge callback failed" in line)
+                    )
                 )
             if errors:
                 raise RuntimeError("\n".join(errors))

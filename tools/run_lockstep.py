@@ -6,6 +6,9 @@ from pathlib import Path
 from game_logs import log_path, probe_text
 from lab_profile import ProtectedLabs, idle, validate_labs
 from testing.engine import ROOT, configure_interrupts, engine_command, monitor_engine, run_engine
+from testing.lua import literal
+from testing.lockstep import check_lockstep
+from testing.results import finish_run
 
 
 def run_interruption(command, labs, output):
@@ -52,19 +55,43 @@ def main():
         action="store_true",
         help="Drop all UDP traffic until the guest detects a disconnect",
     )
+    parser.add_argument("--mod", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--check-common-mods",
+        action="store_true",
+        help="Check EID player context, Mod Config Menu and Planetarium Chance after each start",
+    )
+    parser.add_argument(
+        "--soak-frames",
+        type=int,
+        default=0,
+        help="Exercise movement, shooting and room changes after the second reconnect",
+    )
+    parser.add_argument("--heap-check", action="store_true")
+    parser.add_argument(
+        "--record", action="store_true", help="Record one native view per second on both peers"
+    )
     args = parser.parse_args()
+    if args.soak_frames and not 900 <= args.soak_frames <= 864000:
+        parser.error("The soak requires 900 to 864000 simulation frames")
     output = args.output.resolve()
     labs = validate_labs([args.host, args.client], output)
     idle(labs)
     output.mkdir(parents=True, exist_ok=False)
     guard = ProtectedLabs(labs, output)
+    report = {"passed": False, "restored": False, "soak_frames": args.soak_frames}
     try:
         (output / "backup.json").write_text(json.dumps(guard.report(), indent=2))
         script = ROOT / "tests/state_lockstep.lua"
-        if args.drop_link:
+        if args.drop_link or args.soak_frames or args.check_common_mods:
             body = script.read_text(encoding="utf-8")
-            script = output / "interruption.lua"
-            script.write_text("local _IsaacLanTestDropLink = true\n" + body, encoding="utf-8")
+            script = output / "lockstep.lua"
+            script.write_text(
+                f"local _IsaacLanTestDropLink = {literal(args.drop_link)}\n"
+                f"local _IsaacLanCheckCommonMods = {literal(args.check_common_mods)}\n"
+                f"local _IsaacLanSoakFrames = {args.soak_frames}\n" + body,
+                encoding="utf-8",
+            )
         command = engine_command(
             labs,
             args.build,
@@ -80,14 +107,26 @@ def main():
             "--latency-ms",
             str(max(1, args.latency_ms) if args.drop_link else args.latency_ms),
             "--scenario-timeout",
-            "150" if args.drop_link else "90",
+            str((150 if args.drop_link else 90) + args.soak_frames // 10),
         )
-        if args.drop_link:
-            return run_interruption(command, labs, output)
-        return run_engine(command).returncode
+        if args.record:
+            command.extend(("--native-record-both", "--frame-ms", "1000"))
+        for mod in args.mod:
+            command.extend(("--mod", str(mod.resolve())))
+        if args.heap_check:
+            command.append("--heap-check")
+        report["command"] = command
+        result = (
+            run_interruption(command, labs, output)
+            if args.drop_link
+            else run_engine(command).returncode
+        )
+        report["passed"] = result == 0
+        check_lockstep(output, report, drop_link=args.drop_link, expected_runs=3)
     finally:
-        restored = guard.restore()
-        (output / "restored.json").write_text(json.dumps(restored, indent=2))
+        finish_run(guard, report, output)
+    print(json.dumps({key: report[key] for key in ("passed", "restored")}, indent=2))
+    return 0 if report["passed"] else 1
 
 
 if __name__ == "__main__":

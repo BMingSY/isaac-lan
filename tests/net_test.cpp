@@ -1,4 +1,5 @@
 #include "net/session.h"
+#include "net/lockstep.h"
 #include "net/datagram_protocol.h"
 #include "net/host_resolution.h"
 #include <enet/enet.h>
@@ -216,6 +217,12 @@ void lockstep() {
         return;
     }
     require(open && host.lockstep(), "Lockstep unavailable");
+    require(!Lockstep::canSubmit(3, 0, -1) && Lockstep::canSubmit(3, 0, 60) &&
+                Lockstep::canSubmit(6, 0, 150) && !Lockstep::canSubmit(7, 0, 150),
+            "The input window did not cover the round trip");
+    require(!Lockstep::canSubmit(12, 0, 65534) && !Lockstep::canSubmit(7, 3, 10) &&
+                Lockstep::canSubmit(7, 5, 10),
+            "An improved path discarded in-flight inputs or allowed unbounded lead");
     require(rejected.join("127.0.0.1", host.port(), "build", {}, "different", testAccess()),
             "Mismatch connection failed");
     until([&] {

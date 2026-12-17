@@ -18,7 +18,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = lockstepAvailable ? 69 : 67;
+constexpr std::uint16_t protocolVersion = lockstepAvailable ? 70 : 67;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;

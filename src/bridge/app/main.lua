@@ -542,8 +542,18 @@ end
 function _IsaacLanLockstepDigest()
     return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities)
 end
+local shotSeeds
+local function clearShotSeeds()
+    if shotSeeds then
+        shotSeeds.clear()
+        shotSeeds = nil
+    end
+end
 local function apply(frame)
     tick = frame
+    if shotSeeds then
+        shotSeeds.step(frame)
+    end
 end
 local function capture()
     return _IsaacLanState.filterInput(assert(native.input_capture(-1)))
@@ -592,6 +602,7 @@ local function prepareCheckpoint()
     end
 end
 callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
+    clearShotSeeds()
     bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()
@@ -609,9 +620,23 @@ callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
     continuedRun = continued
     if lifecycle.gameStarted(continued) then
         challenge.gameStarted()
-        math.randomseed(game:GetSeeds():GetStartSeed())
+        local seed = game:GetSeeds():GetStartSeed()
+        math.randomseed(seed)
+        if status.lockstep then
+            shotSeeds = _IsaacLanModules["sync/lockstep_seeds"](
+                owner,
+                Isaac,
+                ModCallbacks.MC_PRE_ENTITY_SPAWN,
+                CallbackPriority.LATE,
+                EntityType,
+                RNG
+            )
+            shotSeeds.start(seed)
+        end
         log("GAME_STARTED " .. game:GetSeeds():GetStartSeedString())
-        if status.firstTick > 0 then
+        -- Both a fresh starting room and a restored room can have active
+        -- enemies. Lockstep must gate their very first native update.
+        if status.firstTick > 0 or status.lockstep then
             prepareCheckpoint()
         end
     end
@@ -624,6 +649,7 @@ callback(ModCallbacks.MC_POST_UPDATE, function()
     prepareCheckpoint()
 end)
 callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
+    clearShotSeeds()
     bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()

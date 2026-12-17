@@ -2046,7 +2046,8 @@ void Session::lockstepAtMenu() {
     impl->localReady = true;
 }
 bool Session::inputDue() const {
-    return !lockstep() || Lockstep::canSubmit(impl->nextInput, impl->nextConsume);
+    return !lockstep() || Lockstep::canSubmit(impl->nextInput, impl->nextConsume,
+                                              impl->hosting ? 0 : networkLatency(impl->localSlot));
 }
 bool Session::submit(std::uint32_t sequence, const InputFrame& input,
                      std::optional<InputRoom> room) {
