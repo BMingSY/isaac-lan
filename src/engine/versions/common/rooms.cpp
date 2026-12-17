@@ -2672,17 +2672,17 @@ void __attribute__((fastcall)) networkEntityUpdate(void* entity, void*) {
     const auto entry = at<Address>(at<Address>(address, 0), layout.entity.updateMethod);
     const auto original = entityUpdates.at(entry);
     if (runtime::lockstep() &&
-        at<unsigned>(address, layout.entity.type) == compat::ids::entity::effect) {
-        runtime::lockstepEffectUpdate(at<unsigned>(address, layout.entity.initSeed),
+        at<unsigned>(address, layout.entity.type) != compat::ids::entity::player) {
+        runtime::lockstepEntityUpdate(at<unsigned>(address, layout.entity.initSeed),
                                       [&] { original(entity); });
     } else {
         original(entity);
     }
 }
 bool interceptEntityUpdates(Room& room) {
-    // Replicas suppress entity simulation. Lockstep runs it normally and
-    // only needs the effect update entries for deterministic random scopes.
-    const bool effectsOnly = runtime::lockstep();
+    // Replicas suppress entity simulation. In lockstep each entity runs
+    // its native update with a separate random stream. Players retain the
+    // ordinary simulation stream and controller handling.
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
                                layout.entityList.effectArray}) {
         const auto list = room.pointer + layout.room.entities + offset;
@@ -2690,9 +2690,7 @@ bool interceptEntityUpdates(Room& room) {
                    count = at<unsigned>(list, layout.entityList.count);
         for (unsigned i = 0; i < count; ++i) {
             const auto entity = at<Address>(data, i * 4);
-            const auto type = at<unsigned>(entity, layout.entity.type);
-            if (type == compat::ids::entity::player ||
-                (effectsOnly && type != compat::ids::entity::effect))
+            if (at<unsigned>(entity, layout.entity.type) == compat::ids::entity::player)
                 continue;
             const auto entry = at<Address>(at<Address>(entity, 0), layout.entity.updateMethod);
             if (entityUpdates.contains(entry))

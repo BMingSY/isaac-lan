@@ -10,9 +10,9 @@
 
 ## 帧同步的随机序列
 
-[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的新开局、读档、原生逻辑更新、半帧更新、过场、进房初始化及特效实体更新期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x8a0d20` 起的 624 个 32 位字）和游标（RVA `0x85d454` 的 32 位字），调用原生初始化函数（RVA `0x2f58d0`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
+[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的新开局、读档、原生逻辑更新、半帧更新、过场、进房初始化及非玩家实体更新期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x8a0d20` 起的 624 个 32 位字）和游标（RVA `0x85d454` 的 32 位字），调用原生初始化函数（RVA `0x2f58d0`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
 
-[房间后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在帧同步中从当前房间的实体列表收集特效实体的原生更新入口（虚表偏移 `0xc`），按入口去重。调用时重新检查实体类型，仅从特效实体借读 `InitSeed`（偏移 `0x3ec`，32 位），交给会话层派生本次更新的种子。原生更新执行一次，返回时恢复外层随机序列。共享该入口的其他实体按原逻辑更新。后端不接管实体或列表的所有权。安装失败时中止会话，下一局开始前移除动态 Hook。
+[房间后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在帧同步中从当前房间的实体列表收集非玩家实体的原生更新入口（虚表偏移 `0xc`），按入口去重。调用时重新检查实体类型，仅从非玩家实体借读 `InitSeed`（偏移 `0x3ec`，32 位），交给会话层派生本次更新的种子。原生更新执行一次，返回时恢复外层随机序列。即使共享同一入口，玩家更新也保留原逻辑帧的随机序列。后端不接管实体或列表的所有权。安装失败时中止会话，下一局开始前移除动态 Hook。
 
 ## 更新入口与诊断实验
 

@@ -2196,10 +2196,10 @@ bool lockstep() {
 void lockstepRoomEntry(const std::function<void()>& enter) {
     backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::room), enter);
 }
-void lockstepEffectUpdate(std::uint32_t seed, const std::function<void()>& update) {
-    // Visual particles may consume a different number of draws even when
-    // the players agree. Isolate each native effect (including shockwaves)
-    // from the room stream and from the other effects in this same frame.
+void lockstepEntityUpdate(std::uint32_t seed, const std::function<void()>& update) {
+    // A hit may emit a different number of particles on each peer.
+    // Never allow those draws to change another actor's movement, even
+    // when the hit and the next actor update occur in the same frame.
     backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::logic) ^ seed, update);
 }
 bool replica() {
