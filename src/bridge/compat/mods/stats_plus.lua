@@ -2,6 +2,7 @@ local api = assert(IsaacLAN)
 local wrapping = _IsaacLanModules["compat/mods/wrapping"]
 local definition = {
     id = "isaac-lan.compat.stats-plus",
+    syncModes = { "state", "lockstep" },
     adapterVersion = 1,
     modName = "stats-plus",
     targets = {

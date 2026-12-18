@@ -8,6 +8,7 @@
 | --- | --- |
 | `id` | 唯一命名空间，字符及 64 字节上限与接入 ID 相同 |
 | `adapterVersion` | 正整数，表示适配实现版本；不代替上游版本／指纹 |
+| `syncModes` | 可选。省略等同于 `{ "state" }`。仅支持帧同步填 `{ "lockstep" }`，同时支持两种模式填 `{ "state", "lockstep" }`。要求非空连续数组，顺序不限，拒绝重复项和未知值 |
 | `modName` | 目标实际 `RegisterMod` 的名称，精确匹配 |
 | `targets` | 支持配置数组，每项必须有 `workshopId`，可选 `metadataVersion`、`sourceHash` |
 | `probe(target)` | 返回 `"ready"`、`"pending"` 或 `"unsupported", reason`；导出尚未完成时等待，接口不符时拒绝 |
@@ -28,6 +29,12 @@
 
 回调包装保留优先级、参数、原顺序与返回值；使用原函数 `RemoveCallback` 仍能移除包装。已有回调在原列表位置替换，不通过移除／重加改变顺序。方法清理只撤回仍属于该模块的修改；重连不重复安装。
 
+### 按同步模式安装
+
+以房主确定的模式为准。单机使用状态同步的安装范围，客机等待房主答复时保留现有安装。模式不在声明范围内时，LAN 会清理安装的功能和独立动作，包装的回调直接调用原函数。恢复到支持的模式后重新探测并安装。此过程保留用户的开关设置。停用适配器不会停用原 Mod，也不会阻止开局。
+
+同时支持两种模式的适配器在切换时保持安装。需要根据模式选择逻辑时，在回调中读取 `lan:IsLockstep()`。状态同步客机可以用 `RegisterState` 接收房主数据。帧同步的每一端都要按相同输入推进玩法，包括分房与追帧期间。把依赖本机画面或渲染次数的操作限制在显示层。
+
 ### 兼容状态与开关
 
 `IsaacLAN:GetAdapters()` 返回按 `id` 排序的数组，每项为下列字段，不包含原生对象：
@@ -35,6 +42,7 @@
 | 字段 | 含义 |
 | --- | --- |
 | `id`、`adapterVersion` | 适配器 ID 与实现版本 |
+| `syncModes` | 声明支持的模式数组副本，包含默认值 |
 | `state`、`reason` | 当前状态和原因字符串 |
 | `authority` | 布尔值，独立能力安装是否已返回清理函数；不是“当前端是否房主”，也不表示每个动作均已启用 |
 | `target` | 匹配目标的 `{workshopId, metadataVersion, sourceHash, directory}`，尚未绑定目标时为 `nil`；不含 Mod 句柄 |
@@ -45,7 +53,7 @@
 | `pending` | 身份已匹配，等待运行时导出或初始化，如 `initializing` |
 | `active` | 探测及安装完成，`installed`；不代表所有功能验收通过 |
 | `unsupported` | 名称被观察到但版本／源码不匹配、重复目标实例或运行时接口不符 |
-| `disabled` | 配置关闭、停用函数调用或目标主动接入，如 `configuration`、`unregistered`、`native_integration` |
+| `disabled` | 配置关闭、当前同步模式不受支持、停用函数调用或目标主动接入，分别为 `configuration`、`sync_mode`、`unregistered`、`native_integration` |
 | `error` | 探测、安装或独立能力安装异常；完整错误见日志 |
 
 未匹配版本时 `target` 可能仍为 `nil`，应结合 `state/reason` 判断，不能只看 `target` 是否存在。

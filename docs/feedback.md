@@ -16,7 +16,9 @@
 | 提交时的原版 `log.txt` | `game/log.txt` |
 | 上一次启动对应的原版崩溃文本与异常摘要（如果存在） | `game/crash.txt`、`game/crash-summary.json` |
 | `isaac-lan/config.ini` | `config/config.ini` |
-| 描述、时间、扩展与游戏版本、会话阶段、已加载 Mod 名称、文件清单 | `feedback.json` |
+| 描述、时间、扩展与游戏版本、会话阶段、同步模式、网络协议号、已加载 Mod 名称、文件清单 | `feedback.json` |
+
+`feedback.json` 的 `context.sync_mode` 记录提交时会话实际采用的 `state` 或 `lockstep`，无会话或模式尚未确定时为 `unknown`。`context.protocol` 是当前构建的网络协议号，按十进制字符串记录。
 
 包含上一次启动，是为了在崩溃重启后提交时仍带上崩溃那次的日志。普通日志每个文件只保留最新的 8 MiB，压缩后超过上限时逐步减半，最少保留 256 KiB；被截断的文件开头标明丢弃的字节数。
 

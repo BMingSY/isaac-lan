@@ -45,7 +45,8 @@ end
 local function bodyId(actor)
     return "p" .. actor.owner .. ":" .. actor.role
 end
-bridge.challenges = modules["api/challenges"](native, modules["api/codec"])
+bridge.challenges =
+    modules["api/challenges"](native, modules["api/codec"], modules["api/sync_modes"])
 bridge.states = modules["api/state"](native, modules["api/codec"], bridge.log, bodyId)
 bridge.lifecycle = modules["api/lifecycle"](bridge)
 bridge.effects = modules["api/effect_sync"](modules["sync/effect_classes"], EffectVariant)
@@ -97,6 +98,9 @@ function api:Attach(mod, id)
             return bridge.info().networked == 0
         end,
         ready = bridge.ready,
+        lockstep = function()
+            return bridge.info().syncMode == "lockstep"
+        end,
         authority = function()
             return bridge.info().authority == 1
         end,
@@ -243,7 +247,7 @@ function bridge.commit(modStates)
         playerSignature = table.concat(signature, ","),
     }
     bridge.context = context
-    if info.authority ~= 1 then
+    if info.authority ~= 1 and info.syncMode ~= "lockstep" then
         bridge.states.apply(modStates, info)
     end
     bridge.actions.commit()
@@ -269,7 +273,7 @@ function bridge.poll()
     elseif bridge.context and info.worldEpoch ~= bridge.context.worldEpoch then
         bridge.reset("world_rebuilt")
     end
-    bridge.registry.poll()
+    bridge.registry.poll(info)
     bridge.actions.poll()
 end
 _G.IsaacLAN = api

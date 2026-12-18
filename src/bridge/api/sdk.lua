@@ -134,6 +134,7 @@
 ---@field IsActive fun(self: IsaacLANHandle): boolean
 ---@field IsReady fun(self: IsaacLANHandle): boolean
 ---@field IsAuthority fun(self: IsaacLANHandle): boolean
+---@field IsLockstep fun(self: IsaacLANHandle): boolean True in a negotiated lockstep session, including the lobby.
 ---@field View fun(self: IsaacLANHandle): IsaacLANView?
 ---@field GetLocalPlayers fun(self: IsaacLANHandle): EntityPlayer[]
 ---@field GetOwnerId fun(self: IsaacLANHandle, player: EntityPlayer): integer?
@@ -211,6 +212,9 @@ function SDK.create(mod, id, backend)
             return false
         end
         return soloView() ~= nil
+    end
+    function handle:IsLockstep()
+        return not closed and backend ~= nil and backend.lockstep()
     end
     function handle:IsAuthority()
         if closed then

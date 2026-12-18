@@ -53,7 +53,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def inspect(upload, game_build):
+def inspect(upload, game_build, *, lockstep):
     """Return the manifest after checking headers and the zip contract."""
     headers = upload["headers"]
     assert upload["path"] == SUBMIT, upload["path"]
@@ -70,7 +70,10 @@ def inspect(upload, game_build):
         assert any(RUN_LOG.fullmatch(name) for name in names), names
         assert b"[feedback]" in archive.read("config/config.ini")
     assert manifest["schema"] == 1 and manifest["game"] == game_build
-    assert manifest["context"]["phase"] == "running"
+    context = manifest["context"]
+    assert context["phase"] == "running"
+    assert context["sync_mode"] == ("lockstep" if lockstep else "state")
+    assert context["protocol"].isdigit() and int(context["protocol"]) > 0
     return manifest
 
 
@@ -84,6 +87,7 @@ def main():
     parser.add_argument("--port", type=int, default=30850)
     parser.add_argument("--receiver-port", type=int, default=30851)
     parser.add_argument("--heap-check", action="store_true")
+    parser.add_argument("--lockstep", action="store_true", help="Host in lockstep, guest follows")
     args = parser.parse_args()
     if not 1 <= args.port < 65535 or not 1 <= args.receiver_port < 65535:
         parser.error("Invalid port")
@@ -111,6 +115,8 @@ def main():
         "--scenario-timeout",
         "240",
     )
+    if args.lockstep:
+        command.append("--lockstep")
     if args.heap_check:
         command.append("--heap-check")
     report["command"] = command
@@ -127,7 +133,8 @@ def main():
         for index, upload in enumerate(uploads, 1):
             (output / f"upload-{index}.zip").write_bytes(upload["body"])
         game_build = lab_profile(labs[0])["game_build"]
-        manifests = [inspect(upload, game_build) for upload in uploads]
+        manifests = [inspect(upload, game_build, lockstep=args.lockstep) for upload in uploads]
+        assert len({m["context"]["protocol"] for m in manifests}) == 1
         report["uploads"] = [
             {"description": m["description"], "context": m["context"], "files": m["files"]}
             for m in manifests

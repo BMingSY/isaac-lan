@@ -11,6 +11,7 @@
 | `IsAttached()` | 句柄是否尚未关闭 |
 | `IsActive()` | 是否在进行中的 LAN 游戏内，包括视图准备阶段；大厅和结局阶段为 `false`，仍禁止单机回退 |
 | `IsReady()` | 当前可读取本机视图；LAN 需要已提交当前代次，单机需要角色存在 |
+| `IsLockstep()` | 当前会话采用帧同步时为 `true`，从大厅确认模式起即可读取。状态同步、单机、模式待定或句柄已关闭时为 `false`。用 `IsActive()` 判断是否已在联机游戏中 |
 | `IsAuthority()` | 进行中的 LAN 游戏房主或单机；大厅、结局及关闭后为 `false` |
 | `View()` | 本机视图副本；未就绪时为 `nil` |
 | `GetLocalPlayers()` | 本机控制的角色数组；包含双角色，未就绪时为空 |
@@ -58,6 +59,8 @@
 事件在游戏主线程、完整状态应用和原生作用域恢复后、UI 绘制前执行，按表中顺序触发需要的事件。除 `StateReset` 外在本机只读视图中调用。事件参数为提交上下文副本；取角色用 `lan:View()`。不会补发订阅前的事件；`SessionReady` 可在同局多次发生。订阅报错只停用该订阅。`StateReset` 时不能用旧对象访问世界。
 
 ## Mod 状态同步
+
+此接口用于状态同步的快照。帧同步的常规游戏帧不分发 Mod 快照，客机也不会用空快照覆盖本地数据。两端都要执行影响玩法的逻辑。帧同步客机的 `IsAuthority()` 仍为 `false`。需要限制客机副本行为时，同时判断联机状态、模式及身份，例如 `lan:IsActive() and not lan:IsLockstep() and not lan:IsAuthority()`。
 
 用 `lan:RegisterState(definition)` 声明客机需要读取的一组数据。房主在生成世界快照时调用 `capture(ctx)`，每代采集一次，多个客机共用结果。客机在世界和角色恢复后、`ViewUpdated` 前调用 `apply(value, ctx)`。适配包可以从上游 Mod 的数据访问函数一次读取整组资源，或从每个角色的 `GetData()` 中选取需要的字段。
 

@@ -3,6 +3,7 @@ local debug = (_IsaacLan and _IsaacLan.debug) or debug
 local authority = _IsaacLanModules["compat/mods/goodtrip/authority"]
 local definition = {
     id = authority.id,
+    syncModes = { "state", "lockstep" },
     adapterVersion = 1,
     modName = "goodtrip",
     authority = authority.install,

@@ -320,6 +320,94 @@ do
     mod:RemoveCallback(2, outside)
     assert(removed[rows[2][2].Function])
 end
+-- Mode changes must undo direct patches as well as callback dispatch. Both
+-- directions are exercised in one Lua state with the stored setting unchanged.
+do
+    local p = peer(1)
+    local registry, sdk = p.bridge.registry, p.api
+    local mod = { Name = "Mode target" }
+    local observer = sdk:Attach({}, "check.mode")
+    local installs, cleanups, authorities = 0, 0, 0
+    p.modInfo = { directory = "test", workshopId = "511", metadataVersion = "1" }
+    registry.observeMod(mod, "@test/main.lua")
+    local def = {
+        id = "test.mode",
+        adapterVersion = 1,
+        modName = mod.Name,
+        targets = { { workshopId = "511" } },
+        probe = function()
+            return "ready"
+        end,
+        authority = function()
+            authorities = authorities + 1
+            return function()
+                authorities = authorities - 1
+            end
+        end,
+        install = function(target, api)
+            installs = installs + 1
+            mod.lan = api:Attach(target.mod, "mode.patch")
+            target.addCleanup(function()
+                cleanups = cleanups + 1
+                mod.lan = nil
+            end)
+        end,
+    }
+    for _, modes in ipairs({ {}, "state", { "state", "state" }, { "other" }, { [2] = "lockstep" } }) do
+        def.syncModes = modes
+        rejects(function()
+            sdk:RegisterAdapter(def)
+        end)
+    end
+    def.syncModes = nil
+    sdk:RegisterAdapter(def)
+    local first = mod.lan
+    assert(first and not first:IsLockstep() and not first:IsAuthority())
+    p.active, p.ready, p.lockstep = 0, 0, true
+    p.bridge.poll()
+    registry.poll()
+    assert(not mod.lan and not first:IsAttached() and authorities == 0 and cleanups == 1)
+    assert(registry.status()[1].reason == "sync_mode" and observer:IsLockstep())
+    assert(next(p.settings) == nil)
+    p.active, p.ready = 1, 1
+    p.bridge.poll()
+    assert(not observer:IsAuthority() and observer:IsLockstep() and not mod.lan)
+    p.lockstep = false
+    p.bridge.poll()
+    assert(mod.lan and authorities == 1 and installs == 2)
+    assert(sdk:SetAdapterEnabled(def.id, false))
+    p.lockstep = true
+    p.bridge.poll()
+    p.lockstep = false
+    p.bridge.poll()
+    assert(not mod.lan and installs == 2 and authorities == 0)
+    def.id, def.syncModes = "test.frame", { "lockstep" }
+    local remove = sdk:RegisterAdapter(def)
+    assert(not mod.lan)
+    p.lockstep = true
+    registry.poll()
+    assert(mod.lan:IsLockstep() and authorities == 1)
+    remove()
+    observer:Close()
+    assert(not observer:IsLockstep() and authorities == 0 and not mod.lan)
+
+    -- A dual-mode installation survives the lobby and reconnect. Callers can
+    -- inspect its declared modes without modifying the registration.
+    def.id, def.syncModes = "test.both", { "lockstep", "state" }
+    local close = sdk:RegisterAdapter(def)
+    local handle = assert(mod.lan)
+    local modes = sdk:GetAdapters()[1].syncModes
+    assert(modes[1] == "lockstep" and modes[2] == "state")
+    modes[1] = "other"
+    registry.poll({ networked = 1 })
+    assert(sdk:GetAdapters()[1].syncModes[1] == "lockstep")
+    p.lockstep = false
+    p.bridge.poll()
+    assert(mod.lan == handle and handle:IsAttached() and not handle:IsLockstep())
+    close()
+    assert(not handle:IsAttached() and authorities == 0)
+end
+
 -- Give each registration its own source identity to test version rejection.
 local isolated = peer(0)
 local registry = isolated.bridge.registry

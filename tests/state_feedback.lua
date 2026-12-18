@@ -50,11 +50,16 @@ function _IsaacLanFrame()
     end
     playing = playing + 1
     if playing == 30 and not host then
-        -- The vanilla console has no feedback command; the runner checks
-        -- that this reaches the host without an upload.
-        assert(_IsaacLanChatSubmit("/c feedback 控制台不应上传"))
+        -- The lockstep console rejects unsupported commands before forwarding.
+        -- Neither console path may submit a feedback archive.
+        local forwarded = _IsaacLanChatSubmit("/c feedback 控制台不应上传")
+        if status.lockstep then
+            assert(not forwarded and count("帧同步支持 rewind"))
+        else
+            assert(forwarded)
+        end
     elseif playing == 60 then
-        assert(_IsaacLanChatSubmit("/feedback " .. description))
+        assert(_IsaacLanChatSubmit((host and "/feedback " or "/fb ") .. description))
         local messages = _IsaacLanChatMessages()
         assert(
             count("正在收集日志并上传反馈"),

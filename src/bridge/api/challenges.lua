@@ -1,28 +1,9 @@
 -- Numeric slots are local to this Lua state. Snapshots and public views use the
 -- qualified name, while the lobby negotiates the declaration's fingerprint.
-return function(native, codec)
+return function(native, codec, syncModes)
     local entries, byId = {}, {}
     local function integer(value, low, high)
         return math.type(value) == "integer" and value >= low and value <= high
-    end
-    local function syncModes(modes)
-        if modes == nil then
-            return true, false
-        end
-        assert(type(modes) == "table", "invalid_challenge_sync_modes")
-        local state, lockstep = false, false
-        for index, mode in next, modes do
-            assert(integer(index, 1, 2), "invalid_challenge_sync_modes")
-            if mode == "state" and not state then
-                state = true
-            elseif mode == "lockstep" and not lockstep then
-                lockstep = true
-            else
-                error("invalid_challenge_sync_modes")
-            end
-        end
-        assert(rawget(modes, 1) ~= nil, "invalid_challenge_sync_modes")
-        return state, lockstep
     end
     local function register(namespace, def)
         assert(type(def) == "table", "invalid_challenge")
@@ -54,7 +35,7 @@ return function(native, codec)
                 and (def.canEnter == nil or type(def.canEnter) == "function"),
             "invalid_challenge"
         )
-        local state, lockstep = syncModes(def.syncModes)
+        local state, lockstep = syncModes(def.syncModes, "invalid_challenge_sync_modes")
         local stateless = def.capture == nil and def.apply == nil
         assert(
             stateless
