@@ -8,11 +8,13 @@
 
 namespace isaac::lan {
 struct Archive {
+    SyncMode mode = SyncMode::state;
     std::string fingerprint;
     Start settings;
     std::vector<rooms::SavedLocation> locations;
     std::vector<std::uint8_t> game;
     std::optional<PlayerRoster> roster;
+    static constexpr std::string_view currentFormat = "IsaacLAN/save/11";
     static constexpr unsigned legacyCharacters = 4;
     // Checkpoints are delivered to all peers. Keep reconnect identities on the host.
     std::vector<std::uint8_t> encode() const {
@@ -32,7 +34,11 @@ struct Archive {
             throw std::runtime_error("Invalid saved player count");
         if (owners && !owners->valid(locations.size()))
             throw std::runtime_error("Invalid saved player identities");
-        w.string(owners ? "IsaacLAN/save/10" : "IsaacLAN/save/9");
+        if (mode != SyncMode::state && mode != SyncMode::lockstep)
+            throw std::runtime_error("Invalid saved synchronization mode");
+        w.string(currentFormat);
+        w.u8(static_cast<std::uint8_t>(mode));
+        w.u8(owners != nullptr);
         w.string(build);
         w.string(settings.seed);
         w.u8(settings.difficulty);
@@ -82,9 +88,17 @@ struct Archive {
         if (format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4" &&
             format != "IsaacLAN/save/5" && format != "IsaacLAN/save/6" &&
             format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8" &&
-            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10")
+            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10" && format != currentFormat)
             throw std::runtime_error("Unsupported saved session");
         Archive out;
+        bool hasRoster = format == "IsaacLAN/save/10";
+        if (format == currentFormat) {
+            out.mode = static_cast<SyncMode>(r.u8());
+            const auto rosterFlag = r.u8();
+            if ((out.mode != SyncMode::state && out.mode != SyncMode::lockstep) || rosterFlag > 1)
+                throw std::runtime_error("Invalid saved session metadata");
+            hasRoster = rosterFlag != 0;
+        }
         out.fingerprint = r.string();
         out.settings.seed = r.string();
         out.settings.difficulty = r.u8();
@@ -94,8 +108,8 @@ struct Archive {
         out.settings.rules.difficulty = r.u8();
         const auto transient = r.u8();
         out.settings.rules.transient = transient != 0;
-        const bool hasRoster = format == "IsaacLAN/save/10";
-        const bool personalAwards = format == "IsaacLAN/save/9" || hasRoster;
+        const bool personalAwards =
+            format == "IsaacLAN/save/9" || hasRoster || format == currentFormat;
         const bool expanded = format == "IsaacLAN/save/8" || personalAwards;
         if (format == "IsaacLAN/save/6" || format == "IsaacLAN/save/7" || expanded)
             out.settings.rules.options = roomOptions::normalize(r.u64());

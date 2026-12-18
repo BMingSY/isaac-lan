@@ -2,6 +2,7 @@
 #include "net/protocol.h"
 #include "net/compatibility.h"
 #include "net/player_roster.h"
+#include "core/mod_manifest.h"
 #include <memory>
 #include <optional>
 
@@ -25,17 +26,24 @@ class Session {
   public:
     using Observer = void (*)(std::string_view, double);
     explicit Session(std::string version, void (*logger)(const std::string&) = nullptr,
-                     Observer observer = nullptr, bool debugLogs = false);
+                     Observer observer = nullptr, bool debugLogs = false,
+                     ModManifest manifest = {});
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
     bool host(std::uint16_t port, const std::string& fingerprint, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {},
-              const std::string& identity = {});
+              const std::string& identity = {}, SyncMode mode = SyncMode::state);
     bool join(const std::string& address, std::uint16_t port, const std::string& fingerprint,
               const std::string& identity = {}, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
     bool reconnect();
+    bool resumeLockstep();
+    bool replaying() const;
+    bool catchUpDue() const;
+    std::uint32_t inputTick() const;
+    bool needsLockstepRestore() const;
+    void restoreLockstep();
     const std::shared_ptr<DatagramRoute>& route() const;
     std::span<const std::string> accountSeats() const;
     PlayerRoster playerRoster() const;
@@ -78,8 +86,16 @@ class Session {
     bool command(Command command);
     const std::array<Choice, maxPlayers>& choices() const;
     bool submit(std::uint32_t tick, const InputFrame& input, std::optional<InputRoom> room = {});
-    // Only the host consumes inputs; missing remote samples never stall it.
-    std::optional<Frame> take();
+    bool lockstep() const;
+    bool canReconnect() const;
+    // The native exit transaction protects the local save until it completes.
+    // Only then can a seat join the shared checkpoint restart.
+    bool saveLockstepCheckpoint(Start settings);
+    void lockstepAtMenu();
+    bool inputDue() const;
+    // State mode coalesces remote samples. Lockstep consumes one per seat in order.
+    bool scheduleAction(std::string_view action);
+    std::optional<Frame> take(bool stable = true);
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;
@@ -107,7 +123,7 @@ class Session {
     int networkLatency(unsigned slot) const;
     int syncLatency(unsigned slot) const;
     void recordSyncLatency(double milliseconds);
-    void completed(std::uint32_t tick);
+    void completed(std::uint32_t tick, std::uint64_t digest = 0);
     const std::string& identity() const;
     Phase phase() const;
     unsigned slot() const;
@@ -115,6 +131,7 @@ class Session {
     unsigned connectedMask() const;
     bool isHost() const;
     ModStatus modStatus() const;
+    const std::optional<ModDifference>& modFailure() const;
     const std::string& error() const;
     const std::optional<CompatibilityFailure>& compatibilityFailure() const;
     const Start& settings() const;

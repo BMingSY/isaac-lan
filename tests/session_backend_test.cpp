@@ -416,10 +416,40 @@ session::Callbacks handlers() {
         .ownsSteamLobby = [](std::uint64_t id) { return id == modLobbyId; },
     };
 }
+using RandomWords = std::array<std::uint32_t, 624>;
+void __attribute__((fastcall)) seedRandom(std::uint32_t seed) {
+    field<RandomWords>(image, backend::globals::randomWords).fill(seed);
+    field<unsigned>(image, backend::globals::randomCursor) = 624;
+}
+void randomScope() {
+    auto& words = field<RandomWords>(image, backend::globals::randomWords);
+    auto& cursor = field<unsigned>(image, backend::globals::randomCursor);
+    words.fill(7);
+    cursor = 16;
+    const auto initial = words;
+    session::withSimulationRandom(19, [&] {
+        require(words.front() == 19 && words.back() == 19 && cursor == words.size(),
+                "Simulation seed ABI");
+        cursor = 1;
+        words.front() = 12;
+        try {
+            session::withSimulationRandom(20, [&] {
+                words.back() = 42;
+                cursor = 6;
+                throw 1;
+            });
+        } catch (int) {
+        }
+        require(cursor == 1 && words.front() == 12 && words.back() == 19,
+                "Random stream exception cleanup");
+    });
+    require(words == initial && cursor == 16, "Native global randomness leaked");
+}
 void prepare() {
     image = static_cast<unsigned char*>(
         VirtualAlloc(nullptr, imageSize, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     require(image && MH_Initialize() == MH_OK, "Initialize synthetic image");
+    patch(backend::entry::seedRandom, seedRandom);
     patch(backend::entry::managerSave, save);
     patch(backend::entry::managerDeleteSave, erase);
 #ifdef ISAAC_LAN_TEST_REPENTANCE
@@ -478,6 +508,7 @@ void prepare() {
     require(!session::managerReady() && !session::gameReady() && session::scene() == -1 &&
                 session::pause() == 0,
             "Missing native objects");
+    randomScope();
     field<void*>(image, backend::globals::manager) = manager.data();
     field<void*>(image, backend::globals::game) = game.data();
     require(session::managerReady() && session::gameReady(), "Native globals");

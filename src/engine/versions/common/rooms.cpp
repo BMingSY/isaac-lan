@@ -1314,7 +1314,8 @@ bool queue(Address player, int index, int dimension, int door, bool teleport = f
     if (!runtime::allowRoomEntry(slotOf(player), it->second->key.dimension, it->second->key.index,
                                  key.dimension, key.index, teleport))
         return false;
-    if (std::any_of(pending.begin(), pending.end(),
+    if ((runtime::lockstep() && !pending.empty()) ||
+        std::any_of(pending.begin(), pending.end(),
                     [player](const auto& r) { return r.player == player; }))
         return true;
     if (!teleport && door >= 0 && door < 8 && key.dimension == it->second->key.dimension) {
@@ -2654,7 +2655,7 @@ void __attribute__((fastcall)) trapdoorUpdate(void* trapdoor, void*) {
     }
     originalTrapdoorUpdate(trapdoor);
 }
-void __attribute__((fastcall)) replicaEntityUpdate(void* entity, void*) {
+void __attribute__((fastcall)) networkEntityUpdate(void* entity, void*) {
     const auto address = reinterpret_cast<Address>(entity);
     if (runtime::replica() &&
         !presentation::localAmbientEffect(at<unsigned>(address, layout.entity.type),
@@ -2669,11 +2670,19 @@ void __attribute__((fastcall)) replicaEntityUpdate(void* entity, void*) {
         return;
     }
     const auto entry = at<Address>(at<Address>(address, 0), layout.entity.updateMethod);
-    entityUpdates.at(entry)(entity);
+    const auto original = entityUpdates.at(entry);
+    if (runtime::lockstep() &&
+        at<unsigned>(address, layout.entity.type) != compat::ids::entity::player) {
+        runtime::lockstepEntityUpdate(at<unsigned>(address, layout.entity.initSeed),
+                                      [&] { original(entity); });
+    } else {
+        original(entity);
+    }
 }
-bool interceptReplicaEntities(Room& room) {
-    // Preserve room cleanup, doors and background updates, while the server
-    // owns entity gameplay. Native containers and allocation remain untouched.
+bool interceptEntityUpdates(Room& room) {
+    // Replicas suppress entity simulation. In lockstep each entity runs
+    // its native update with a separate random stream. Players retain the
+    // ordinary simulation stream and controller handling.
     for (std::size_t offset : {layout.entityList.firstArray, layout.entityList.renderArray,
                                layout.entityList.effectArray}) {
         const auto list = room.pointer + layout.room.entities + offset;
@@ -2681,17 +2690,17 @@ bool interceptReplicaEntities(Room& room) {
                    count = at<unsigned>(list, layout.entityList.count);
         for (unsigned i = 0; i < count; ++i) {
             const auto entity = at<Address>(data, i * 4);
-            if (at<unsigned>(entity, layout.entity.type) == 1)
+            if (at<unsigned>(entity, layout.entity.type) == compat::ids::entity::player)
                 continue;
             const auto entry = at<Address>(at<Address>(entity, 0), layout.entity.updateMethod);
             if (entityUpdates.contains(entry))
                 continue;
             RoomCall original = nullptr;
             if (MH_CreateHook(reinterpret_cast<void*>(entry),
-                              reinterpret_cast<void*>(replicaEntityUpdate),
+                              reinterpret_cast<void*>(networkEntityUpdate),
                               reinterpret_cast<void**>(&original)) != MH_OK ||
                 MH_EnableHook(reinterpret_cast<void*>(entry)) != MH_OK) {
-                runtime::abort("Cannot isolate replica entity updates");
+                runtime::abort("Cannot isolate network entity updates");
                 return false;
             }
             entityUpdates.emplace(entry, original);
@@ -2741,7 +2750,7 @@ bool update(void* pointer, RoomCall original) {
                 runtime::abort("Replica cleanup escaped its room scope");
                 return true;
             }
-            if (!interceptReplicaEntities(*room))
+            if (!interceptEntityUpdates(*room))
                 return true;
         }
         return false;
@@ -2786,7 +2795,7 @@ bool update(void* pointer, RoomCall original) {
                 reinterpret_cast<void*>(game() + layout.game.targetColor),
                 reinterpret_cast<void*>(game() + layout.game.lerpColor));
         }
-        if (runtime::replica() && !interceptReplicaEntities(*room))
+        if ((runtime::replica() || runtime::lockstep()) && !interceptEntityUpdates(*room))
             return true;
         original(reinterpret_cast<void*>(room->pointer));
         if (!runtime::replica() && (soundAudience() & connectedMask) != connectedMask &&
@@ -3190,7 +3199,21 @@ struct RoomTransfer {
     std::optional<Vec2> landing;
 
     explicit RoomTransfer(const Request& value)
-        : request(value), from(findRoom(value.player)), actors(controlledActors(value.player)) {}
+        : request(value), from(findRoom(value.player)),
+          actors(runtime::lockstep() && from ? occupants(*from) : controlledActors(value.player)) {}
+
+    void changeRoom() {
+        auto enter = [&] {
+            originalChange(reinterpret_cast<void*>(game()), request.destination.index,
+                           request.destination.dimension);
+        };
+        // Native initialization also rolls the initial pathfinding delay of
+        // enemies. Departure effects can consume different numbers beforehand.
+        if (runtime::lockstep())
+            runtime::lockstepRoomEntry(enter);
+        else
+            enter();
+    }
 
     void leave() {
         auto collect = [&] {
@@ -3383,10 +3406,7 @@ struct RoomTransfer {
                         at<int>(game(), layout.game.enterDoor) = request.door;
                     return true;
                 },
-                [&] {
-                    originalChange(reinterpret_cast<void*>(game()), request.destination.index,
-                                   request.destination.dimension);
-                });
+                [&] { changeRoom(); });
         };
         if (runtime::replica() || restoringSavedLocations ||
             request.routing == RoomRouting::resolved)
@@ -3514,10 +3534,7 @@ struct RoomTransfer {
                             at<int>(game(), layout.game.enterDoor) = request.door;
                         return created;
                     },
-                    [&] {
-                        originalChange(reinterpret_cast<void*>(game()), request.destination.index,
-                                       request.destination.dimension);
-                    });
+                    [&] { changeRoom(); });
             }
             arrive();
         } else {
@@ -3530,8 +3547,14 @@ struct RoomTransfer {
             }
             arrive();
         }
-        if (!runtime::replica() && !restoringSavedLocations && from->key != to->key)
-            previousSeatRoom[slotOf(request.player)] = from->key;
+        if (!runtime::replica() && !restoringSavedLocations && from->key != to->key) {
+            if (runtime::lockstep()) {
+                for (auto actor : actors)
+                    previousSeatRoom[slotOf(actor)] = from->key;
+            } else {
+                previousSeatRoom[slotOf(request.player)] = from->key;
+            }
+        }
         canonical();
         logger("room_transfer slot=" + std::to_string(slotOf(request.player)) +
                " from=" + std::to_string(from->key.index) + " to=" + std::to_string(to->key.index) +
@@ -3771,7 +3794,7 @@ void finishFrame() {
             beginTeamTransition();
         return;
     }
-    if (!runtime::replica())
+    if (!runtime::replica() && !runtime::lockstep())
         gatherGenesisParty();
     auto requests = std::move(pending);
     pending.clear();

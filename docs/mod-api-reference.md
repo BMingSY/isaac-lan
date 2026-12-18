@@ -206,11 +206,14 @@ release()
 | --- | --- |
 | `version` | 动作业务契约版本，默认 1，整数 1–65535；请求端与主机精确匹配 |
 | `validate(payload)` | 仅校验载荷结构，必须返回 `true`；默认仅接受 `nil` |
-| `execute(context, payload)` | LAN 只由主机执行；单机作为默认实现；返回最终结果或 LAN 异步操作 |
+| `execute(context, payload)` | 单机作为默认实现，状态同步只由主机执行，帧同步由各端同帧执行。返回最终结果或 LAN 异步操作 |
 | `solo(context, payload)` | 可选，未联机时覆盖 `execute`；必须同步返回最终结果 |
-| `cooldownTicks` | 主机按动作和参与者限制频率，默认 15，范围 1–1800；单机业务自行控制 |
+| `cooldownTicks` | 按动作和参与者限制频率，默认 15，范围 1–1800。单机业务自行控制 |
+| `lockstep` | 默认关闭。设为 `true` 时允许帧同步，各端必须启用相同名称与版本的处理器 |
 
 动作版本描述请求／结果结构，独立于 Mod 发布版本和网络协议。UI Mod 不需要锁定上游版本或源码哈希。主机公布可用动作；只有当前版本一致且句柄就绪时 `action:IsAvailable()` 才为真。关闭后的动作为不可用。
+
+帧同步下，客机向房主声明可在本机执行的动作。房主只公布全队都支持的动作。各端按相同顺序执行 `validate`、`execute` 和异步轮询，必须使用相同的玩法条件与冷却设置。执行时使用 `context.player`，不要依赖本机时间、当前 UI 玩家、独立存档或本机随机数。只在请求端调用的 `onResult` 用于显示结果，不应再改动游戏状态。
 
 `action:Request(payload?, {player?, onResult?}?)` 总是返回请求对象：`{status, id?, code?, result?}`。`status` 初始为 `pending`，结束后写入最终状态与 `result`。不指定 `player` 时选本机第一个身体；指定的身体必须属于本机。LAN 请求只携带稳定角色 ID，主机根据连接重新核对所属参与者并解析实体；其他人的身体不可选择。
 
@@ -223,15 +226,15 @@ release()
 | `cancelled` | 操作因停用、复位等终止；已发生的代价不自动逆转 |
 | `unknown` | 超时、断线或异常后无法确认完整结果；检查当前权威状态，不自动以新 ID 重试 |
 
-主机自己的请求也经过队列与去重。主机在发起参与者的权威房间内调用处理器，`context` 包含 `player`、`playerId`、`ownerId`、`room`、`runId`、`worldEpoch`、`requestId`；单机只提供本机视图字段及所选角色身份。`validate` 仅检查结构，权限、代价、路径、清房等实时条件由 `execute` 核查。处理器报错返回 `unknown/handler_error` 并停用该主机处理器；已经执行的写入不回滚。
+主机自己的请求也经过队列与去重。执行端在发起参与者的房间内调用处理器，`context` 包含 `player`、`playerId`、`ownerId`、`room`、`runId`、`worldEpoch`、`requestId`；单机只提供本机视图字段及所选角色身份。`validate` 仅检查结构，权限、代价、路径、清房等实时条件由 `execute` 核查。处理器报错返回 `unknown/handler_error` 并停用本机处理器；已经执行的写入不回滚。
 
 ### 异步与迁移
 
-`context:Wait({poll, cancel?})` 仅在当前主机处理器内创建操作；由 `execute` 返回后才调度。`poll()` 在参与者当前房间中调用，返回 `nil` 等待，或 `{status, code, data?}` 结束。`cancel()` 是收尾函数，在成功、失败、超时、停用和世界复位时均可能调用；应可重复清理，不依赖旧房间作用域。等待上限 5 秒。
+`context:Wait({poll, cancel?})` 仅在当前动作处理器内创建操作；由 `execute` 返回后才调度。`poll()` 在参与者当前房间中调用，返回 `nil` 等待，或 `{status, code, data?}` 结束。`cancel()` 是收尾函数，在成功、失败、超时、停用和世界复位时均可能调用；应可重复清理，不依赖旧房间作用域。等待上限 5 秒。
 
-`context:MoveTo({index, dimension})` 可在当前处理器或其活跃操作中提交参与者迁移，返回异步操作或 `nil, code`。索引 -20–168、维度 0–2 只是参数范围，是否存在、能否进入、路径和代价由 Mod 验证。只有实际位置匹配才完成为 `applied/arrived`；3 秒未到达为 `unknown/arrival_unconfirmed`。动作针对所选身体执行，但房间迁移以整个参与者为单位。迁移不会把已到达的参与者送回来源；完成前不要修改目标表。
+`context:MoveTo({index, dimension})` 可在当前处理器或其活跃操作中提交参与者迁移，返回异步操作或 `nil, code`。索引 -20–168、维度 0–2 只是参数范围，是否存在、能否进入、路径和代价由 Mod 验证。只有实际位置匹配才完成为 `applied/arrived`；3 秒未到达为 `unknown/arrival_unconfirmed`。动作针对所选身体执行。状态同步迁移参与者的所有身体，帧同步迁移全队。帧同步下到达和操作超时分别按 90 和 150 个逻辑帧计算。迁移不会把已到达的参与者送回来源；完成前不要修改目标表。
 
-这些方法仅在 LAN 权威动作上下文可用。需要独立单机行为时提供 `solo`，调用原有单机逻辑。上下文不是长期权限对象，不得留到其他回调使用。
+这些方法仅在 LAN 动作上下文可用。需要独立单机行为时提供 `solo`，调用原有单机逻辑。上下文不是长期权限对象，不得留到其他回调使用。
 
 ### 传输边界与错误
 

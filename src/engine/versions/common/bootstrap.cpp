@@ -75,14 +75,13 @@ void __attribute__((fastcall)) renderLocalRoom(void* game, void*) {
 void __cdecl updateHalfFrames() {
     if (!runtime::halfAllowed())
         return;
-    runtime::halfStarted();
-    if (!rooms::half(originalHalfUpdate)) {
-        originalHalfUpdate();
-        if (bindings.probe)
-            bindings.probe->half(originalHalfUpdate);
-    }
-    // Completion publishes authoritative state: never report it if update threw.
-    runtime::halfCompleted();
+    runtime::halfStep([] {
+        if (!rooms::half(originalHalfUpdate)) {
+            originalHalfUpdate();
+            if (bindings.probe)
+                bindings.probe->half(originalHalfUpdate);
+        }
+    });
 }
 int traceCallback(lua_State* L) {
     const int who = static_cast<int>(lua.checkInteger(L, 1));

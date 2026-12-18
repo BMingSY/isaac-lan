@@ -367,7 +367,7 @@ local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
 local status, tick = {}, 0
 local lifecycle
 local continuedRun = false
-local savedPlayers, savedOptions = 0, 0
+local savedPlayers, savedOptions, savedModeError = 0, 0, nil
 local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
 local function log(s)
     Isaac.DebugString("ISAAC_LAN " .. s)
@@ -412,6 +412,7 @@ chat = _IsaacLanModules["runtime/chat"]({
     send = native.chat_send,
     receive = native.chat_receive,
     execute = native.chat_execute,
+    validLockstepConsole = native.lockstep_console,
     revive = native.rooms_coop_revive,
     roll = native.chat_roll,
     dice = _IsaacLanModules["runtime/chat_dice"],
@@ -517,7 +518,7 @@ function _IsaacLanViewCommitted()
     challenge.view()
     integration.commit(_IsaacLanState.modStates)
 end
-function _IsaacLanActionStep()
+function _IsaacLanActionStep(packet)
     challenge.step()
     roomRules.step()
     friendlyFire.prepare()
@@ -526,8 +527,13 @@ function _IsaacLanActionStep()
     if info.ready == 1 then
         _IsaacLanModules["compat/mods/goodtrip/authority"].observe()
     end
-    integration.actions.step()
-    chat.step()
+    _IsaacLanModules["runtime/frame_actions"](
+        info,
+        packet,
+        integration.actions,
+        chat,
+        native.lockstep_schedule
+    )
 end
 local function modFingerprint()
     local parts = {}
@@ -537,10 +543,26 @@ local function modFingerprint()
     end
     local result = native.configuration_hash(table.concat(parts))
     log("MOD_FINGERPRINT " .. (result ~= "" and result or "unknown"))
-    return result
+    -- This second digest only explains a rejection. Keep the original
+    -- registration order in the fingerprint used for admission.
+    table.sort(parts)
+    return result, native.configuration_hash(table.concat(parts))
+end
+function _IsaacLanLockstepDigest()
+    return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities)
+end
+local shotSeeds
+local function clearShotSeeds()
+    if shotSeeds then
+        shotSeeds.clear()
+        shotSeeds = nil
+    end
 end
 local function apply(frame)
     tick = frame
+    if shotSeeds then
+        shotSeeds.step(frame)
+    end
 end
 local function capture()
     return _IsaacLanState.filterInput(assert(native.input_capture(-1)))
@@ -589,6 +611,7 @@ local function prepareCheckpoint()
     end
 end
 callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
+    clearShotSeeds()
     bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()
@@ -606,9 +629,23 @@ callback(ModCallbacks.MC_POST_GAME_STARTED, function(_, continued)
     continuedRun = continued
     if lifecycle.gameStarted(continued) then
         challenge.gameStarted()
-        math.randomseed(game:GetSeeds():GetStartSeed())
+        local seed = game:GetSeeds():GetStartSeed()
+        math.randomseed(seed)
+        if status.lockstep then
+            shotSeeds = _IsaacLanModules["sync/lockstep_seeds"](
+                owner,
+                Isaac,
+                ModCallbacks.MC_PRE_ENTITY_SPAWN,
+                CallbackPriority.LATE,
+                EntityType,
+                RNG
+            )
+            shotSeeds.start(seed)
+        end
         log("GAME_STARTED " .. game:GetSeeds():GetStartSeedString())
-        if status.firstTick > 0 then
+        -- Both a fresh starting room and a restored room can have active
+        -- enemies. Lockstep must gate their very first native update.
+        if status.firstTick > 0 or status.lockstep then
             prepareCheckpoint()
         end
     end
@@ -621,6 +658,7 @@ callback(ModCallbacks.MC_POST_UPDATE, function()
     prepareCheckpoint()
 end)
 callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
+    clearShotSeeds()
     bossRewards.reset()
     devilCombat.reset()
     friendlyFire.reset()
@@ -638,6 +676,8 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     end
 end)
 local resumeErrors = {
+    require_lockstep = "请切换到帧同步后续玩",
+    require_state = "请切换到状态同步后续玩",
     game_format = "当前游戏版本无法读取这份联机存档",
     archive = "无法读取联机存档",
     host = "请由上次的房主创建房间",
@@ -656,7 +696,7 @@ function _IsaacLanCommand(action, value)
         assert(native.input_virtual())
         assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     elseif action == "join" then
         bot.reset()
         playerOpacity.reset()
@@ -669,7 +709,7 @@ function _IsaacLanCommand(action, value)
         assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
     elseif action:sub(1, 6) == "steam_" then
         local operation = action:sub(7)
-        local mods = ""
+        local mods, registrations = "", ""
         if
             operation == "create"
             or operation == "join"
@@ -681,9 +721,9 @@ function _IsaacLanCommand(action, value)
             chat.reset()
             chatUI.reset()
             assert(native.input_virtual())
-            mods = modFingerprint()
+            mods, registrations = modFingerprint()
         end
-        assert(native.net_steam(operation, value or "", mods))
+        assert(native.net_steam(operation, value or "", mods, registrations))
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
     elseif action == "room_options" then
@@ -713,7 +753,7 @@ function _IsaacLanCommand(action, value)
         )
     elseif action == "retry_save" then
         assert(native.net_retry_save(), "联机存档保存失败")
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     elseif action == "resume" then
         local ok, reason = native.net_resume()
         assert(ok, resumeErrors[reason] or "暂时无法续玩，请重试")
@@ -741,12 +781,16 @@ end
 local chatSession = false
 function _IsaacLanFrame()
     local previousPhase = status.phase
-    status = native.net_poll(_IsaacLanFingerprint)
+    local clear = status.lockstep
+        and status.hosting == 1
+        and lifecycle.ready()
+        and game:GetRoom():IsClear()
+    status = native.net_poll(_IsaacLanFingerprint, clear)
     if status.steamCreated then
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     end
     if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     end
     if
         status.phase == Phase.lobby
@@ -780,6 +824,7 @@ function _IsaacLanFrame()
     end
     status.prepared = lifecycle.ready()
     chatUI.step(status)
+    status.savedModeError = resumeErrors[savedModeError]
     status.savedPlayers = savedPlayers
     status.savedOptions = savedOptions
     if lifecycle.ready() then

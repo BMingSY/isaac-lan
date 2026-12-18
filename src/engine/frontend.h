@@ -3,12 +3,14 @@
 #include <cstdint>
 #include <string>
 #include "core/chat.h"
+#include "core/mod_manifest.h"
 #include "presentation/chat_background.h"
 #include "presentation/minimap.h"
 #include <filesystem>
 #include <vector>
 struct lua_State;
 namespace isaac::frontend {
+const ModManifest& modManifest();
 void prepareView();
 const std::vector<presentation::MinimapView>& minimapViews();
 void render();

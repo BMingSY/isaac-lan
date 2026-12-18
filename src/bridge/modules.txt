@@ -1,5 +1,7 @@
 core/party
 sync/fields
+sync/lockstep
+sync/lockstep_seeds
 sync/entity_schema
 sync/pills
 diagnostics/performance
@@ -153,6 +155,7 @@ compat/challenges/battle_royale
 sync/map_visibility
 presentation/battle_royale
 runtime/challenges
+runtime/frame_actions
 runtime/chat_wire
 runtime/chat_dice
 runtime/teleport

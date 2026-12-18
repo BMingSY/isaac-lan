@@ -5,6 +5,7 @@
 #include "runtime/session_store.h"
 #include "runtime/local_player_id.h"
 #include "runtime/input_schedule.h"
+#include "net/lockstep.h"
 #include "compat/challenges/external.h"
 #include "compat/challenges/aim_rotation.h"
 #include "engine/characters.h"
@@ -42,7 +43,8 @@ constexpr int registry = -1001000;
 using LuaFunction = int(__cdecl*)(lua_State*);
 isaac::lua::API lua{};
 lan::steam::Rooms steamRooms;
-std::string steamMods;
+std::string steamMods, steamRegistrations;
+SyncMode hostMode = SyncMode::state;
 std::unique_ptr<lan::Session> session;
 compat::challenges::ExternalCatalog challengeCatalog;
 std::uint64_t lobbyRoomOptions = 0;
@@ -330,6 +332,7 @@ bool sessionCommand(lan::Command command) {
     return true;
 }
 std::uint32_t nextTick = 0, currentTick = 0;
+bool applyingFrameAction = false;
 std::array<std::uint32_t, lan::maxPlayers> consumedInputSequences{};
 struct StateCost {
     unsigned samples = 0;
@@ -360,7 +363,7 @@ void consoleCommand(std::string_view command, const backend::Call& original) {
         // Native console rewind restores its process-wide room buffer. LAN
         // suppresses that buffer in favor of controller checkpoints, so the
         // native command would end the session and restart with an empty seed.
-        const bool queued = session->isHost() && rooms::stateReady() &&
+        const bool queued = session->isHost() && !lockstep() && rooms::stateReady() &&
                             args->find_first_not_of(" \t\r\n") == std::string_view::npos &&
                             rewind::request(0);
         if (logger)
@@ -409,7 +412,12 @@ void executeStart(const backend::Call& original) {
         input::prepareControllers();
         beginProgress();
     }
-    original();
+    // Continue reconstructs active enemies before the first network input.
+    // Keep its native random draws independent of menu time on each peer.
+    if (resume && session->lockstep())
+        backend::withSimulationRandom(backend::parseSeed(session->settings().seed), original);
+    else
+        original();
     // Manager invokes ExecuteStart every frame, even without a queued launch.
     // Reset only after an actual new/continued run, preserving later prompts.
     if ((launch.promptsPending || resume) && session && session->phase() == lan::Phase::running)
@@ -436,7 +444,13 @@ void startGame(const backend::Call& original) {
     }
     if (networkStart)
         beginProgress();
-    engine::items::startingRewards(original, networkStart);
+    // The starting room can already contain active enemies. Their first
+    // cooldowns must not inherit random draws from the local menu.
+    const auto initialize = [&] { engine::items::startingRewards(original, networkStart); };
+    if (networkStart && session->lockstep())
+        backend::withSimulationRandom(backend::parseSeed(session->settings().seed), initialize);
+    else
+        initialize();
     if (networkStart)
         launch.promptsPending = true;
 }
@@ -456,14 +470,17 @@ bool call(int reference, int arguments, int results, int stackBefore) {
     lua.setTop(state, stackBefore);
     return false;
 }
-void integrationCallback(const char* name, std::optional<int> argument = std::nullopt) {
+void integrationCallback(const char* name, std::optional<int> argument = std::nullopt,
+                         std::string_view action = {}) {
     if (!state || !view.gated || !session)
         return;
     const int top = lua.getTop(state);
     if (lua.getGlobal(state, name) == 6) {
         if (argument)
             lua.pushInteger(state, *argument);
-        if (lua.pcall(state, argument ? 1 : 0, 0, 0, 0, nullptr) && logger) {
+        if (!action.empty())
+            lua.pushLString(state, action.data(), action.size());
+        if (lua.pcall(state, argument.has_value() + !action.empty(), 0, 0, 0, nullptr) && logger) {
             const auto reason = lua.toString(state, -1, nullptr);
             logger(std::string("integration_error=") + name + " " +
                    (reason ? reason : "Lua error"));
@@ -527,11 +544,14 @@ bool captureNextInput(bool simulationStep = false) {
     // the native input frames (normally 60 Hz), without a second wall-clock
     // timer that can miss a frame or delay a press/release by another 33 ms.
     const auto frame = input::physicalFrame();
-    if (!inputSchedule.capture(session->isHost(), simulationStep, frame))
+    if (!session->inputDue() ||
+        !inputSchedule.capture(session->isHost() || lockstep(), simulationStep, frame))
         return true;
     const int top = lua.getTop(state);
+    nextInputTick = session->inputTick();
     lua.rawGetI(state, registry, captureRef);
-    if (!call(captureRef, 0, 1, top))
+    lua.pushInteger(state, nextInputTick);
+    if (!call(captureRef, 1, 1, top))
         return false;
     std::size_t size = 0;
     const auto data = lua.toString(state, -1, &size);
@@ -705,6 +725,13 @@ void playSessionEnding(unsigned ending, bool completed) {
     else
         rooms::playEnding(ending);
 }
+void simulate(lan::Frame& frame, const backend::Call& original);
+enum class RandomPhase : std::uint32_t { logic, half, room, count };
+std::uint32_t stepSeed(std::uint32_t tick, RandomPhase phase) {
+    // Rendering, polls and skipped draws cannot consume another phase's stream.
+    return view.simulationSeed + tick * static_cast<std::uint32_t>(RandomPhase::count) +
+           static_cast<std::uint32_t>(phase);
+}
 void updateOne(const backend::Call& original) {
     pollRestart();
     if (restartState.exiting) {
@@ -722,7 +749,7 @@ void updateOne(const backend::Call& original) {
         rooms::finishFrame();
         return;
     }
-    if (replica() && session)
+    if (session && !session->isHost())
         if (const auto ending = session->takeEnding()) {
             view.playingEnding = true;
             input::reset();
@@ -752,8 +779,17 @@ void updateOne(const backend::Call& original) {
     if (view.playingCinematic && session && session->phase() == lan::Phase::running) {
         session->poll();
         if (!view.cinematicReady) {
-            original();
-            rooms::finishFrame();
+            const auto advance = [&] {
+                original();
+                rooms::finishFrame();
+            };
+            // A cinematic can take a different number of local updates. The
+            // update that builds the destination room must start at the same
+            // random state, independent of when each player skips the movie.
+            if (lockstep())
+                backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::room), advance);
+            else
+                advance();
             if (backend::cinematicFinished() && rooms::stateReady()) {
                 view.cinematicReady = session->cinematicReady();
                 if (logger)
@@ -778,9 +814,25 @@ void updateOne(const backend::Call& original) {
         // interpolation before beginning the next physical update.
         restorePositions();
     }
+    // A transport failure leaves the last completed simulation in memory.
+    // Do this only at a full update boundary, after the old half step.
+    if (session && lockstep() && !session->isHost() &&
+        (session->phase() == lan::Phase::failed ||
+         (guestRecovery && session->phase() == lan::Phase::closed)) &&
+        session->resumeLockstep()) {
+        if (session->route())
+            steamRooms.reconnected(session->route());
+        guestRecovery = false;
+        inputLatency = {};
+        lastInputRoom.reset();
+        return;
+    }
     if (session &&
         (session->phase() == lan::Phase::waiting || session->phase() == lan::Phase::closed)) {
-        rooms::requestExit(false);
+        const bool checkpoint =
+            session->phase() == lan::Phase::waiting && session->isHost() && lockstep();
+        authorizedExit = true;
+        rooms::requestExit(checkpoint);
         return;
     }
     if (session && session->phase() == lan::Phase::failed) {
@@ -797,22 +849,37 @@ void updateOne(const backend::Call& original) {
     pollRestart();
     if (restartState.exiting)
         return;
-    if (!session->isHost()) {
+    if (replica()) {
         updateReplica(original);
         return;
     }
-    auto frame = session->take();
+    auto frame = session->take(!lockstep() || !session->isHost() || rooms::stateReady());
     if (!frame)
         return;
+    if (lockstep())
+        backend::withSimulationRandom(stepSeed(frame->tick, RandomPhase::logic),
+                                      [&] { simulate(*frame, original); });
+    else
+        simulate(*frame, original);
+}
+void simulate(lan::Frame& frame, const backend::Call& original) {
     // Later polls can receive the next controls before this frame is sent.
     // Acknowledgements describe the controls used by this simulation step.
+    if (lockstep() && !session->isHost()) {
+        if (auto elapsed = inputLatency.confirm(frame.tick))
+            session->recordSyncLatency(*elapsed);
+    }
     consumedInputSequences = session->inputSequences();
-    const auto arrivals = frame->connected & ~rooms::connected();
-    rooms::setConnected(frame->connected);
+    const auto arrivals = frame.connected & ~rooms::connected();
+    rooms::setConnected(frame.connected);
     rooms::protectArrivals(arrivals);
-    integrationCallback("_IsaacLanActionStep");
+    if (lockstep())
+        currentTick = frame.tick;
+    applyingFrameAction = !frame.action.empty();
+    integrationCallback("_IsaacLanActionStep", std::nullopt, frame.action);
+    applyingFrameAction = false;
     const auto requests = session->takeRoomRequests();
-    for (unsigned slot = 1; slot < frame->players; ++slot)
+    for (unsigned slot = 1; slot < frame.players; ++slot)
         if (requests[slot]) {
             const bool accepted = rooms::receiveRoomRequest(slot, *requests[slot]);
             if (logger)
@@ -823,55 +890,58 @@ void updateOne(const backend::Call& original) {
     // Resume movement/item edges only from destination-room inputs. Held fire
     // stays continuous so loading cannot discharge a charged weapon.
     const auto locations = rooms::captureLocations();
-    for (unsigned slot = 1; slot < frame->players; ++slot) {
-        const auto& context = frame->inputRooms[slot];
+    for (unsigned slot = lockstep() ? 0 : 1; slot < frame.players; ++slot) {
+        const auto& context = frame.inputRooms[slot];
         if (!context || context->epoch != view.floorEpoch || slot >= locations.size() ||
             context->index != locations[slot].index ||
             context->dimension != locations[slot].dimension)
-            frame->inputs[slot] = input::transitionInput(
-                frame->inputs[slot], context && context->epoch == view.floorEpoch);
+            frame.inputs[slot] = input::transitionInput(
+                frame.inputs[slot], context && context->epoch == view.floorEpoch);
         else
             presentation::observeIntro(slot, context->introSerial, context->introActive);
     }
     bool resumePause = false;
-    for (unsigned slot = 0; slot < frame->players; ++slot) {
-        const auto command = frame->commands[slot];
+    for (unsigned slot = 0; slot < frame.players; ++slot) {
+        const auto command = frame.commands[slot];
         const bool paused = backend::pause() != 0;
         if (command == lan::Command::pause && !paused) {
-            frame->inputs[slot].values[input::action::menuPause] = lan::maxInputValue;
-            frame->inputs[slot].triggered |= 1u << input::action::menuPause;
+            frame.inputs[slot].values[input::action::menuPause] = lan::maxInputValue;
+            frame.inputs[slot].triggered |= 1u << input::action::menuPause;
         } else if (command == lan::Command::resume && paused && slot == input::menuOwner()) {
             resumePause = true;
         } else if (command == lan::Command::saveExit && slot == 0) {
             authorizedExit = true;
-            rooms::requestExit(!session->settings().rules.transient);
+            rooms::requestExit(session->isHost() && !session->settings().rules.transient);
         }
     }
-    if (!(frame->connected & (1u << session->slot())))
+    if (!lockstep() && !(frame.connected & (1u << session->slot())))
         rooms::requestExit(false);
+    if (lockstep() && backend::pause() && input::menuOwner() < frame.players &&
+        !(frame.connected & (1u << input::menuOwner())))
+        resumePause = true;
     if (remoteShooting())
-        compat::challenges::rotateShooting(frame->inputs, frame->players, frame->connected);
-    input::apply(*frame);
+        compat::challenges::rotateShooting(frame.inputs, frame.players, frame.connected);
+    input::apply(frame);
     const int top = lua.getTop(state);
     lan::Writer packed(lan::Message::input);
-    for (unsigned i = 0; i < frame->players; ++i)
-        packed.input(frame->inputs[i]);
+    for (unsigned i = 0; i < frame.players; ++i)
+        packed.input(frame.inputs[i]);
     lua.rawGetI(state, registry, applyRef);
-    lua.pushInteger(state, frame->tick);
-    lua.pushInteger(state, frame->players);
+    lua.pushInteger(state, frame.tick);
+    lua.pushInteger(state, frame.players);
     lua.pushLString(state, reinterpret_cast<const char*>(packed.bytes.data() + 1),
                     packed.bytes.size() - 1);
     if (!call(applyRef, 3, 0, top)) {
         return;
     }
-    currentTick = frame->tick;
+    currentTick = frame.tick;
     ++nextTick;
     const bool paused = backend::pause() != 0;
     bool openPause = false;
     if (!paused)
-        for (unsigned slot = 0; slot < frame->players; ++slot)
-            if ((frame->connected & (1u << slot)) &&
-                (frame->inputs[slot].triggered & (1u << input::action::menuPause)))
+        for (unsigned slot = 0; slot < frame.players; ++slot)
+            if ((frame.connected & (1u << slot)) &&
+                (frame.inputs[slot].triggered & (1u << input::action::menuPause)))
                 openPause = true;
     if (openPause || resumePause)
         rooms::withView(
@@ -899,6 +969,19 @@ void updateOne(const backend::Call& original) {
 void update(const backend::Call& original) {
     try {
         updateOne(original);
+        // Reuse the native full and half steps. Never advance across a movie,
+        // exit, readiness gate or a missing confirmed frame. Leave the final
+        // half step to the renderer so positions are interpolated only once.
+        for (unsigned step = 1;
+             step < lan::Lockstep::maxStepsPerUpdate && view.gated && view.pendingHalf &&
+             !view.playingEnding && !restartState.exiting && session && session->catchUpDue();
+             ++step) {
+            runHalf();
+            restorePositions();
+            if (!view.gated || view.pendingHalf || !session || !session->catchUpDue())
+                break;
+            updateOne(original);
+        }
     } catch (const std::exception& error) {
         // Native adapters defer their errors until their game frames have
         // returned. End the session here rather than unwinding through the
@@ -906,11 +989,13 @@ void update(const backend::Call& original) {
         fail(std::string("Game update failed: ") + error.what());
     }
 }
-void newSession(const char* fingerprint) {
+void newSession(const char* fingerprint, const std::string& registrations) {
     lobbyRoomOptions = 0;
-    session = std::make_unique<lan::Session>(ISAAC_LAN_VERSION, logger,
-                                             diagnostics::enabled() ? diagnostics::sample : nullptr,
-                                             logging::enabled(logging::Level::debug));
+    auto manifest = frontend::modManifest();
+    manifest.registrations = registrations;
+    session = std::make_unique<lan::Session>(
+        ISAAC_LAN_VERSION, logger, diagnostics::enabled() ? diagnostics::sample : nullptr,
+        logging::enabled(logging::Level::debug), std::move(manifest));
     sessionFingerprint = lan::runtimeFingerprint(fingerprint, luaVersion);
 }
 bool reconnectGuest();
@@ -954,11 +1039,12 @@ int steamAction(lua_State* L) {
             ok = steamRooms.browse();
         else {
             steamMods = lua.checkString(L, 3, nullptr);
+            steamRegistrations = lua.checkString(L, 4, nullptr);
             if (action == "rejoin") {
                 ok = steamRooms.rejoin();
                 guestRecovery = ok;
             } else if (action == "create")
-                ok = steamRooms.create();
+                ok = steamRooms.create(hostMode);
             else if (action == "join")
                 ok = steamRooms.join(lan::steam::parseId(lua.checkString(L, 2, nullptr)));
             else if (action == "accept") {
@@ -982,6 +1068,8 @@ int steamList(lua_State* L) {
         lua.createTable(L, 0, 5);
         lua.pushString(L, std::to_string(entry.id).c_str());
         lua.setField(L, -2, "id");
+        lua.pushBoolean(L, entry.lockstep);
+        lua.setField(L, -2, "lockstep");
         lua.pushString(L, entry.name.c_str());
         lua.setField(L, -2, "name");
         lua.pushInteger(L, entry.players);
@@ -1004,11 +1092,11 @@ int host(lua_State* L) {
         lua.pushBoolean(L, false);
         return 1;
     }
-    newSession(fingerprint);
+    newSession(fingerprint, lua.checkString(L, 4, nullptr));
     try {
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
         lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
-                                         personalAccess(), {}, id));
+                                         personalAccess(), {}, id, hostMode));
     } catch (const std::exception& error) {
         fail(error.what());
         lua.pushBoolean(L, false);
@@ -1024,7 +1112,7 @@ int join(lua_State* L) {
         lua.pushBoolean(L, false);
         return 1;
     }
-    newSession(fingerprint);
+    newSession(fingerprint, lua.checkString(L, 5, nullptr));
     try {
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
         lua.pushBoolean(L, session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
@@ -1056,15 +1144,15 @@ int poll(lua_State* L) {
         logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
     if (steamRooms.active() && !session) {
-        newSession(fingerprint);
+        newSession(fingerprint, steamRegistrations);
         const auto& route = steamRooms.route();
         steamCreated = steamRooms.hosting();
         if (steamRooms.joiningRun())
             guestRecovery = true;
-        const bool attached =
-            steamCreated
-                ? session->host(0, sessionFingerprint, steamMods, personalAccess(), route)
-                : session->join({}, 0, sessionFingerprint, {}, steamMods, personalAccess(), route);
+        const bool attached = steamCreated ? session->host(0, sessionFingerprint, steamMods,
+                                                           personalAccess(), route, {}, hostMode)
+                                           : session->join({}, 0, sessionFingerprint, {}, steamMods,
+                                                           personalAccess(), route);
         if (!attached) {
             steamCreated = false;
             const char* message = "无法启动 Steam 联机";
@@ -1085,7 +1173,16 @@ int poll(lua_State* L) {
         input::leaveLan();
     }
     if (session) {
+        // A surviving peer must finish the complete native exit transaction
+        // before the host can transfer a save or launch another run.
+        if (!view.gated && !launch.requested && !saves.networkRun &&
+            !saves.pendingArchive.pending())
+            session->lockstepAtMenu();
         session->poll();
+        if (view.gated && !view.pendingHalf && !view.playingEnding && !restartState.exiting &&
+            session->needsLockstepRestore() && rooms::stateReady() && !backend::pause() &&
+            lua.getTop(L) >= 2 && lua.toBoolean(L, 2))
+            session->restoreLockstep();
         // Accepting a duplicate invite must not restart a healthy or pending connection.
         if (steamRooms.invitedToCurrent() && !steamRooms.canRejoin() &&
             session->phase() != lan::Phase::failed && session->phase() != lan::Phase::closed)
@@ -1148,11 +1245,21 @@ int poll(lua_State* L) {
         lua.pushInteger(L, value);
         lua.setField(L, -2, key);
     };
-    integer("phase", session ? static_cast<int>(session->phase()) : 0);
+    // A disconnected guest can still be waiting for the exit guard to release
+    // the old session. Do not offer another retry while one is scheduled.
+    const bool reconnecting = rejoinAt && guestRecovery && session && session->lockstep();
+    const auto phase = reconnecting ? lan::Phase::connecting
+                       : session    ? session->phase()
+                                    : lan::Phase::idle;
+    integer("phase", static_cast<int>(phase));
     integer("slot", session ? session->slot() : 0);
     integer("hosting", session && session->isHost());
+    lua.pushBoolean(L, session && session->lockstep());
+    lua.setField(L, -2, "lockstep");
     lua.pushBoolean(L, guestRecovery);
     lua.setField(L, -2, "recovering");
+    lua.pushBoolean(L, session && session->replaying());
+    lua.setField(L, -2, "replaying");
     const auto mods = session ? session->modStatus() : lan::ModStatus{};
     integer("modDifferentSlots", mods.different);
     integer("modUncheckedSlots", mods.unchecked);
@@ -1196,8 +1303,31 @@ int poll(lua_State* L) {
     integer("tick", nextTick);
     integer("verified", session && session->verifiedTick() ? *session->verifiedTick() : -1ll);
     integer("scene", backend::scene());
-    lua.pushString(L, session ? session->error().c_str() : "");
+    lua.pushString(L, session && !reconnecting ? session->error().c_str() : "");
     lua.setField(L, -2, "error");
+    if (phase == lan::Phase::failed && session->modFailure()) {
+        const auto& failure = *session->modFailure();
+        using Kind = ModDifference::Kind;
+        lua.createTable(L, 0, 4);
+        lua.pushString(L, failure.kind == Kind::files          ? "files"
+                          : failure.kind == Kind::order        ? "order"
+                          : failure.kind == Kind::registration ? "registration"
+                                                               : "unchecked");
+        lua.setField(L, -2, "reason");
+        const auto names = [&](const char* key, const std::vector<std::string>& values) {
+            lua.createTable(L, values.size(), 0);
+            int index = 0;
+            for (const auto& value : values) {
+                lua.pushString(L, value.c_str());
+                lua.rawSetI(L, -2, ++index);
+            }
+            lua.setField(L, -2, key);
+        };
+        names("missing", failure.missing);
+        names("extra", failure.extra);
+        names("changed", failure.changed);
+        lua.setField(L, -2, "modError");
+    }
     if (session && session->phase() == lan::Phase::failed && session->compatibilityFailure()) {
         const auto& failure = *session->compatibilityFailure();
         lua.createTable(L, 0, 3);
@@ -1274,8 +1404,9 @@ int integrationInfo(lua_State* L) {
     // must not execute their single-player fallback while native players remain.
     integer("networked", session && session->phase() != lan::Phase::idle);
     integer("ready", active && view.gated && rooms::viewReady() &&
-                         (session->isHost() || view.authoritative));
+                         (session->isHost() || lockstep() || view.authoritative));
     integer("authority", active && session->isHost());
+    integer("lockstep", lockstep());
     integer("slot", session ? session->slot() : 0);
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
@@ -1367,21 +1498,52 @@ int restartSession(lua_State* L) {
 int communicationReceive(lua_State* L) {
     return sideChannelReceive(L, true);
 }
+int validLockstepConsole(lua_State* L) {
+    std::size_t size = 0;
+    const auto data = lua.checkString(L, 1, &size);
+    lua.pushBoolean(L, size <= chat::maxCommandBytes &&
+                           input::lockstepConsole({data, size}).has_value());
+    return 1;
+}
+int scheduleAction(lua_State* L) {
+    std::size_t size = 0;
+    const auto data = lua.checkString(L, 1, &size);
+    lua.pushBoolean(L, lockstep() && session->scheduleAction({data, size}));
+    return 1;
+}
 int executeChatCommand(lua_State* L) {
     const auto slot = lua.checkInteger(L, 1);
     std::size_t length = 0;
     const auto data = lua.checkString(L, 2, &length);
-    const std::string_view command(data, length);
-    if (!session || !session->isHost() || session->phase() != lan::Phase::running || !view.gated ||
-        !rooms::stateReady() || slot < 0 || slot >= lan::maxPlayers ||
-        !(session->connectedMask() & (1u << slot)) || length > chat::maxCommandBytes ||
-        !chat::boundaries(command))
+    std::string_view command(data, length);
+    if (!session || (lockstep() ? !applyingFrameAction : !session->isHost()) ||
+        session->phase() != lan::Phase::running || !view.gated || !rooms::stateReady() ||
+        slot < 0 || slot >= lan::maxPlayers || !(session->connectedMask() & (1u << slot)) ||
+        length > chat::maxCommandBytes || !chat::boundaries(command))
         return 0;
+    std::optional<std::string> canonical;
+    if (lockstep()) {
+        canonical = input::lockstepConsole(command);
+        if (!canonical)
+            return 0;
+        command = *canonical;
+    }
     std::string result;
     if (const auto args = input::consoleArguments(command, "rewind")) {
         const bool ok =
             args->find_first_not_of(" \t\r\n") == std::string_view::npos && rewind::request(slot);
         result = ok ? "已请求房间回退" : "当前无法回退";
+    } else if (lockstep() && input::consoleArguments(command, "stage")) {
+        // The native console replaces the floor synchronously, bypassing
+        // the ordinary departure hook. Never hold a borrowed roster or room
+        // across it. Re-adopt the new room at the normal finishFrame boundary.
+        const auto locations = rooms::captureLocations();
+        if (!rooms::withCheckpointRoster([&] { rewind::remember(slot, -1, locations); }))
+            return 0;
+        beginStage(false, 0);
+        rooms::beforeStart();
+        result = backend::executeConsole(command);
+        rooms::resumeAfterTransition({});
     } else if (!rooms::withPlayer(slot, [&] { result = backend::executeConsole(command); }))
         return 0;
     lua.pushLString(L, result.data(), result.size());
@@ -1489,7 +1651,8 @@ int selectChallenge(lua_State* L) {
     const auto* definition = id >= 0 && id <= 65535 ? challengeCatalog.lookup(id) : nullptr;
     auto rules = rulesFor(definition);
     bool accepted = false;
-    if (session && (id == 0 || (definition && supportedChallenge(*definition)))) {
+    if (session &&
+        (id == 0 || (!session->lockstep() && definition && supportedChallenge(*definition)))) {
         const auto* previous = challengeCatalog.lookup(session->rules());
         const auto preferences =
             previous && previous->roomOptionsLocked ? lobbyRoomOptions : session->rules().options;
@@ -1544,7 +1707,7 @@ int configureRoomOptions(lua_State* L) {
     if (session && (!definition || !definition->roomOptionsLocked) && value >= 0 &&
         roomOptions::valid(options)) {
         auto rules = session->rules();
-        rules.options = options;
+        rules.options = session->lockstep() ? 0 : options;
         rules.options |= rulesFor(definition).options;
         accepted = session->configureRules(rules);
     }
@@ -1651,6 +1814,9 @@ int progressValues(lua_State* L) {
     lua.pushInteger(L, value.counters[counter]);
     return 2;
 }
+SyncMode sessionMode() {
+    return session->lockstep() ? SyncMode::lockstep : SyncMode::state;
+}
 int startEngine(lua_State* L) {
     if (!session || !validRules(session->settings().rules)) {
         lua.pushBoolean(L, false);
@@ -1674,7 +1840,8 @@ int startEngine(lua_State* L) {
     if (!settings.snapshot.empty()) {
         try {
             saves.resumingArchive = lan::Archive::decode(settings.snapshot);
-            if (saves.resumingArchive->fingerprint != sessionFingerprint ||
+            if (saves.resumingArchive->mode != sessionMode() ||
+                saves.resumingArchive->fingerprint != sessionFingerprint ||
                 saves.resumingArchive->locations.size() != session->players() ||
                 saves.resumingArchive->settings.seed != settings.seed ||
                 saves.resumingArchive->settings.rules != settings.rules ||
@@ -1730,6 +1897,7 @@ int gate(lua_State* L) {
     view.authoritative.reset();
     view.replicaPending.reset();
     view.floorEpoch = session->worldEpoch();
+    view.simulationSeed = session->lockstep() ? backend::parseSeed(session->settings().seed) : 0;
     view.firstFloor = !saves.resumingArchive;
     const auto stage = backend::stage();
     view.autosaveFloor = std::pair{stage.level, stage.type};
@@ -1745,9 +1913,14 @@ int gate(lua_State* L) {
     view.playingEnding = false;
     view.pendingChallengeFinish.reset();
     view.playingCinematic = view.cinematicReady = false;
+    if (session->lockstep())
+        guestRecovery = false;
     session->ready();
     if (logger) {
-        logger(session->isHost() ? "state_authority=HOST" : "state_authority=REPLICA");
+        logger(session->isHost() ? "state_authority=HOST"
+               : lockstep()      ? "state_authority=LOCKSTEP"
+                                 : "state_authority=REPLICA");
+        logger(lockstep() ? "sync_mode=lockstep" : "sync_mode=state");
         std::string party = "network_party local_slot=" + std::to_string(session->slot()) +
                             " players=" + std::to_string(session->players());
         for (unsigned slot = 0; slot < session->players(); ++slot)
@@ -1763,7 +1936,8 @@ int close(lua_State* L) {
     const bool guestExit =
         gameExit && session && !session->isHost() && (view.gated || launch.requested);
     const auto menu = lobbyMenu();
-    const bool canRecover = !session || !session->route() || steamRooms.active();
+    const bool canRecover =
+        !session || (session->canReconnect() && (!session->route() || steamRooms.active()));
     const bool retry = guestExit && canRecover &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
@@ -1771,11 +1945,13 @@ int close(lua_State* L) {
     guestRecovery = gameExit && canRecover && (guestRecovery || retry);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
-    const bool keep = gameExit && session &&
-                      (returning || restartState.exiting ||
-                       session->phase() == lan::Phase::waiting || (guestRecovery && !steamRetry));
+    const bool waiting = session && session->phase() == lan::Phase::waiting;
+    const bool keep =
+        gameExit && session &&
+        (returning || restartState.exiting || waiting || (guestRecovery && !steamRetry));
     if (returning || (gameExit && !restartState.exiting &&
-                      (guestExit || (session && menu == frontend::LobbyMenu::steam))))
+                      (guestExit || (waiting && session->lockstep()) ||
+                       (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
     rejoinAt = retry && !steamRetry
                    ? std::optional{InputClock::now() + std::chrono::milliseconds(250)}
@@ -1803,7 +1979,7 @@ int close(lua_State* L) {
     inputLatency = {};
     lastInputRoom.reset();
     if (!keep) {
-        if (!guestExit || !steamRooms.canRejoin())
+        if (!guestExit || !canRecover || !steamRooms.canRejoin())
             steamRooms.leave();
         session.reset();
         // The restored Steam session launches from the menu without a new user action
@@ -1817,16 +1993,17 @@ int close(lua_State* L) {
     return 0;
 }
 bool reconnectGuest() {
-    if (!session || session->isHost() || rejoinAt || (session->route() && !steamRooms.active()) ||
+    if (!session || session->isHost() || !session->canReconnect() || rejoinAt ||
+        (session->route() && !steamRooms.active()) ||
         (guestRecovery && session->phase() != lan::Phase::failed) ||
         (session->phase() != lan::Phase::running && session->phase() != lan::Phase::failed &&
          session->phase() != lan::Phase::closed))
         return false;
     guestRecovery = true;
     if (view.gated || launch.requested) {
-        // Release the seat now; reconnect only after MC_PRE_GAME_EXIT has
-        // relinquished the old room and Lua callbacks. Preserve the solo guard.
         session->close();
+        if (view.gated && lockstep() && !view.playingCinematic && session->verifiedTick())
+            return true;
         authorizedExit = true;
         rooms::requestExit(false);
     } else {
@@ -1892,8 +2069,18 @@ int progressState(lua_State* L) {
     }
     return 1;
 }
+const char* resumeModeError(const lan::Archive& saved) {
+    if (!session || saved.mode == sessionMode())
+        return nullptr;
+    return saved.mode == SyncMode::lockstep ? "require_lockstep" : "require_state";
+}
 int resumeSession(lua_State* L) {
     const auto saved = readArchive();
+    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
+        lua.pushBoolean(L, false);
+        lua.pushString(L, error);
+        return 2;
+    }
     if (!saved || !save::supportsFormat(saved->game)) {
         lua.pushBoolean(L, false);
         lua.pushString(L, saved ? "game_format" : "archive");
@@ -1958,10 +2145,15 @@ int savedInfo(lua_State* L) {
     const auto saved = readArchive();
     lua.pushInteger(L, saved ? saved->locations.size() : 0);
     lua.pushInteger(L, saved ? saved->settings.rules.options : 0);
+    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
+        lua.pushString(L, error);
+        return 3;
+    }
     return 2;
 }
 lan::Archive captureArchiveMetadata() {
     lan::Archive archive;
+    archive.mode = sessionMode();
     archive.fingerprint = sessionFingerprint;
     archive.settings = session->settings().metadata();
     archive.settings.progress = readProgress();
@@ -2016,7 +2208,9 @@ void executeMenu(const backend::Call& original) {
 }
 } // namespace
 void beforeExit(bool save) {
-    saves.exitingHost = session && session->isHost() && view.gated;
+    // A failed simulation must neither replace nor discard the last good archive.
+    saves.exitingHost = session && session->isHost() && view.gated &&
+                        !(session->lockstep() && session->phase() == lan::Phase::failed);
     saves.exitingTransient = session && session->settings().rules.transient;
     saves.exitingArchive.reset();
     if (!saves.exitingHost || !save || saves.exitingTransient)
@@ -2032,9 +2226,13 @@ void afterExit(bool save) {
     saves.soloDiskChecksum.reset();
     restoreProgress();
     const bool host = saves.exitingHost;
+    const bool recovering =
+        host && session && session->lockstep() && session->phase() == lan::Phase::waiting;
     saves.exitingHost = false;
     try {
         const auto path = archivePath();
+        if (recovering && (!save || saves.exitingTransient))
+            throw std::runtime_error("Cannot save during lockstep recovery");
         if (host && !save && !saves.exitingTransient)
             SessionStore(path).discard();
         if (host && save && !saves.exitingTransient) {
@@ -2043,6 +2241,12 @@ void afterExit(bool save) {
             saves.exitingArchive->game = save::encode(executableImage);
             if (saves.exitingArchive->game.empty())
                 throw std::runtime_error("Native game save failed");
+            if (recovering) {
+                auto restore = saves.exitingArchive->settings;
+                restore.snapshot = saves.exitingArchive->encodeCheckpoint(sessionFingerprint);
+                if (!session->saveLockstepCheckpoint(std::move(restore)))
+                    throw std::runtime_error("Invalid lockstep recovery checkpoint");
+            }
             saves.pendingArchive.retain(path, std::move(*saves.exitingArchive));
             retryArchive();
         }
@@ -2050,6 +2254,8 @@ void afterExit(bool save) {
         if (logger)
             logger("session_save=FAILED " + std::string(error.what()));
         saves.saveError = saveFailureMessage;
+        if (recovering)
+            session->abort(saveFailureMessage);
     }
     saves.exitingArchive.reset();
     if (!saves.soloState.empty()) {
@@ -2083,7 +2289,8 @@ bool install(std::uintptr_t image, void (*log)(const std::string&), void (*halfU
                                     deleteThis, rewardChallenge,
                                     [](std::uint64_t id) { return steamRooms.ownsLobby(id); }});
 }
-void configureNetwork(unsigned hz) {
+void configureNetwork(unsigned hz, SyncMode mode) {
+    hostMode = mode;
     inputHz = hz;
     inputSchedule = InputSchedule(hz);
 }
@@ -2102,8 +2309,20 @@ bool halfAllowed() {
     return !view.gated || view.playingEnding || view.playingCinematic || view.pendingHalf ||
            (replica() && !rooms::stateReady());
 }
+bool lockstep() {
+    return view.gated && session && session->lockstep();
+}
+void lockstepRoomEntry(const std::function<void()>& enter) {
+    backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::room), enter);
+}
+void lockstepEntityUpdate(std::uint32_t seed, const std::function<void()>& update) {
+    // A hit may emit a different number of particles on each peer.
+    // Never allow those draws to change another actor's movement, even
+    // when the hit and the next actor update occur in the same frame.
+    backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::logic) ^ seed, update);
+}
 bool replica() {
-    return view.gated && session && !session->isHost();
+    return view.gated && session && !session->isHost() && !session->lockstep();
 }
 bool challengeActive() {
     return session && (session->phase() == lan::Phase::running || saves.networkRun) &&
@@ -2300,7 +2519,7 @@ void pollLocalConsole() {
 }
 void beginStage(bool same, int animation, unsigned restart, unsigned cinematic,
                 std::span<const std::string> departureAnimations) {
-    if (!view.gated || !session || !session->isHost() || session->phase() != lan::Phase::running)
+    if (!view.gated || !session || replica() || session->phase() != lan::Phase::running)
         return;
     auto value = backend::stage();
     ++view.floorEpoch;
@@ -2330,7 +2549,8 @@ void beginStage(bool same, int animation, unsigned restart, unsigned cinematic,
         view.pendingHalf = false;
     }
     if (logger)
-        logger("floor_event=SENT epoch=" + std::to_string(view.floorEpoch));
+        logger(std::string(lockstep() ? "floor_event=LOCAL epoch=" : "floor_event=SENT epoch=") +
+               std::to_string(view.floorEpoch));
 }
 void ordinaryFloorDeparture() {
     integrationCallback("_IsaacLanOrdinaryFloorDeparture");
@@ -2351,7 +2571,7 @@ bool beginEnding(unsigned ending, bool completed) {
     return true;
 }
 void beginRewind(std::span<const std::uint8_t> bytes) {
-    if (!view.gated || !session || !session->isHost() || session->phase() != lan::Phase::running)
+    if (!view.gated || !session || replica() || session->phase() != lan::Phase::running)
         return;
     auto value = backend::stage();
     value.epoch = ++view.floorEpoch;
@@ -2359,8 +2579,9 @@ void beginRewind(std::span<const std::uint8_t> bytes) {
     value.rewind.assign(bytes.begin(), bytes.end());
     session->beginStage(value);
     if (logger)
-        logger("hourglass_event=SENT epoch=" + std::to_string(view.floorEpoch) +
-               " bytes=" + std::to_string(bytes.size()));
+        logger(std::string(lockstep() ? "hourglass_event=LOCAL epoch="
+                                      : "hourglass_event=SENT epoch=") +
+               std::to_string(view.floorEpoch) + " bytes=" + std::to_string(bytes.size()));
 }
 bool requestRoom(const lan::RoomRequest& request) {
     // UI Mods request native transitions from a render callback, while their
@@ -2399,10 +2620,6 @@ void roomEntered(int door) {
 void roomLeaving() {
     if (!replica())
         integrationCallback("_IsaacLanRoomLeaving");
-}
-void halfStarted() {
-    if (view.gated)
-        input::finishUpdate();
 }
 namespace {
 bool floorSaveDue() {
@@ -2456,11 +2673,54 @@ void updateCheckpoints() {
             logger("floor_save=FAILED " + std::string(error.what()));
     }
 }
+std::uint64_t lockstepDigest() {
+    if (currentTick % lan::Lockstep::checkPeriod || !rooms::stateReady())
+        return 0;
+    const int top = lua.getTop(state);
+    if (lua.getGlobal(state, "_IsaacLanLockstepDigest") != 6 ||
+        lua.pcall(state, 0, 1, 0, 0, nullptr)) {
+        const auto reason = lua.toString(state, -1, nullptr);
+        std::string error = reason ? reason : "Missing lockstep digest";
+        lua.setTop(state, top);
+        throw std::runtime_error(error);
+    }
+    std::size_t size = 0;
+    const auto data = lua.toString(state, -1, &size);
+    const auto hash = lan::snapshotHash({reinterpret_cast<const std::uint8_t*>(data), size});
+    lua.setTop(state, top);
+    if (!size)
+        throw std::runtime_error("Empty lockstep digest");
+    if (logger)
+        logger("lockstep_check tick=" + std::to_string(currentTick) +
+               " digest=" + std::to_string(hash));
+    return hash;
+}
 } // namespace
-void halfCompleted() {
+void halfStep(const std::function<void()>& update) {
+    if (view.gated)
+        input::finishUpdate();
+    if (lockstep() && (view.pendingHalf || view.playingCinematic))
+        backend::withSimulationRandom(stepSeed(currentTick, RandomPhase::half), update);
+    else
+        update();
+    // Never publish or check a partially completed update.
     if (!view.gated || !view.pendingHalf || view.playingEnding)
         return;
     view.pendingHalf = false;
+    if (lockstep()) {
+        try {
+            session->completed(currentTick, lockstepDigest());
+            if (session->phase() == lan::Phase::running && rooms::stateReady()) {
+                if (session->isHost())
+                    updateCheckpoints();
+                integrationCallback("_IsaacLanViewCommitted");
+            }
+            session->poll();
+        } catch (const std::exception& error) {
+            fail(error.what());
+        }
+        return;
+    }
     if (session)
         session->completed(currentTick);
     if (session && session->isHost() && session->phase() == lan::Phase::running &&
@@ -2502,6 +2762,8 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("chat_send", communicationSend);
     function("chat_receive", communicationReceive);
     function("chat_execute", executeChatCommand);
+    function("lockstep_console", validLockstepConsole);
+    function("lockstep_schedule", scheduleAction);
     function("net_steam", steamAction);
     function("net_steam_list", steamList);
     function("net_host", host);

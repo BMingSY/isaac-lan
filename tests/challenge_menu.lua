@@ -585,6 +585,16 @@ for i = 1, 3 do
     assert(sent[i][1] == "control" and sent[i][2] == tostring(i))
 end
 assert(sent[4][1] == "reconnect" and sent[5][1] == "leave")
+do
+    local guest = { phase = 3, hosting = 0, slot = 1, lockstep = true }
+    local rows = actions.rows(ui, guest, {}, {}, deps)
+    assert(rows[1].label == "重连游戏" and rows[1].enabled)
+    for _, hosting in ipairs({ 0, 1 }) do
+        local waiting = { phase = 9, hosting = hosting, lockstep = true, recovering = hosting == 0 }
+        local options, notice = actions.rows(ui, waiting, {}, {}, deps)
+        assert(notice == "lockstep_wait" and #options == 1 and options[1].label == "离开房间")
+    end
+end
 for _, phase in ipairs({ 1, 7, 9, 3, 4 }) do
     local recovering = { phase = phase, hosting = 0, slot = 1, recovering = true }
     local rows, notice = actions.rows(ui, recovering, {}, {}, deps)
@@ -726,6 +736,51 @@ assert(
     not labels["无法加入：未能核对房主版本"],
     "Retry retained the previous mismatch"
 )
+do
+    status.phase = 4
+    status.modError = {
+        reason = "files",
+        missing = { "GoodTrip", "中文 Mod" },
+        extra = { "Planetarium Chance" },
+        changed = { "EID" },
+    }
+    draw()
+    local title = "与房主的 Mod 不一致"
+    assert(labels[title] and labels["缺少：GoodTrip、中文 Mod"])
+    assert(labels["多余：Planetarium Chance"] and labels["版本或文件不同：EID"])
+    assert(labelPositions[title].x > labelPositions["返回"].x + 140)
+    assert(labelPositions["版本或文件不同：EID"].y < 260)
+    local long = string.rep("测", 51)
+    status.modError.missing = { long, string.rep("A", 22), string.rep("B", 22), "GoodTrip" }
+    draw()
+    assert(labels[title] and labels["1/2"] and labels["缺少：" .. string.rep("测", 26)])
+    assert(not labels["版本或文件不同：EID"])
+    draw(39)
+    assert(labels["2/2"] and labels["版本或文件不同：EID"])
+    draw(37)
+    assert(labels["1/2"])
+    draw(0, true, 286, 213, true)
+    assert(labels["2/2"])
+    status.modError = { reason = "order" }
+    draw()
+    assert(labels["Mod 文件相同，但加载顺序不同"] and not labels[title])
+    assert(
+        labels["请全队重启游戏后重试"] and labels["若仍失败，一起停用可疑 Mod"]
+    )
+    status.modError = { reason = "registration" }
+    draw()
+    assert(
+        labels["Mod 文件相同，但注册的 Mod 不同"]
+            and not labels["Mod 文件相同，但加载顺序不同"]
+    )
+    status.modError = { reason = "unchecked" }
+    draw()
+    assert(labels["无法核对 Mod，请检查文件并重启游戏"])
+    status.phase = 1
+    draw()
+    assert(not labels["无法核对 Mod，请检查文件并重启游戏"])
+    status.modError = nil
+end
 status.phase, status.hosting, status.players = 0, 1, 2
 
 -- An unrestricted challenge keeps ordinary character cycling on both peers.
@@ -737,6 +792,26 @@ local model = dofile(root .. "/src/bridge/presentation/menu_model.lua")(
     _IsaacLanModules["presentation/menu_characters"](),
     _IsaacLanModules["presentation/menu_locale"](true)
 )
+for _, host in ipairs({ 0, 1 }) do
+    local lobby =
+        { phase = phaseValues.lobby, hosting = host, players = 2, slot = 1 - host, lockstep = true }
+    local page = { page = "lan", difficulty = 3, seed = "" }
+    local deps = {
+        character = tostring,
+        command = function(name, value)
+            assert(name == "challenge" and value == "0")
+        end,
+    }
+    local labels = {}
+    for _, row in ipairs(model.rows(page, lobby, { 0 }, {}, deps)) do
+        labels[row.label] = row
+    end
+    assert(not labels["帧同步（同房）"].enabled)
+    if host == 1 then
+        labels["贪婪加强"].action()
+        assert(page.difficulty == 0 and page.page == "lan")
+    end
+end
 do
     local registry = dofile(root .. "/src/bridge/api/menu_settings.lua")(error)
     local value = 1
@@ -811,9 +886,9 @@ do
         end
         error("Missing menu row " .. label)
     end
-    assert(findRow("挑战：雷霆") and findRow("房间规则：无").enabled)
+    assert(findRow("挑战：雷霆") and findRow("状态同步 · 规则：无").enabled)
     list[tostring(localSlot)].roomOptionsLocked = true
-    assert(not findRow("房间规则：无").enabled)
+    assert(not findRow("状态同步 · 规则：无").enabled)
     lobby.hosting, lobby.slot, lobby.challenge = 0, 1, -1
     assert(not findRow("缺少房主所选挑战或版本不兼容").enabled)
 end
@@ -1032,13 +1107,30 @@ _IsaacLanMenuOpen(true)
 draw()
 assert(#renderedMarks == 2 and renderedMarks[1][1] == 0 and renderedMarks[2][1] == 2)
 assert(
-    labels["房间规则：无"] and not labels["[ ] 队友伤害"] and labels["载入上次规则"]
+    labels["状态同步 · 规则：无"]
+        and not labels["[ ] 队友伤害"]
+        and labels["载入上次规则"]
 )
 do
     local count = #commands
     status.savedPlayers = 3
     for _ = 1, 6 do
         draw(40)
+    end
+    for _, reason in ipairs({
+        "请切换到帧同步后续玩",
+        "请切换到状态同步后续玩",
+    }) do
+        status.savedModeError = reason
+        draw()
+        assert(
+            labels["继续上次联机"] and not labels["载入上次规则"] and not labels[reason]
+        )
+        draw(13)
+        assert(labels[reason] and #commands == count)
+        status.savedModeError = nil
+        draw()
+        assert(not labels[reason] and labels["载入上次规则"])
     end
     local warning = "上次联机需要 3 名玩家"
     assert(not labels[warning])
@@ -1083,7 +1175,7 @@ assert(status.roomOptions == 1 and status.ready0 == 0 and status.ready1 == 0)
 assert(labels["[x] 队友伤害"] and labels["已启用 1 项"] and labels["返回"])
 draw(27)
 draw()
-assert(labels["房间规则：友伤"] and labels["继续上次联机"])
+assert(labels["状态同步 · 规则：友伤"] and labels["继续上次联机"])
 draw(13) -- Back restored the rules entry, rather than the character row.
 draw()
 assert(labels["房间规则"])
@@ -1104,7 +1196,7 @@ draw()
 assert(labels["已启用 0 项 · 只读"] and labels["[ ] 队友伤害"])
 draw(27)
 draw()
-assert(labels["房间规则：无"])
+assert(labels["状态同步 · 规则：无"])
 draw(13)
 draw()
 assert(labels["已启用 0 项 · 只读"], "Guest Back did not restore the rules entry")
@@ -1150,7 +1242,7 @@ status.phase, status.hosting, status.slot, status.savedPlayers = 2, 1, 0, 0
 status.roomOptions = 1 | (1 << 2) | (1 << 10)
 _IsaacLanMenuOpen(true)
 draw()
-assert(labels["房间规则：友伤 +2"] and not labels["[x] 队友伤害"])
+assert(labels["状态同步 · 规则：友伤 +2"] and not labels["[x] 队友伤害"])
 for _ = 1, 4 do
     draw(40)
 end
@@ -1186,7 +1278,7 @@ visibleRules()
 assert(labels["7-12 / 12"] and labels["[ ] 规则 11"])
 draw(13) -- Back stays accessible after the final rule.
 draw()
-assert(labels["房间规则：友伤 +3"])
+assert(labels["状态同步 · 规则：友伤 +3"])
 draw(13)
 draw()
 assert(labels["1-6 / 12"], "Reopening rules retained an unrelated scroll offset")
@@ -1205,7 +1297,7 @@ draw()
 assert(labels["[x] 规则 1"] and labels["[x] 队友伤害"])
 draw(0, true, 70, 217, true) -- Fixed Back also works with the mouse.
 draw()
-assert(labels["房间规则：友伤 +4"])
+assert(labels["状态同步 · 规则：友伤 +4"])
 -- A challenge adds a guest status row; Back still selects the actual rules entry.
 status.hosting, status.slot, status.challenge = 0, 1, 1001
 _IsaacLanMenuOpen(true)
@@ -1254,11 +1346,11 @@ for _, host in ipairs({ 0, 1 }) do
     status.hosting, status.slot = host, 1 - host
     _IsaacLanMenuOpen(true)
     draw()
-    local point = assert(labelPositions["房间规则：友伤"])
+    local point = assert(labelPositions["状态同步 · 规则：友伤"])
     draw(0, true, point.x + 5, point.y + 2, true)
     draw(13)
     draw()
-    assert(labels["房间规则：友伤"] and not labels["已启用 1 项 · 只读"])
+    assert(labels["状态同步 · 规则：友伤"] and not labels["已启用 1 项 · 只读"])
     local ui = { page = "lan", difficulty = 0, seed = "" }
     local lockedRows = model.rows(ui, status, { 0 }, _IsaacLan.net_challenges(), {
         character = tostring,
@@ -1268,7 +1360,7 @@ for _, host in ipairs({ 0, 1 }) do
         end,
     })
     for _, row in ipairs(lockedRows) do
-        if row.label == "房间规则：友伤" then
+        if row.label == "状态同步 · 规则：友伤" then
             assert(not row.enabled)
             row.action()
             assert(ui.page == "lan", "Locked room rules opened their editor")
@@ -1277,7 +1369,7 @@ for _, host in ipairs({ 0, 1 }) do
 end
 status.challenge, status.hosting, status.slot = 0, 1, 0
 draw()
-local point = assert(labelPositions["房间规则：友伤"])
+local point = assert(labelPositions["状态同步 · 规则：友伤"])
 draw(0, true, point.x + 5, point.y + 2, true)
 draw()
 assert(labels["已启用 1 项"] and not labels["已启用 1 项 · 只读"])
@@ -1421,7 +1513,7 @@ status.phase, status.hosting, status.slot, status.challenge = 2, 1, 0, 0
 status.roomOptions, status.savedPlayers, status.ready0, status.ready1 = 7, 0, 1, 1
 _IsaacLanMenuOpen(true)
 draw()
-clickLabel("房间规则：友伤 +2")
+clickLabel("状态同步 · 规则：友伤 +2")
 clickLabel("自动传送：关闭 >")
 assert(labels["自动传送"] and labels["已选 0 类"] and labels["1-6 / 9"])
 assert(status.ready0 == 1 and status.ready1 == 1, "Opening the type list cleared readiness")
@@ -1544,7 +1636,7 @@ do
                 and labels["Seed: Random"]
                 and labels["Open Slot"]
         )
-        assert(labels["Rules: None"] and labels["Choosing"] and labels["Ready"])
+        assert(labels["State sync · Rules: None"] and labels["Choosing"] and labels["Ready"])
         for _ = 1, 4 do
             draw(40)
         end
@@ -1563,6 +1655,15 @@ do
         }
         draw()
         assert(labels["Cannot join: Isaac LAN versions differ"] and labels["Host: 2.3 / You: 1.2"])
+        status.compatibilityError = nil
+        status.modError = { reason = "files", missing = { "GoodTrip" }, extra = { "A", "B" } }
+        draw()
+        assert(
+            labels["Mods differ from the host"]
+                and labels["Missing: GoodTrip"]
+                and labels["Extra: A, B"]
+        )
+        status.modError = nil
     else
         assert(labels["局域网联机"] and labels["创建房间"] and not labels["Create Room"])
     end
@@ -1610,7 +1711,9 @@ do
     draw(40)
     draw(13)
     draw()
-    local known, missing = assert(labelPositions["1/4  50ms"]), assert(labelPositions["2/4  --ms"])
+    local known, missing =
+        assert(labelPositions["状态同步  1/4  50ms"]),
+        assert(labelPositions["状态同步  2/4  --ms"])
     assert(known.x == missing.x and known.y < missing.y and labelPositions.Caves)
     local prefix
     for label, at in pairs(labelPositions) do

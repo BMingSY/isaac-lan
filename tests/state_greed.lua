@@ -3,6 +3,7 @@
 local native = assert(_IsaacLan)
 local testInput = assert(_IsaacLanTestInput)
 local host, port = _IsaacLanTest.host, _IsaacLanTest.port
+local lockstep = false
 local difficulty = _IsaacLanTest.route == "greedier" and 3 or 2
 local frame, gate = _IsaacLanFrame, native.net_gate
 local linked, chosen, finished, renders = false, false, false, 0
@@ -17,12 +18,20 @@ local currentStage, won, endedAt, localProgress = 1, false, nil, nil
 local winCallback, exitCallback
 local exitContact
 local endingChestMove = false
+local chestRetryFrames, chestClearFrames = 90, 20
+local chestApproaches = campaign
+    and {
+        { offset = Vector(1, 0), action = ButtonAction.ACTION_LEFT },
+        { offset = Vector(-1, 0), action = ButtonAction.ACTION_RIGHT },
+        { offset = Vector(0, 1), action = ButtonAction.ACTION_UP },
+        { offset = Vector(0, -1), action = ButtonAction.ACTION_DOWN },
+    }
 local function report(text)
     Isaac.DebugString("LAN_NETWORK GREED mode=" .. difficulty .. " " .. text)
 end
 local function passed()
     report(
-        (host and "PASS native Greed gameplay" or "PASS replica Greed gameplay")
+        ((host or lockstep) and "PASS native Greed gameplay" or "PASS replica Greed gameplay")
             .. " snapshots="
             .. snapshots
             .. " renders="
@@ -125,7 +134,10 @@ if campaign then
         assert(not gameOver and not won, "Greed campaign did not win exactly once")
         for stage = 1, 7 do
             assert(visitedFloors[stage], "Greed campaign skipped floor " .. stage)
-            assert(stage == 7 or not host or completedFloors[stage], "Greed campaign skipped waves")
+            assert(
+                stage == 7 or (not host and not lockstep) or completedFloors[stage],
+                "Greed campaign skipped waves"
+            )
         end
         assert(
             bossVariants[0] and (difficulty == 2 or bossVariants[1]),
@@ -133,6 +145,7 @@ if campaign then
         )
         assert(
             host
+                or lockstep
                 or floorEvents >= 6
                     and snapshots > 60
                     and splitSnapshots > 20
@@ -165,6 +178,7 @@ function _IsaacLanFrame()
     local status = frame()
     assert(status.phase ~= 4 and status.phase ~= 9, status.error)
     if status.phase == 2 and not chosen then
+        lockstep = status.lockstep
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
@@ -240,8 +254,10 @@ local function advance(t)
         assert(wave == 0 and level:GetStage() == currentStage)
         main, shop =
             level:GetStartingRoomIndex(), assert(find(RoomType.ROOM_SHOP), "Missing Greed shop")
-        move(0, shop)
-        move(1, main)
+        if not lockstep then
+            move(0, shop)
+            move(1, main)
+        end
         actor(1, function()
             local room = game:GetRoom()
             for index = 0, room:GetGridSize() - 1 do
@@ -256,11 +272,20 @@ local function advance(t)
         press(t)
         mark(currentStage == 1 and "first-wave" or "waves", t)
     elseif step == "first-wave" and wave >= 1 and enemies(1, false) > 0 then
-        assert(
-            native.rooms_positions()["0"].index ~= native.rooms_positions()["1"].index,
-            "Ordinary Greed wave forced team gathering"
-        )
-        report("CHECK native guest button spawned enemies with host in shop")
+        local positions = native.rooms_positions()
+        if lockstep then
+            assert(
+                positions["0"].index == main and positions["1"].index == main,
+                "Greed wave split the team"
+            )
+            report("CHECK native guest button spawned enemies with both players")
+        else
+            assert(
+                positions["0"].index ~= positions["1"].index,
+                "Ordinary Greed wave forced team gathering"
+            )
+            report("CHECK native guest button spawned enemies with host in shop")
+        end
         press(t)
         stopWave = wave
         mark("stop", t)
@@ -538,6 +563,11 @@ local function advance(t)
             mark("ending-chest", t)
         end
     elseif step == "ending-chest" then
+        -- The gold statue can block one side of the chest and deflect a
+        -- walking player. Retry from another side with the same real input.
+        local elapsed = t - stepAt
+        local approach =
+            chestApproaches[math.floor(elapsed / chestRetryFrames) % #chestApproaches + 1]
         local chestPosition
         actor(1, function(p)
             for _, e in ipairs(Isaac.GetRoomEntities()) do
@@ -549,10 +579,10 @@ local function advance(t)
                     -- Clear both actors, then let normal guest movement enter
                     -- the solid chest instead of repeatedly teleporting into it.
                     chestPosition = e.Position
-                    local away = (t - stepAt) % 90 < 20
-                    endingChestMove = not away
+                    local away = elapsed % chestRetryFrames < chestClearFrames
+                    endingChestMove = not away and approach.action
                     if away and p:IsExtraAnimationFinished() then
-                        p.Position, p.Velocity = e.Position + Vector(60, 0), Vector.Zero
+                        p.Position, p.Velocity = e.Position + approach.offset * 60, Vector.Zero
                     end
                     return
                 end
@@ -560,7 +590,7 @@ local function advance(t)
         end)
         if chestPosition then
             actor(0, function(p)
-                p.Position, p.Velocity = chestPosition + Vector(-80, 0), Vector.Zero
+                p.Position, p.Velocity = chestPosition - approach.offset * 80, Vector.Zero
             end)
         end
     elseif step == "done" and t - stepAt >= 90 then
@@ -575,7 +605,7 @@ end
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
     return gate(function()
         if not host and endingChestMove then
-            return testInput.buttons(1 << ButtonAction.ACTION_LEFT)
+            return testInput.buttons(1 << endingChestMove)
         end
         return capture()
     end, function(t, n, b)
@@ -590,7 +620,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         local bytes, offset = string.unpack(">s4", packet)
         local metadata = _IsaacLanState.decode(packet:sub(offset))
         local phase = metadata[1]
-        endingChestMove = metadata[2] == true
+        endingChestMove = metadata[2]
         if restore(bytes, t, ack, betweenUpdates, stable) == false then
             return false
         end

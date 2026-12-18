@@ -516,6 +516,32 @@ void guestNetworkRecovery() {
     require(!guest.recovering() && !guest.canRejoin() && !guest.active(),
             "Restored lobby membership bypassed revoked seat admission");
 }
+void lockstepLobby() {
+    platform = {};
+    Rooms rooms(
+        makeApi(),
+        [](Api&, Id, Logger) -> std::shared_ptr<Transport> { return std::make_shared<Route>(); },
+        [] { return platform.now; });
+    auto poll = [&](bool lobby) { rooms.poll({"version", "fingerprint"}, lobby, {}, nullptr); };
+    platform.ready = true;
+    poll(true);
+    require(rooms.create(isaac::SyncMode::lockstep), "Could not create Steam lockstep lobby");
+    poll(true);
+    require(platform.data[roomId]["il_sync"] == "lockstep", "Missing Steam synchronization mode");
+    const std::array seats{accountIdentity(friendId)};
+    rooms.poll({"version", "fingerprint"}, false, seats, nullptr);
+    require(platform.data[roomId]["il_open"] == "rejoin," + seats[0] + ",",
+            "Lockstep did not reserve the original seats");
+    poll(true);
+    rooms.leave();
+    platform.owner = friendId;
+    platform.data[roomId]["il_host"] = std::to_string(friendId);
+    platform.list = {roomId};
+    require(rooms.browse(), "Could not browse lockstep rooms");
+    poll(true);
+    require(rooms.rooms().size() == 1 && rooms.rooms().front().lockstep,
+            "Wrong Steam listing mode");
+}
 void browserRefresh() {
     using namespace std::chrono_literals;
     platform = {};
@@ -620,6 +646,7 @@ int main(int argc, char** argv) {
                     {{"rooms", contracts},
                      {"overlay-rejoin", overlayRejoin},
                      {"guest-network-recovery", guestNetworkRecovery},
+                     {"lockstep-lobby", lockstepLobby},
                      {"browser-refresh", browserRefresh},
                      {"browser-latency", browserLatency}});
 }

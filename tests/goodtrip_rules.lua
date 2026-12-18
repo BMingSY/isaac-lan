@@ -303,4 +303,86 @@ assert(
         and host.positions["1"].index == 72,
     "Secret route or completion wrong"
 )
-print("PASS GoodTrip authority conditions, curse cost, death, maze and secret route")
+-- Give the second simulation its own actor and game state. A delayed guest
+-- must pay the same curse-room price once, despite a duplicated request.
+resetRooms()
+host.lockstep, guest.lockstep = true, true
+host.epoch, guest.epoch = host.epoch + 1, host.epoch + 1
+authority.observe()
+local replica = host.bridge.copy(actor)
+guest.actors = { runtime.actors[1], replica }
+guest.env.Game, guest.env.EntityRef = host.env.Game, host.env.EntityRef
+guest.env.Isaac.GetRoomEntities = host.env.Isaac.GetRoomEntities
+guest.env.LevelCurse, guest.env.DamageFlag = host.env.LevelCurse, host.env.DamageFlag
+for name, values in pairs(enums) do
+    guest.env[name] = values
+end
+lan:Close()
+local mirror =
+    assert(loadfile(root .. "/src/bridge/compat/mods/goodtrip/authority.lua", "t", guest.env))()
+mirror.install(guest.api)
+host.bridge.reset("new_run")
+guest.bridge.reset("new_run")
+host.bridge.commit()
+guest.bridge.commit()
+local action = mirror.integration:Action("travel")
+assert(not action:IsAvailable(), "Action advertised before both handlers were ready")
+for _ = 1, 3 do
+    host.bridge.actions.poll()
+    guest.bridge.actions.poll()
+end
+assert(action:IsAvailable())
+rooms[84].Data.Type = 10
+local frameActions = dofile(root .. "/src/bridge/runtime/frame_actions.lua")
+local chat = {
+    step = function() end,
+    busy = function()
+        return false
+    end,
+    schedule = function() end,
+}
+local packet, results = nil, 0
+local function step()
+    local current = packet
+    packet = nil
+    for _, peer in ipairs({ host, guest }) do
+        peer.tick = peer.tick + 1
+        frameActions(peer.bridge.info(), current, peer.bridge.actions, chat, function(bytes)
+            assert(peer == host and not packet)
+            packet = bytes
+            return true
+        end)
+        peer.bridge.commit()
+    end
+end
+local travelRequest = action:Request({ index = 71, dimension = 0 }, {
+    onResult = function(value)
+        assert(value.status == "applied")
+        results = results + 1
+    end,
+})
+assert(travelRequest.status == "pending")
+host.inbox[#host.inbox + 1] = { sender = 1, bytes = guest.sent[#guest.sent].bytes }
+step()
+assert(packet and not host.queuedMove and not guest.queuedMove, "Moved before the confirmed frame")
+step()
+for _, peer in ipairs({ host, guest }) do
+    assert(peer.queuedMove.index == 71 and peer.queuedMove.owner == 1)
+    assert(peer.actors[2].damage == 1 and peer.actors[2].hp == 5)
+end
+guest.now = guest.now + 4000
+step()
+assert(host.queuedMove and guest.queuedMove, "Wall clock cancelled a shared move")
+for _, peer in ipairs({ host, guest }) do
+    peer.positions["0"].index, peer.positions["1"].index = 71, 71
+end
+step()
+step()
+assert(results == 1 and not packet and not host.queuedMove and not guest.queuedMove)
+assert(actor.damage == 1 and replica.damage == 1)
+assert(guest.api:SetActionEnabled(mirror.id, "travel", false))
+for _ = 1, 3 do
+    step()
+end
+assert(not authority.integration:Action("travel"):IsAvailable() and not action:IsAvailable())
+print("PASS GoodTrip conditions, curse cost, death, maze, secret route and paired lockstep")

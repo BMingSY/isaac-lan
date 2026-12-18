@@ -142,6 +142,7 @@ const Bindings bindings{
             .child = repentance::layout::entity::child,
             .flagsHigh = repentance::layout::entity::flagsHigh,
             .index = repentance::layout::entity::index,
+            .initSeed = repentance::layout::entity::initSeed,
             .interpolated = repentance::layout::entity::interpolated,
             .parent = repentance::layout::entity::parent,
             .positionX = repentance::layout::entity::positionX,

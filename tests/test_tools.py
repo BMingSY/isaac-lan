@@ -537,8 +537,8 @@ class PackagingTests(unittest.TestCase):
                 )
 
     def test_workshop_legacy_paths_are_limited_to_the_loaders_that_use_them(self):
-        for build, marker in ((self.build, "1.9.7.19.J510"), (self.vanilla, "1.7.9b.J835")):
-            snapshot = build / "game-profile.json"
+        for build_dir, marker in ((self.build, "1.9.7.19.J510"), (self.vanilla, "1.7.9b.J835")):
+            snapshot = build_dir / "game-profile.json"
             profile = json.loads(snapshot.read_text())
             profile["game_build"] = marker
             snapshot.write_text(json.dumps(profile))
@@ -550,8 +550,8 @@ class PackagingTests(unittest.TestCase):
             for name in ("manifest.txt", "isaac_lan_probe.dll"):
                 self.assertEqual((root / edition / name).read_bytes(), (legacy / name).read_bytes())
             self.assertFalse((legacy / "manifest-v2.txt").exists())
-        for build, marker in ((self.build, "1.9.7.20.J999"), (self.vanilla, "1.7.9b.J998")):
-            snapshot = build / "game-profile.json"
+        for build_dir, marker in ((self.build, "1.9.7.20.J999"), (self.vanilla, "1.7.9b.J998")):
+            snapshot = build_dir / "game-profile.json"
             profile = json.loads(snapshot.read_text())
             profile["game_build"] = marker
             snapshot.write_text(json.dumps(profile))

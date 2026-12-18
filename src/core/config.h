@@ -1,4 +1,5 @@
 #pragma once
+#include "core/sync_mode.h"
 #include "core/log_record.h"
 #include "core/chat.h"
 #include <algorithm>
@@ -9,6 +10,7 @@
 
 namespace isaac::configuration {
 struct Settings {
+    SyncMode syncMode = SyncMode::state;
     unsigned inputHz = 60;
     unsigned otherPlayersOpacity = 100;
     bool movementPrediction = true;
@@ -28,6 +30,8 @@ struct Parsed {
 inline constexpr std::string_view defaults =
     "; Isaac LAN：修改后重启游戏生效。\n"
     "[network]\n"
+    "; 建房同步模式：state 状态同步，lockstep 同房帧同步。\n"
+    "sync_mode = state\n"
     "; 客机输入发送频率：30 / 60，默认 60；各端可以不同。\n"
     "; 30 减少输入流量，但可能多等一个渲染帧；主机模拟和本机显示频率不变。\n"
     "input_hz = 60\n\n"
@@ -102,7 +106,12 @@ inline Parsed parse(std::string_view source) {
             continue;
         }
         seen.push_back(key);
-        if (key == "network.input_hz") {
+        if (key == "network.sync_mode") {
+            if (value == "lockstep")
+                result.settings.syncMode = SyncMode::lockstep;
+            else if (value != "state")
+                warn("invalid_value=" + key);
+        } else if (key == "network.input_hz") {
             if (value == "30" || value == "60")
                 result.settings.inputHz = value == "30" ? 30 : 60;
             else

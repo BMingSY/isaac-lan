@@ -17,7 +17,7 @@ local function roomMap(level, dimension)
 end
 function authority.observe()
     local info = bridge.info()
-    if info.authority ~= 1 or info.ready ~= 1 then
+    if (info.authority ~= 1 and info.lockstep ~= 1) or info.ready ~= 1 then
         return
     end
     if epoch ~= info.worldEpoch then
@@ -112,6 +112,7 @@ function authority.install(api)
     local travel = lan:Action("travel", {
         version = 1,
         cooldownTicks = 45,
+        lockstep = true,
         validate = function(payload)
             return type(payload) == "table"
                 and math.type(payload.index) == "integer"

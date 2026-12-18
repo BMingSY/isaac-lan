@@ -5,6 +5,10 @@ return function(deps)
     local native, rooms, shapes = deps.native, deps.enums.room, deps.enums.shape
     local mapWidth, arrivalTimeout, listingColumns = 13, 3000, 4
     local pending = {}
+    local arrivalTicks = 90 -- Three seconds of 30 Hz simulation.
+    local function simulating(info)
+        return info.authority == 1 or info.lockstep == 1
+    end
     local service = {}
     local definitions = deps.roomDefinitions
     local names, aliases = {}, {}
@@ -172,7 +176,7 @@ return function(deps)
     end
     local function cancel(slot, task)
         local info = native.api_info()
-        if info.authority == 1 and info.runId == task.run and info.worldEpoch == task.epoch then
+        if simulating(info) and info.runId == task.run and info.worldEpoch == task.epoch then
             native.api_cancel_move(slot, task.destination.index, task.destination.dimension)
         end
         pending[slot] = nil
@@ -198,7 +202,7 @@ return function(deps)
             return service.help()
         end
         local info = native.api_info()
-        if info.authority ~= 1 or info.ready ~= 1 or not connected(info, slot) then
+        if not simulating(info) or info.ready ~= 1 or not connected(info, slot) then
             return "传送未执行：游戏尚未就绪"
         end
         if pending[slot] then
@@ -280,7 +284,7 @@ return function(deps)
         pending[slot] = {
             run = info.runId,
             epoch = info.worldEpoch,
-            started = info.nowMs,
+            started = info.lockstep == 1 and info.tick or info.nowMs,
             source = source,
             destination = destination,
             targetSlot = selection.kind == "player" and selection.slot or nil,
@@ -310,9 +314,15 @@ return function(deps)
                 or "已到达目标房间，但没有可站立位置"
         elseif not sameRoom(position, task.source) then
             return "传送已取消：所在房间已变化"
-        elseif info.nowMs - task.started >= arrivalTimeout then
+        elseif
+            (info.lockstep == 1 and info.tick - task.started >= arrivalTicks)
+            or (info.lockstep ~= 1 and info.nowMs - task.started >= arrivalTimeout)
+        then
             return "传送未完成，请重试"
         end
+    end
+    function service.busy()
+        return next(pending) ~= nil
     end
     function service.step()
         if not next(pending) then
@@ -321,7 +331,7 @@ return function(deps)
         local info = native.api_info()
         for slot, task in pairs(pending) do
             local message
-            if info.authority ~= 1 or info.runId ~= task.run or info.worldEpoch ~= task.epoch then
+            if not simulating(info) or info.runId ~= task.run or info.worldEpoch ~= task.epoch then
                 pending[slot] = nil
                 message = "传送已取消：局次或楼层已变化"
             elseif info.ready ~= 1 or not connected(info, slot) then
@@ -337,7 +347,7 @@ return function(deps)
                     cancel(slot, task)
                 end
             end
-            if message then
+            if message and info.authority == 1 then
                 deps.output(message, { owner = slot })
             end
         end

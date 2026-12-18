@@ -40,6 +40,18 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 游戏文件、存档、测试产物与构建目录不提交。加载器在扩展初始化后恢复游戏入口，游戏对象和 Lua 在主线程处理，网络收发由独立线程负责。原生改动须核对调用约定、布局、签名和所有权，见[分层约定](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md)。
 
+### 同房帧同步
+
+两个游戏后端的常规构建都支持状态同步和[同房帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。标准安装包同时包含两种模式。自动化场景由房主通过 `--lockstep` 选择帧同步，客机保留默认配置。
+
+离线用例 `net.lockstep` 检查模式协商、输入顺序、不同往返延迟下的队列上限和单端分歧隔离，`net.lockstep-recovery` 检查缺帧处理、三人局持续推进、身份和 Mod 校验、原席追帧及共同读档，`bridge.lockstep-digest` 检查摘要字段、实体顺序和弹幕随机序列隔离。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后先保留客机模拟重连，再让客机回到菜单重新加入。核对两端帧摘要、重新接管时间、席位、楼层、金币、钥匙和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。`--stall-link` 则只中断 1.5 秒，验证连接仍在时自动追帧。使用 `--replay-mismatch` 在重新加入后的第 30 帧改动客机金币，检查房主清房后共同读档，恢复后核对两端的资源和摘要。
+
+使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、队友回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。
+
+长局检查可追加 `--soak-frames 36000 --latency-ms 75 --drop-link --heap-check --record`。第二次重连后，两端持续移动和射击，每 450 帧轮换发起换房并检查到达位置。`LOCKSTEP_INPUT` 记录转向输入从本地采样到同编号逻辑帧开始执行的等待时间，不含屏幕显示延迟。用多个 `--mod` 指定两端共用的 Mod 目录。另加 `--check-common-mods` 时，需要同时提供 EID、Mod Config Menu 和 Planetarium Chance，检查每次开局和读档后的本地玩家视角与 Mod 初始化。
+
+[六结局](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_endings.py)、[专项路线](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py)及 [Boss 分组](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bosses.py)可加 `--lockstep`。六结局使用 `--first-floor`，专项选择 `greed`、`greedier`、`knife` 和 `hornfel`。两端分别检查原生玩法，同房场景检查全队同行；每次开局或重连都核对同步模式、逻辑帧号和摘要。用 [check_boss_coverage.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_boss_coverage.py) 分游戏版本汇总同一同步模式的报告。
+
 ## 离线测试
 
 需要 Python 3.10+、CMake、C++ 编译器和 **Lua 5.3**；Lua 版本不符时检查失败。Linux 原生编解码对照另需 Lua 5.3 开发库（Ubuntu 的 `liblua5.3-dev`；非标准安装可设置 CMake 的 `LUA_INCLUDE_DIR`／`LUA_LIBRARY`）。安装 Python 依赖，并将 [StyLua 2.0.2](https://github.com/JohnnyMorganz/StyLua/releases/tag/v2.0.2) 放入 `PATH`：
@@ -299,6 +311,15 @@ python tools/engine_test.py run special-routes -- \
 `attack-response` 测量普通泪弹、硫磺火、妈刀、科技 X、三眼、20/20、四眼蜘蛛、豆浆与圣剑的按键至朝向、初次泪弹、蓄力和松键显示时间，核对预测弹接管及真实实体归属；三眼、20/20、四眼蜘蛛在首次开火前开始持续走射，必须观察到移动中的多发预览；`attack-mirror` 在水层镜面房间复用普通泪弹检查。使用 `--latency-ms 40 --performance --record-client --heap-check`，中继每方向延迟 40 ms，合计约 80 ms RTT。可与 `motion`、`mirror-camera`、`attached-motion` 在同一对进程运行；画面需对照镜像位置与接管前后弹幕。离线检查为 `presentation.attack-prediction`、`presentation.attacks` 及 Windows `native.pause-menu`，覆盖冷却、重复确认、缺失早期发射与抖动后的匹配、固定多发、取消、换武器、超时、视图清理和输入作用域恢复。
 
 `tear-trajectory` 用正常射击输入覆盖静止、横向往返、0.6／1.6 弹速、尿一／妈妈的高跟鞋改变射程及快速点射。每组停止射击后等待确认完成，要求产生的预览全部接管，并分别核对超时、碰墙和落地计数。与 `attack-mirror` 复用进程检查镜面；沿用每方向 40 ms 的中继。离线 `presentation.tear-motion` 对照 [tear_motion.csv](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/tear_motion.csv) 中的原生轨迹，验证弹速、惯性和纵向运动；`presentation.attack-prediction` 对照原生小数冷却的发射时刻。
+
+[带宽测量](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 在一组隔离进程内依次测量静止、移动射击和约 96 枚移动弹幕下的移动射击。每次启动选择一个模式。用相同的游戏后端、人数、延迟和负载对照，分别指定新的输出目录。追加 `--extra-client` 可增加客机。每个 `--step` 依次指定场景（`idle`、`action` 或 `stress`）、按 30 Hz 计算的模拟秒数、房主上行上限和全体客机合计上行上限。单位为十进制 kbps，0 表示不限速。默认进入游戏后开始限速，传入 `--limit-from-start` 可从连接时就采用首段限速。最后一个阶段结束后解除限制并保存退出。状态同步可用 `--client-input-hz 30` 测量低频输入，默认值为 60。
+
+```sh
+python3 tools/run_bandwidth.py --host "$HOST" --client "$CLIENT" --build "$BUILD" --port "$PORT" --output "$STATE_OUTPUT" --latency-ms 40 --step action 20 0 0 --step stress 20 0 0 --step stress 20 256 128
+python3 tools/run_bandwidth.py --host "$HOST" --client "$CLIENT" --build "$BUILD" --port "$PORT" --output "$LOCKSTEP_OUTPUT" --latency-ms 40 --lockstep --step action 20 0 0 --step stress 20 0 0 --step stress 20 256 128
+```
+
+`report.json` 分阶段列出[限速前流量](https://github.com/BMingSY/isaac-lan/blob/main/docs/diagnostics-and-resource-testing.md#带宽测量)和各端的逻辑帧推进速度、实际更新次数、跳过帧数、最长更新间隔、Ping 和弹幕数量。流量统计跳过开头两秒和结尾半秒，仅取完整秒。状态同步可能跳过中间视图，判断限速是否足够时需核对客机实际更新次数及停顿。报告通过仅代表场景和证据完整，不能代替流畅度判定。
 
 `weak-network` 用正常客机输入核对八次主动道具使用不丢失、不重复，以及状态／库存恢复和停止后的预测收敛。固定战斗阶段保留两个 Horf 和两个 Attack Fly 的原生 AI 与弹幕，客机必须取得足够的战斗状态样本；结束后清理夹具实体和弹幕。使用 `--latency-ms 45 --relay-control tests/fixtures/udp_weak_network.json --case weak-network --case motion` 在同一对进程检查碰墙／松键。[UDP 中继](https://github.com/BMingSY/isaac-lan/blob/main/tools/datagram_relay.py)实际丢弃完整报文、复制报文并按抖动后的时间重排；停传窗口表示突发丢包，排队超过 500 ms 或容量上限也会丢弃。[配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)包含基础 RTT 90 ms、每方向 ±20 ms 抖动、双向限速、5% 丢包和 2% 重复。现场 Ping 还包含调度开销；无损对照移除丢包、抖动与限速。离线 `net.udp-loss` 通过真实套接字覆盖缺片、重排、重复、可靠按键计数、压缩基线恢复和换层。`net.udp-large-recovery` 使用约 88 KiB 的变化区，在 180 tick 测量窗口后另行停传 30 tick，确认视图已滞后，再恢复中继并要求 8 秒内收到停传之后的新状态；测量窗口中的吞吐与已收到视图间隔仍单独检查，恢复期间继续丢包／复制并逐字节核对内容。它不将低频恢复判定为可游玩的刷新率。
 

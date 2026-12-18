@@ -12,6 +12,12 @@
 
 Lua ABI 为 5.3，符号加载复用 [lua_api.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/lua_api.h)。该游戏导入表没有 `SteamAPI_RestartAppIfNecessary`；隔离启动不能把该导入的存在当成必要条件。资料隔离仍须在游戏入口前完成，不能在 Lua 初始化后才更改存档位置。
 
+## 帧同步的随机序列
+
+[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的新开局、读档、原生逻辑更新、半帧更新、过场、进房初始化及非玩家实体更新期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x7ffe10` 起的 624 个 32 位字）和游标（RVA `0x7c5304` 的 32 位字），调用原生初始化函数（RVA `0x2c3d50`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
+
+[房间后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在帧同步中从当前房间的实体列表收集非玩家实体的原生更新入口（虚表偏移 `0xc`），按入口去重。调用时重新检查实体类型，仅从非玩家实体借读 `InitSeed`（偏移 `0x344`，32 位），交给会话层派生本次更新的种子。原生更新执行一次，返回时恢复外层随机序列。即使共享同一入口，玩家更新也保留原逻辑帧的随机序列。后端不接管实体或列表的所有权。安装失败时中止会话，下一局开始前移除动态 Hook。
+
 ## 主菜单入口
 
 [前端绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/frontend.cpp)与忏悔＋共用[前端装配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/frontend.cpp)和[菜单边界](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/menu_context.h)。选定存档后，第三项“联机模式”位于“继续游戏”和“挑战”之间，支持上下选择、确认和鼠标点击。确认后直接进入局域网联机，退出局域网页面即回到主菜单。
@@ -304,6 +310,8 @@ StatHUD／HistoryHUD 玩家查询入口为 `0x508370/0x508000`，以 ECX 接收�
 | Home 换层 | `0x2d0aa0`，`thiscall void(Game*, bool same, int animation, Player*)`，清栈 12 字节；回退选中 Home 后传入 false、6、null |
 
 两个原生缓冲区从 `Game+0x243648` 开始，步长 `0x20298`；选择编号为 `Game+0x283b78`。缓冲区有效位为 `+0`，GameState 为 `+4`，门、帧和计数数组分别为 `+0x1fad0/+0x1fad4/+0x1fad8`。只复制 496 个计数，既有网络载荷的剩余 27 项补零；接收非零尾项在原生写入前失败。恢复使第一缓冲区有效、第二缓冲区无效并选择第一项，不复制原生容器或代管析构。使用者的两个沙漏计数字段为 `Player+0x1cc8/+0x1ccc`，由原生恢复继续处理各主动槽与库存副作用。
+
+状态同步按座位保存回退点。同房帧同步下，每端只保留一份全队检查点，发起者的座位仍用于选择原生使用者。联机控制台换层前保存全队回退点并释放房间作用域，由原版在完整队伍上切换楼层，帧末重新接管房间。检查点只在本机持有，重建会话时清空。
 
 主机先恢复完整名单和使用者的来源房上下文，再恢复 GameState 并调用原生选路。Home 只发布换层事务；其他结果记录 RoomTransition 的实际索引、方向、动画和维度，客机调用下层入口回放，不再按本机视角选路。只有原生动画 12 恢复检查点中的玩家位置，其他动画或原生提前返回保持实际落点。在贪婪和贪婪＋首访起始房使用沙漏时，忏悔执行普通回退，双方恢复检查点保存的房间、库存与血量。Home 目的地也由游戏自行选择。忏悔回放结束后直接交还游戏，转场尾部字段仅由忏悔＋后端维护。
 

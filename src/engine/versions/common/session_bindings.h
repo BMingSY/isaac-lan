@@ -32,6 +32,7 @@ bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby o
 void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept;
 struct Bindings {
     std::uint32_t manager, game;
+    std::uint32_t randomWords, randomCursor, seedRandom;
     Entries entry;
     Manager managerLayout;
     Game gameLayout;

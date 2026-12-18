@@ -285,6 +285,7 @@ function _IsaacLanMenuRender(
         ui.page, ui.selection, ui.listScroll = "lan", 1, nil
     end
     if phase ~= ui.lastPhase then
+        ui.modErrorPage = nil
         if phase == Phase.running and ui.lastPhase == Phase.lobby then
             visible = false
         end
@@ -303,7 +304,7 @@ function _IsaacLanMenuRender(
         end
         _IsaacLan.menu_text_end()
     end
-    if status.recovering then
+    if status.recovering or (status.lockstep and phase == Phase.waiting) then
         visible = true
         ui.page = "lan"
     end
@@ -345,7 +346,9 @@ function _IsaacLanMenuRender(
         if status.steamInviteInGame then
             banner = message("收到 Steam 邀请，返回主菜单后可加入")
         elseif phase == Phase.waiting then
-            banner = message("正在重连…")
+            banner = message(status.lockstep and "等待房主恢复进度…" or "正在重连…")
+        elseif status.replaying then
+            banner = message(phase == Phase.running and "正在追帧…" or "正在重连…")
         elseif status.prepared and (status.pause or 0) > 0 then
             banner =
                 message("P%d 暂停了游戏，由发起者恢复", (status.pauseOwner or 0) + 1)
@@ -451,6 +454,13 @@ function _IsaacLanMenuRender(
         )
     elseif notice == "returning" then
         centered(message("队友结算中"), 110, 100, 12)
+    elseif notice == "lockstep_wait" then
+        centered(
+            message(host and "正在恢复进度…" or "等待房主恢复进度…"),
+            110,
+            100,
+            12
+        )
     elseif notice == "waiting" then
         centered(message("正在连接..."), 110, 100, 12)
     end
@@ -560,8 +570,9 @@ function _IsaacLanMenuRender(
         end
         local color = item.color or (item.enabled and ink or faded)
         if item.roomSummary then
-            local summaryWidth = smallTextWidth(item.roomSummary)
-            text(item.roomSummary, labelX + maxWidth - summaryWidth, y, 10, color)
+            -- Keep enough space for the room name even in longer translations.
+            local summaryWidth = math.min(smallTextWidth(item.roomSummary), maxWidth * 0.6)
+            text(item.roomSummary, labelX + maxWidth - summaryWidth, y, 10, color, summaryWidth)
             local name = utf8.len(item.roomName) and item.roomName or "?"
             text(fitText(name, maxWidth - summaryWidth - 5, smallTextWidth), labelX, y, 10, color)
         else
@@ -727,7 +738,44 @@ function _IsaacLanMenuRender(
             10
         )
     end
-    if compatibilityLines then
+    if
+        phase == Phase.failed
+        and status.modError
+        and not modes
+        and (not status.saveError or status.saveError == "")
+        and ui.errorText == ""
+    then
+        -- A failed connection has no character cards. Keep the list clear
+        -- of the paper and the connection fields, including on Steam retries.
+        local x, width, perPage = 224, 236, 6
+        local title, lines = model.modError(
+            status.modError,
+            width,
+            smallTextWidth,
+            _IsaacLanModules["presentation/chat_layout"].wrap
+        )
+        text(title, x, 75, 12, red, width)
+        local pages = math.max(1, math.ceil(#lines / perPage))
+        local page = math.min(ui.modErrorPage or 1, pages)
+        if pages > 1 then
+            if not ui.editing then
+                if key == Key.left or (clicked and hit(x - 4, 209, 21, 16)) then
+                    page = page - 1
+                elseif key == Key.right or (clicked and hit(x + 56, 209, 21, 16)) then
+                    page = page + 1
+                end
+            end
+            ui.modErrorPage = (page - 1) % pages + 1
+            page = ui.modErrorPage
+            text("<", x, 211, 10, ink)
+            centered(page .. "/" .. pages, x + 36, 211, 10, ink, 40)
+            text(">", x + 61, 211, 10, ink)
+        end
+        local first = (page - 1) * perPage + 1
+        for i = first, math.min(#lines, first + perPage - 1) do
+            text(lines[i], x, 102 + (i - first) * 17, 10, red, width)
+        end
+    elseif compatibilityLines then
         for i, line in ipairs(compatibilityLines) do
             centered(line, 240, 212 + i * 12, 10, red, 430)
         end

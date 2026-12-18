@@ -47,6 +47,7 @@ end)
 ```lua
 local coin = lan:Action("coin", {
     cooldownTicks = 30,
+    lockstep = true,
     execute = function(context)
         context.player:AddCoins(1)
         return {status = "applied", code = "coin_added",
@@ -63,7 +64,7 @@ local request = coin:Request(nil, {
 })
 ```
 
-单机直接调用 `execute`；LAN 中只由主机在该参与者的房间内执行，并按请求 ID 去重。`context.player` 是本次选中的身体，主机重新核对所属参与者，不相信载荷中的玩家编号。界面用 `coin:IsAvailable()` 判断主机能力；结果回调在成功或拒绝时都只执行一次，可能在 `Request` 返回前同步发生。
+单机直接调用 `execute`。状态同步由主机执行。帧同步需要显式设置 `lockstep = true`，所有玩家注册相同动作，由主机按请求 ID 去重，各端在同一帧执行。`context.player` 是本次选中的身体，主机重新核对所属参与者，不相信载荷中的玩家编号。界面用 `coin:IsAvailable()` 判断主机能力；结果回调在成功或拒绝时都只执行一次，可能在 `Request` 返回前同步发生。
 
 带参数时提供 `validate(payload)`；默认仅接受 `nil`。主机必须在 `execute` 中检查当前玩法条件，载荷只表达意图。异步 LAN 操作使用 `context:Wait(...)` 或 `context:MoveTo(...)`，并提供 `solo(context, payload)` 调用自己的单机逻辑，详见[动作参考](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#动作与完成结果)。
 
@@ -79,7 +80,7 @@ python tools/export_mod_example.py /tmp/isaac_lan_api_example
 
 ## 安装范围
 
-纯本机 UI 只需使用者安装；Stats+ 与 EID 不要求主机安装对应 UI。GoodTrip 的主机动作由 LAN 内置提供，地图 UI 仍可仅由使用者安装。新增物品、角色、实体、房间或资源，仍需各端安装相同内容。
+帧同步要求各端启用的 Mod 及其加载顺序相同。状态同步下纯本机 UI 只需使用者安装。Stats+ 与 EID 不要求主机安装对应 UI。GoodTrip 的主机动作由 LAN 内置提供，地图 UI 仍可仅由使用者安装。新增物品、角色、实体、房间或资源，仍需各端安装相同内容。
 
 需要同步私有数据时，房主和需要读取的客机安装同一状态声明。适配包可以从上游保存管理器或角色的 `GetData()` 中选取整组字段，房主采集，客机替换本机镜像。同一组可覆盖使用这些数据的多个道具。源码、配置和资源仍由各端自行安装。当前内置兼容范围见[Mod 兼容清单](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-compatibility.md)。
 

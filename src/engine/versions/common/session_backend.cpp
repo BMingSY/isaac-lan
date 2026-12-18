@@ -224,6 +224,26 @@ bool install(std::uintptr_t base, const Callbacks& handlers) {
     installed = true;
     return true;
 }
+void withSimulationRandom(std::uint32_t seed, const Call& step) {
+    // Native MT19937 storage is separate from the floor, item and NPC RNGs.
+    // Never retain a borrowed state or replace the game's Random() implementation.
+    struct Restore {
+        std::array<std::uint32_t, 624> words;
+        std::uint32_t cursor = at<std::uint32_t>(image, binding.randomCursor);
+        Restore() {
+            std::memcpy(words.data(), reinterpret_cast<const void*>(image + binding.randomWords),
+                        sizeof(words));
+        }
+        ~Restore() {
+            std::memcpy(reinterpret_cast<void*>(image + binding.randomWords), words.data(),
+                        sizeof(words));
+            at<std::uint32_t>(image, binding.randomCursor) = cursor;
+        }
+    } restore;
+    using Seed = void(__attribute__((fastcall))*)(std::uint32_t);
+    reinterpret_cast<Seed>(image + binding.seedRandom)(seed);
+    step();
+}
 bool managerReady() {
     return image && manager();
 }

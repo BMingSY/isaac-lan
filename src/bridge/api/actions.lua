@@ -4,6 +4,15 @@ return function(bridge)
     local definitions, capabilities, pending, queue, running, ledgers, outbox =
         {}, {}, {}, {}, {}, {}, {}
     local sequence, capabilitySignature = 0, nil
+    local peerActions = {}
+    -- Wall clocks can diverge for an arbitrary duration during input stalls.
+    local ticksPerSecond = 30
+    local function elapsed(info, start, seconds)
+        if info.lockstep == 1 then
+            return info.tick - start.tick >= seconds * ticksPerSecond
+        end
+        return info.nowMs - start.nowMs >= seconds * 1000
+    end
     local nonce = native.api_nonce()
     local operationTag = {}
     local executing
@@ -57,6 +66,9 @@ return function(bridge)
         }
     end
     local function complete(request, status, code, data)
+        if request.mirror then
+            return
+        end
         local result = resultFor(request.message, status, code, data)
         if not pcall(codec.encode, result) then
             result = resultFor(request.message, "unknown", "invalid_result_data")
@@ -73,6 +85,7 @@ return function(bridge)
                 and math.type(definition.version) == "integer"
                 and definition.version >= 1
                 and definition.version <= 65535
+                and (definition.lockstep == nil or type(definition.lockstep) == "boolean")
                 and type(definition.validate) == "function"
                 and type(definition.execute) == "function",
             "invalid_action_definition"
@@ -110,16 +123,38 @@ return function(bridge)
         record.enabled, capabilitySignature = enabled, nil
         return true
     end
+    local function available(info, actionKey, record)
+        if not record or not record.enabled then
+            return false
+        end
+        if info.lockstep ~= 1 then
+            return true
+        end
+        if not record.definition.lockstep then
+            return false
+        end
+        if info.authority == 1 then
+            for slot = 1, info.players - 1 do
+                local remote = peerActions[slot]
+                if not remote or remote[actionKey] ~= record.definition.version then
+                    return false
+                end
+            end
+        end
+        return true
+    end
     function actions.has(id, name, version)
         if not bridge.active() then
             return false
         end
         local actionKey = key(id, name)
-        if bridge.info().authority == 1 then
-            local record = definitions[actionKey]
-            return record ~= nil and record.enabled and record.definition.version == version
+        local info, record = bridge.info(), definitions[actionKey]
+        if info.authority == 1 or info.lockstep == 1 then
+            if not available(info, actionKey, record) or record.definition.version ~= version then
+                return false
+            end
         end
-        return capabilities[actionKey] == version
+        return info.authority == 1 or capabilities[actionKey] == version
     end
     function actions.request(id, name, expectedVersion, payload, playerId, callback)
         if not bridge.ready() then
@@ -127,12 +162,7 @@ return function(bridge)
         end
         assert(callback == nil or type(callback) == "function", "invalid_result_callback")
         local info, actionKey = bridge.info(), key(id, name)
-        local version = info.authority == 1
-                and definitions[actionKey]
-                and definitions[actionKey].enabled
-                and definitions[actionKey].definition.version
-            or capabilities[actionKey]
-        if version ~= expectedVersion then
+        if not actions.has(id, name, expectedVersion) then
             return nil, "action_unavailable"
         end
         local count = 0
@@ -147,7 +177,7 @@ return function(bridge)
         local message = {
             kind = "request",
             key = actionKey,
-            version = version,
+            version = expectedVersion,
             payload = payload,
             playerId = playerId,
             nonce = nonce,
@@ -205,7 +235,7 @@ return function(bridge)
         if not native.api_move(slot, destination.index, destination.dimension) then
             return nil, "move_rejected"
         end
-        local at = bridge.info().nowMs
+        local at = bridge.info()
         return actions.operation({
             poll = function()
                 local position = native.rooms_positions()[tostring(slot)]
@@ -216,7 +246,7 @@ return function(bridge)
                 then
                     return { status = "applied", code = "arrived" }
                 end
-                if bridge.info().nowMs - at >= 3000 then
+                if elapsed(bridge.info(), at, 3) then
                     return { status = "unknown", code = "arrival_unconfirmed" }
                 end
             end,
@@ -227,12 +257,36 @@ return function(bridge)
             end,
         })
     end
+    local function validRequest(message)
+        return type(message) == "table"
+            and message.kind == "request"
+            and type(message.nonce) == "string"
+            and #message.nonce == 32
+            and math.type(message.sequence) == "integer"
+            and message.sequence >= 1
+            and message.sequence <= 0xffffffff
+            and message.requestId == message.nonce .. ":" .. message.sequence
+            and type(message.key) == "string"
+            and type(message.source) == "table"
+            and type(message.playerId) == "string"
+    end
     local function receive(sender, message, bytes)
         if type(message) ~= "table" then
             return
         end
         local info = bridge.info()
-        if message.kind == "capabilities" and sender == 0 and info.authority ~= 1 then
+        if
+            message.kind == "capabilities"
+            and (
+                (sender == 0 and info.authority ~= 1)
+                or (
+                    info.lockstep == 1
+                    and info.authority == 1
+                    and sender > 0
+                    and sender < info.players
+                )
+            )
+        then
             if
                 message.runId ~= info.runId
                 or message.worldEpoch ~= info.worldEpoch
@@ -257,8 +311,12 @@ return function(bridge)
                 end
                 nextCapabilities[action[1]] = action[2]
             end
-            capabilities = nextCapabilities
-            bridge.effects.confirm(message.effectSync or 0)
+            if info.authority == 1 then
+                peerActions[sender] = nextCapabilities
+            else
+                capabilities = nextCapabilities
+                bridge.effects.confirm(message.effectSync or 0)
+            end
         elseif message.kind == "effect_sync" then
             bridge.effects.receive(info, sender, message)
         elseif message.kind == "result" and sender == 0 then
@@ -273,17 +331,7 @@ return function(bridge)
                 resolve(entry, message)
             end
         elseif message.kind == "request" and info.authority == 1 and info.active == 1 then
-            if
-                type(message.nonce) ~= "string"
-                or #message.nonce ~= 32
-                or math.type(message.sequence) ~= "integer"
-                or message.sequence < 1
-                or message.sequence > 0xffffffff
-                or message.requestId ~= message.nonce .. ":" .. message.sequence
-                or type(message.key) ~= "string"
-                or type(message.source) ~= "table"
-                or type(message.playerId) ~= "string"
-            then
+            if not validRequest(message) then
                 return
             end
             local request = { sender = sender, message = message }
@@ -350,18 +398,18 @@ return function(bridge)
                 })
             )
         end
-        if info.authority == 1 then
-            local available = {}
+        if info.authority == 1 or (info.active == 1 and info.lockstep == 1) then
+            local advertised = {}
             for actionKey, record in pairs(definitions) do
-                if record.enabled then
-                    available[#available + 1] = { actionKey, record.definition.version }
+                if available(info, actionKey, record) then
+                    advertised[#advertised + 1] = { actionKey, record.definition.version }
                 end
             end
-            table.sort(available, function(a, b)
+            table.sort(advertised, function(a, b)
                 return a[1] < b[1]
             end)
             local signature =
-                codec.encode({ available, info.runId, info.worldEpoch, info.connected })
+                codec.encode({ advertised, info.runId, info.worldEpoch, info.connected })
             -- Resend on admission/reconnect and periodically when an earlier send was congested.
             if
                 signature ~= capabilitySignature
@@ -369,13 +417,15 @@ return function(bridge)
                 or info.nowMs - actions.lastCapabilities >= 1000
             then
                 capabilitySignature, actions.lastCapabilities = signature, info.nowMs
-                for slot = 1, info.players - 1 do
+                local first = info.authority == 1 and 1 or 0
+                local last = info.authority == 1 and info.players - 1 or 0
+                for slot = first, last do
                     if (info.connected & (1 << slot)) ~= 0 then
                         send(slot, {
                             kind = "capabilities",
                             runId = info.runId,
                             worldEpoch = info.worldEpoch,
-                            actions = available,
+                            actions = advertised,
                             effectSync = bridge.effects.peerRequest(slot),
                         })
                     end
@@ -411,25 +461,70 @@ return function(bridge)
             resolve(entry, resultFor(entry.message, "unknown", "timeout"))
         end
     end
-    function actions.step()
-        actions.poll()
-        local info = bridge.info()
-        if info.authority ~= 1 or info.ready ~= 1 then
+    function actions.busy()
+        return next(running) ~= nil
+    end
+    function actions.schedule(publish, tag)
+        local request = queue[1]
+        if not request then
             return
         end
-        local requests = queue
-        queue = {}
+        local message = request.message
+        local record = definitions[message.key]
+        if
+            not available(bridge.info(), message.key, record)
+            or record.definition.version ~= message.version
+        then
+            table.remove(queue, 1)
+            complete(request, "rejected", "action_unavailable")
+        elseif publish(tag, request.sender, request.record.bytes) then
+            table.remove(queue, 1)
+            return true
+        end
+    end
+    function actions.step(sender, bytes)
+        actions.poll()
+        local info = bridge.info()
+        local requests
+        if info.lockstep == 1 then
+            if not sender then
+                return
+            end
+            local ok, message = pcall(codec.decode, bytes)
+            if not ok or not validRequest(message) then
+                return
+            end
+            local owner = ledgers[sender]
+            local ledger = owner and owner.nonces[message.nonce]
+            requests = {
+                {
+                    sender = sender,
+                    message = message,
+                    record = ledger and ledger.records[message.sequence],
+                    mirror = info.authority ~= 1,
+                },
+            }
+        elseif info.authority == 1 and info.ready == 1 then
+            requests, queue = queue, {}
+        else
+            return
+        end
         for _, request in ipairs(requests) do
             local message, record = request.message, definitions[request.message.key]
             local player = bridge.actor(request.sender + 1, message.playerId)
             local position = native.rooms_positions()[tostring(request.sender)]
             local code
-            if message.runId ~= info.runId or message.worldEpoch ~= info.worldEpoch then
+            if
+                info.ready ~= 1
+                or message.runId ~= info.runId
+                or message.worldEpoch ~= info.worldEpoch
+            then
                 code = "stale_world"
             elseif
                 not record
                 or not record.enabled
                 or record.definition.version ~= message.version
+                or (info.lockstep == 1 and not record.definition.lockstep)
             then
                 code = "action_unavailable"
             elseif
@@ -495,7 +590,7 @@ return function(bridge)
                             request = request,
                             context = request.context,
                             operation = result,
-                            at = info.nowMs,
+                            started = info,
                         }
                     elseif
                         type(result) == "table"
@@ -535,7 +630,7 @@ return function(bridge)
                     result = { status = "unknown", code = "operation_error" }
                 elseif result ~= nil and type(result) ~= "table" then
                     result = { status = "unknown", code = "invalid_operation_result" }
-                elseif not result and info.nowMs - task.at >= 5000 then
+                elseif not result and elapsed(info, task.started, 5) then
                     result = { status = "unknown", code = "operation_timeout" }
                 end
             end
@@ -573,7 +668,7 @@ return function(bridge)
         for _, request in ipairs(queue) do
             complete(request, "cancelled", reason)
         end
-        queue, ledgers, capabilities, capabilitySignature = {}, {}, {}, nil
+        queue, ledgers, capabilities, peerActions, capabilitySignature = {}, {}, {}, {}, nil
         local entries = {}
         for _, entry in pairs(pending) do
             entries[#entries + 1] = entry

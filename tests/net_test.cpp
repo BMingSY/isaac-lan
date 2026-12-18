@@ -1,4 +1,5 @@
 #include "net/session.h"
+#include "net/lockstep.h"
 #include "net/datagram_protocol.h"
 #include "net/host_resolution.h"
 #include <enet/enet.h>
@@ -28,7 +29,26 @@ constexpr auto testVersion = "0.6.0";
 constexpr std::uint16_t legacyProtocolVersion = 45;
 struct TestSession : Session {
     explicit TestSession(std::string version = testVersion) : Session(std::move(version)) {}
+    explicit TestSession(isaac::ModManifest manifest)
+        : Session(testVersion, nullptr, nullptr, false, std::move(manifest)) {}
 };
+isaac::ModManifest modList(bool host) {
+    auto digest = [](char value) { return std::string(64, value); };
+    isaac::ModManifest manifest{digest(host ? 'a' : 'b'), digest('c'), {}};
+    for (unsigned i = 0; i < 100; ++i)
+        manifest.packages.push_back({digest('1'), {}, "Shared " + std::to_string(i)});
+    manifest.packages.push_back({digest(host ? '2' : '3'), "123", "道具提示"});
+    manifest.packages.push_back({digest(host ? '4' : '5'), {}, host ? "GoodTrip" : "Map Radar"});
+    return manifest;
+}
+void checkModList(const Session& client) {
+    const auto& failure = client.modFailure();
+    using Names = std::vector<std::string>;
+    require(failure && failure->kind == isaac::ModDifference::Kind::files &&
+                failure->missing == Names{"GoodTrip"} && failure->extra == Names{"Map Radar"} &&
+                failure->changed == Names{"道具提示"},
+            "Missing, extra or changed Mod lost in transit");
+}
 LobbyAccess testAccess() {
     LobbyAccess access{{0, 1, 2, 3, 7, 23}, {{1001, 3}}, {0, 1, 2, 3, 7, 23}};
     for (const auto& definition : isaac::compat::challenges::definitions)
@@ -206,6 +226,403 @@ void greedSettings() {
                     g.peers[1]->settings().snapshot == checkpoint.snapshot,
                 "Greed rejoin lost its mode or current-floor checkpoint");
     }
+}
+void modMismatch() {
+    for (bool account : {false, true}) {
+        constexpr std::uint64_t owner = 0x110000100000010, member = owner + 1;
+        auto bus = std::make_shared<AccountDatagrams::Network>();
+        const auto route = [&](auto id) {
+            return account ? std::make_shared<AccountDatagrams>(bus, owner, id, id) : nullptr;
+        };
+        TestSession host(modList(true)), guest(modList(false));
+        require(host.host(0, "build", "host", testAccess(), route(owner), {},
+                          isaac::SyncMode::lockstep),
+                "Cannot host Mod diagnostics");
+        require(
+            guest.join("127.0.0.1", host.port(), "build", {}, "guest", testAccess(), route(member)),
+            "Cannot connect mismatched client");
+        const auto reject = [&](TestSession& peer) {
+            until([&] {
+                host.poll();
+                peer.poll();
+                return peer.phase() == Phase::failed;
+            });
+            require(host.phase() == Phase::lobby && host.players() == 1 && !host.modFailure(),
+                    "Mod report affected the room");
+        };
+        reject(guest);
+        checkModList(guest);
+        require(guest.reconnect() && !guest.modFailure(), "Retry retained a stale Mod list");
+        reject(guest);
+        checkModList(guest);
+        if (!account) {
+            auto manifest = modList(true);
+            TestSession reordered(manifest);
+            require(
+                reordered.join("127.0.0.1", host.port(), "build", {}, "reordered", testAccess()),
+                "Cannot connect reordered client");
+            reject(reordered);
+            require(reordered.modFailure() &&
+                        reordered.modFailure()->kind == isaac::ModDifference::Kind::order,
+                    "Order-only mismatch lost in transit");
+            manifest.registrations = std::string(64, 'd');
+            TestSession different(manifest);
+            require(different.join("127.0.0.1", host.port(), "build", {}, "changed", testAccess()),
+                    "Cannot connect with different registrations");
+            reject(different);
+            require(different.modFailure() &&
+                        different.modFailure()->kind == isaac::ModDifference::Kind::registration,
+                    "Missing registration incorrectly reported as order");
+        }
+    }
+}
+void lockstep() {
+    TestSession host, guest, rejected;
+    const auto open =
+        host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep);
+    require(open && host.lockstep(), "Lockstep unavailable");
+    require(!Lockstep::canSubmit(3, 0, -1) && Lockstep::canSubmit(3, 0, 60) &&
+                Lockstep::canSubmit(6, 0, 150) && !Lockstep::canSubmit(7, 0, 150),
+            "The input window did not cover the round trip");
+    require(!Lockstep::canSubmit(12, 0, 65534) && !Lockstep::canSubmit(7, 3, 10) &&
+                Lockstep::canSubmit(7, 5, 10),
+            "An improved path discarded in-flight inputs or allowed unbounded lead");
+    require(rejected.join("127.0.0.1", host.port(), "build", {}, "different", testAccess()),
+            "Mismatch connection failed");
+    until([&] {
+        host.poll();
+        rejected.poll();
+        return rejected.phase() == Phase::failed;
+    });
+    require(host.phase() == Phase::lobby && host.players() == 1, "Mod mismatch consumed a seat");
+    require(rejected.modFailure() &&
+                rejected.modFailure()->kind == isaac::ModDifference::Kind::unchecked,
+            "Unreadable Mod list was reported as a known mismatch");
+    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", testAccess()), "Join failed");
+    const auto poll = [&] {
+        host.poll();
+        guest.poll();
+        if (host.phase() == Phase::failed || guest.phase() == Phase::failed)
+            throw std::runtime_error(host.error() + guest.error());
+    };
+    until([&] {
+        poll();
+        return host.players() == 2 && guest.players() == 2;
+    });
+    require(guest.lockstep(), "Guest did not adopt host mode");
+    RunRules unsupported;
+    unsupported.options = 1;
+    require(!host.configureRules(unsupported) && !guest.rulesAvailable(unsupported),
+            "Lockstep allowed room options");
+    Start settings;
+    settings.seed = "YV039KQF";
+    require(host.start(settings), "Lockstep start failed");
+    until([&] {
+        poll();
+        return guest.phase() == Phase::running;
+    });
+    require(host.ready() && guest.ready(), "Not ready");
+    require(!host.captureRequested(1) && !host.publish(1, {}), "Published a world in lockstep");
+    const std::string action(maxCommunicationSize, '\0');
+    require(!guest.scheduleAction(action) && !host.scheduleAction("") &&
+                !host.scheduleAction(action + "x") && host.scheduleAction(action) &&
+                !host.scheduleAction("overlap"),
+            "Unbounded or unauthorized lockstep action");
+    const InputRoom room{0, 84, 0};
+    for (unsigned i = 0; i < 3; ++i) {
+        InputFrame local;
+        local.values[0] = i + 1;
+        require(host.submit(i, local, room) && !host.take(), "Simulated without guest input");
+    }
+    require(!host.inputDue() && !host.submit(3, {}), "Unbounded input lead");
+    InputFrame remote;
+    remote.triggered = 1;
+    remote.pointer = {true, 17, 2};
+    for (unsigned i = 0; i < 3; ++i)
+        require(guest.submit(i, i == 1 ? remote : InputFrame{}, room), "Guest input failed");
+    for (unsigned i = 0; i < 3; ++i) {
+        std::optional<Frame> a, b;
+        until([&] {
+            poll();
+            a = host.take();
+            return a.has_value();
+        });
+        require(a->tick == i && a->inputs[0].values[0] == i + 1 &&
+                    a->inputs[1] == (i == 1 ? remote : InputFrame{}),
+                "Merged or lost input edges");
+        until([&] {
+            poll();
+            b = guest.take();
+            return b.has_value();
+        });
+        require(a->action == (i == 0 ? action : "") && *a == *b && !guest.take(),
+                "Frame or action mismatch or replay");
+        host.completed(i, 42);
+        guest.completed(i, i == 2 ? 43 : 42);
+    }
+    require(host.submit(3, {}) && guest.submit(3, {}), "Window did not reopen");
+    until([&] {
+        poll();
+        return host.take().has_value();
+    });
+    until([&] {
+        host.poll();
+        guest.poll();
+        require(!guest.take(), "Simulated beyond mismatch");
+        return guest.phase() == Phase::failed;
+    });
+    require(guest.error().find("第 2 帧") != std::string::npos, "Missing divergence tick");
+    until([&] {
+        host.poll();
+        return host.connectedMask() == 1;
+    });
+    require(host.phase() == Phase::running && !guest.resumeLockstep() && guest.reconnect(),
+            "Desync should isolate and rebuild only the divergent peer");
+}
+void replayWindow() {
+    LockstepHistory small(512);
+    for (unsigned tick = 0; tick < 10; ++tick) {
+        small.append(tick, Writer(Message::lockstepFrame, 128));
+        small.complete(tick, tick + 1);
+    }
+    require(!small.available(0, 10) && small.available(9, 10) && small.available(10, 10) &&
+                !small.available(11, 10) && small.digest(9) == 10,
+            "History eviction lost the live suffix or accepted an incomplete baseline");
+    ReplayCursor expired;
+    expired.sent = 1;
+    expired.acknowledge(1, 1, small);
+    require(expired.fallback, "Evicted digest was accepted");
+
+    LockstepHistory history;
+    ReplayCursor cursor;
+    constexpr auto end = ReplayCursor::window + ReplayCursor::reportPeriod;
+    for (unsigned tick = 0; tick < end; ++tick) {
+        history.append(tick, Writer(Message::lockstepFrame));
+        history.complete(tick, tick == end - 1 || tick == 0 ? 123 : 0);
+        if (cursor.canSend(tick + 1))
+            ++cursor.sent;
+    }
+    require(cursor.sent == ReplayCursor::window && !cursor.caughtUp(cursor.sent),
+            "A slow guest exceeded replay credit or took control without a digest");
+    cursor.acknowledge(1, 123, history);
+    require(!cursor.caughtUp(cursor.sent), "An old digest allowed control");
+    cursor.acknowledge(ReplayCursor::reportPeriod, 0, history);
+    while (cursor.canSend(end))
+        ++cursor.sent;
+    require(cursor.sent == end && !cursor.caughtUp(end), "An empty digest allowed control");
+    cursor.acknowledge(end, 123, history);
+    require(cursor.caughtUp(end) && !cursor.caughtUp(end + 1),
+            "Handoff ignored untransmitted frames");
+}
+
+void lockstepRecovery() {
+    replayWindow();
+    TestSession host(modList(true)), survivor;
+    auto returning = std::make_unique<TestSession>();
+    require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
+            "Cannot host lockstep");
+    auto poll = [&] {
+        for (auto* peer : {&host, &survivor, returning.get()}) {
+            peer->poll();
+            if (peer->phase() == Phase::failed)
+                throw std::runtime_error(peer->error());
+        }
+    };
+    for (auto* peer : {returning.get(), &survivor}) {
+        require(peer->join("127.0.0.1", host.port(), "build", {}, "same", testAccess()),
+                "Join failed");
+        until([&] {
+            poll();
+            return peer->phase() == Phase::lobby && peer->players() == host.players();
+        });
+    }
+    Start settings;
+    settings.seed = "YV039KQF";
+    settings.characters = {0, 1, 2};
+    settings.snapshot.assign(12000, 3);
+    require(host.start(settings), "Lockstep start failed");
+    const auto identity = returning->identity();
+    using Clock = std::chrono::steady_clock;
+    Lockstep timing;
+    const auto start = Clock::now();
+    InputFrame bomb;
+    bomb.triggered = 1;
+    timing.submit(0, 0, {0, {}, {}});
+    require(!timing.assemble(2, 0, 3, start), "No jitter allowance");
+    require(!timing.assemble(2, 0, 3, start + std::chrono::milliseconds(90)), "Early cutoff");
+    const auto neutral = timing.assemble(2, 0, 3, start + std::chrono::milliseconds(150));
+    require(neutral && neutral->inputs[1] == InputFrame{} && !timing.submit(1, 1, {0, bomb, {}}),
+            "Late bomb replaced confirmed input");
+    timing.submit(0, 1, {1, {}, {}});
+    require(timing.assemble(2, 1, 3, start + std::chrono::milliseconds(180)) &&
+                timing.shouldPark(1, start + std::chrono::seconds(2)),
+            "Continuous lag stalled the other player");
+    const auto loaded = start + std::chrono::seconds(3);
+    require(!timing.shouldPark(1, loaded, false) &&
+                !timing.shouldPark(1, loaded + std::chrono::milliseconds(50)),
+            "Loading counted as a disconnected seat");
+    require(timing.submit(1, 2, {3, bomb, {}}), "Timely input was not accepted after lag");
+    timing.submit(0, 2, {2, {}, {}});
+    const auto skipped = timing.assemble(2, 2, 3, loaded);
+    timing.submit(0, 3, {3, {}, {}});
+    const auto timely = timing.assemble(2, 3, 3, loaded);
+    require(skipped && skipped->inputs[1] == InputFrame{} && timely && timely->inputs[1] == bomb &&
+                !timing.shouldPark(1, loaded + std::chrono::seconds(2)),
+            "Closing an input gap duplicated a button edge or left the player parked");
+
+    until([&] {
+        poll();
+        return survivor.phase() == Phase::running && returning->phase() == Phase::running;
+    });
+    for (auto* peer : {&host, &survivor, returning.get()})
+        require(peer->ready(), "Not ready");
+    std::vector<Frame> frames;
+    auto complete = [&](Session& peer, const Frame& frame, bool corrupt = false) {
+        require(frame == frames.at(frame.tick), "Playback changed frame, command or presence");
+        peer.completed(frame.tick, corrupt ? 777 : (frame.tick % 10 == 0 ? frame.tick + 1 : 0));
+    };
+    auto advance = [&](bool connected) {
+        const auto tick = static_cast<std::uint32_t>(frames.size());
+        require(host.submit(tick, {}) && survivor.submit(tick, {}), "Healthy player stalled");
+        if (connected && returning->inputDue())
+            require(returning->submit(returning->inputTick(), bomb), "Live input failed");
+        std::optional<Frame> frame;
+        until([&] {
+            poll();
+            frame = host.take();
+            return frame.has_value();
+        });
+        require(frame->tick == tick && (frame->connected & 5) == 5, "Lost a healthy player");
+        frames.push_back(*frame);
+        complete(host, *frame);
+        for (auto* guest : {&survivor, returning.get()}) {
+            if (!connected && guest == returning.get())
+                continue;
+            until([&] {
+                poll();
+                frame = guest->take();
+                return frame.has_value();
+            });
+            complete(*guest, *frame);
+        }
+    };
+    advance(true);
+    const auto run = host.runId();
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        returning->close();
+        until([&] {
+            poll();
+            return host.connectedMask() == 5;
+        });
+        require(host.scheduleAction("recorded") && survivor.command(Command::pause),
+                "Could not queue controls during loss");
+        for (unsigned i = 0; i < 68; ++i) {
+            advance(false);
+            require(frames.back().connected == 5 && frames.back().inputs[1] == InputFrame{},
+                    "Absent seat was active");
+        }
+        require(host.runId() == run && host.phase() == Phase::running &&
+                    survivor.phase() == Phase::running,
+                "Drop interrupted survivors");
+        if (!pass) {
+            for (const auto& id : {newPlayerIdentity(), identity}) {
+                TestSession rejected(modList(false));
+                require(
+                    rejected.join("127.0.0.1", host.port(), "build", id, "different", testAccess()),
+                    "Rejection test connection failed");
+                until([&] {
+                    poll();
+                    rejected.poll();
+                    return rejected.phase() == Phase::failed;
+                });
+                require(host.phase() == Phase::running, "Rejected connection broke host");
+                if (id == identity)
+                    checkModList(rejected);
+                else
+                    require(!rejected.modFailure(), "Unknown player received the Mod list");
+            }
+            require(returning->resumeLockstep(), "Cannot keep live simulator");
+        } else {
+            returning = std::make_unique<TestSession>();
+            require(
+                returning->join("127.0.0.1", host.port(), "build", identity, "same", testAccess()),
+                "Fresh client cannot reclaim the original identity");
+        }
+        until([&] {
+            poll();
+            return returning->phase() == Phase::running && returning->replaying();
+        });
+        require(returning->slot() == 1 && returning->runId() == run &&
+                    returning->settings().characters == settings.characters &&
+                    !returning->inputDue(),
+                "Wrong replay identity or premature control");
+        if (pass)
+            require(returning->settings().snapshot == settings.snapshot && returning->ready(),
+                    "Missing original baseline");
+        unsigned replayed = 0;
+        until([&] {
+            poll();
+            while (auto frame = returning->take()) {
+                require(frame->tick == replayed + (pass ? 0 : 1), "Replay cursor changed");
+                ++replayed;
+                complete(*returning, *frame, pass == 2 && frame->tick == 10);
+            }
+            return pass == 2 ? returning->phase() == Phase::waiting
+                             : !returning->replaying() &&
+                                   returning->verifiedTick() == host.verifiedTick();
+        });
+        if (pass == 2)
+            break;
+        for (unsigned i = 0; i < 16; ++i)
+            advance(true);
+        require(frames.back().connected == 7 && frames.back().inputs[1] == bomb &&
+                    host.runId() == run,
+                "Did not restore control at the agreed tick");
+    }
+    // A repeatable mismatch may only start a common reload at a safe point.
+    require(!host.needsLockstepRestore(), "Restore began before the exit completed");
+    returning->lockstepAtMenu();
+    until([&] {
+        poll();
+        return host.needsLockstepRestore();
+    });
+    advance(false);
+    host.restoreLockstep();
+    until([&] {
+        poll();
+        return survivor.phase() == Phase::waiting;
+    });
+    require(!host.saveLockstepCheckpoint(settings.metadata()), "Accepted empty checkpoint");
+    settings.snapshot.assign(12000, 7);
+    require(host.saveLockstepCheckpoint(settings) && !host.saveLockstepCheckpoint(settings),
+            "Did not freeze a single checkpoint");
+    host.lockstepAtMenu();
+    for (unsigned i = 0; i < 10; ++i) {
+        poll();
+        require(host.phase() == Phase::waiting, "Resumed before all peers reached the menu");
+    }
+    survivor.lockstepAtMenu();
+    until([&] {
+        poll();
+        return host.runId() != run && survivor.phase() == Phase::running &&
+               returning->phase() == Phase::running;
+    });
+    for (auto* peer : {&host, &survivor, returning.get()})
+        require(peer->settings().snapshot == settings.snapshot && peer->ready(),
+                "Shared recovery lost its archive");
+    frames.clear();
+    advance(true);
+    // Stop polling the host until a guest's next input is waiting in its receive queue.
+    require(survivor.submit(1, {}), "Cannot queue guest input before save and exit");
+    const auto bytes = Lockstep::input(host.runId(), {1, {}, {}}).bytes.size();
+    until([&] { return host.resources().receiveCapacity >= bytes; });
+    const auto roster = host.connectedMask();
+    host.finish();
+    until([&] {
+        host.poll();
+        require(host.connectedMask() == roster, "Late input removed a guest during save and exit");
+        return host.phase() == Phase::closed;
+    });
 }
 void codec() {
     Writer strings(Message::world);
@@ -3979,7 +4396,10 @@ int main(int argc, char** argv) {
             {{"udp-loss", udpLossRecovery}, {"udp-large-recovery", udpFragmentedRecovery}});
     const auto result = runTests(
         argc, argv,
-        {{"codec", codec},
+        {{"lockstep", lockstep},
+         {"lockstep-recovery", lockstepRecovery},
+         {"mod-mismatch", modMismatch},
+         {"codec", codec},
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},
          {"sampled-compression", sampledCompression},

@@ -2,13 +2,13 @@
 """Run six ending routes with one isolated pair and restore its test saves."""
 
 import argparse
-from testing.endings import route_evidence
 import json
 from pathlib import Path
 import subprocess
 
-from testing.endings import CASES, build
+from testing.endings import CASES, build, route_evidence
 from testing.results import finish_run
+from testing.lockstep import check_lockstep
 from testing.engine import configure_interrupts, engine_command, run_engine
 from lab_profile import validate_labs as validate_owned_labs
 from lab_profile import ProtectedLabs, idle
@@ -37,6 +37,9 @@ def main():
         choices=CASES,
         action="append",
         help="Run selected routes when diagnosing a failure; default: all six",
+    )
+    parser.add_argument(
+        "--lockstep", action="store_true", help="Run both native simulations in same-room lockstep"
     )
     args = parser.parse_args()
     cases = args.route or CASES
@@ -74,12 +77,15 @@ def main():
     )
     if not args.injected:
         command.append("--automatic")
+    if args.lockstep:
+        command.append("--lockstep")
     if args.heap_check:
         command.append("--heap-check")
     for mod in args.mod:
         command += ["--mod", str(mod.resolve())]
     report = {"passed": False, "restored": False, "routes": {}, "command": command}
     try:
+        (output / "backup.json").write_text(json.dumps(protected.report(), indent=2))
         with (output / "engine.log").open("w") as log:
             result = run_engine(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         for name in cases:
@@ -97,6 +103,8 @@ def main():
             for peers in report["routes"].values()
             for peer in peers.values()
         )
+        if args.lockstep:
+            check_lockstep(output, report, expected_runs=len(cases))
     finally:
         # Do not restore files beneath a surviving process, including if a
         # native crash prevented the runner from completing owned cleanup.

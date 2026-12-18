@@ -23,6 +23,7 @@ struct SessionView {
     bool gated = false, pendingHalf = false;
     bool playingEnding = false, playingCinematic = false, cinematicReady = false;
     std::uint32_t floorEpoch = 0;
+    std::uint32_t simulationSeed = 0;
     bool firstFloor = false;
     std::optional<std::pair<std::uint8_t, std::uint8_t>> autosaveFloor;
     std::optional<lan::WorldState> authoritative, replicaPending;
@@ -36,7 +37,7 @@ struct SessionView {
     void clearSnapshots() {
         authoritative.reset();
         replicaPending.reset();
-        floorEpoch = 0;
+        floorEpoch = simulationSeed = 0;
     }
 };
 struct SavedRun {

@@ -74,7 +74,7 @@ for _, peer in ipairs({ host, guest }) do
         return value
     end
     peer.env.Game = function()
-        assert(peer.slot == 0, "A guest queried authoritative rooms")
+        assert(peer.slot == 0 or peer.lockstep, "A guest queried authoritative rooms")
         assert(peer.scope ~= nil, "Room query escaped its owner's scope")
         return {
             GetNumPlayers = function()
@@ -93,7 +93,7 @@ for _, peer in ipairs({ host, guest }) do
         return index == 1 and peer.extraBody or player(index)
     end
     native.rooms_teleport = function(owner, index, dimension)
-        assert(peer.slot == 0, "A guest migrated a player")
+        assert(peer.slot == 0 or peer.lockstep, "A guest migrated a player")
         moves[#moves + 1] = { owner = owner, index = index, dimension = dimension }
         if rejectMove then
             return false
@@ -440,4 +440,37 @@ assert(command("/tp r 0 1"):find("目标房间不可用", 1, true))
 rejectMove = false
 command("/tp r 0 1")
 moved(1, 71)
+reset()
+add(71, enums.RoomType.ROOM_BOSS)
+host.lockstep, guest.lockstep = true, true
+local function schedule()
+    local action
+    host.chat.schedule(function(_, owner, bytes)
+        action = { owner, bytes }
+        return true
+    end)
+    return action
+end
+assert(guest.chat.submit("/tp boss"))
+poll()
+host.chat.step()
+local action = assert(schedule())
+assert(#moves == 0 and not schedule())
+for _, peer in ipairs({ host, guest }) do
+    peer.chat.step(table.unpack(action))
+    assert(peer.queuedMove.index == 71 and peer.queuedMove.owner == 1)
+    assert(peer.teleport.busy())
+    peer.positions["0"].index, peer.positions["1"].index = 71, 71
+    peer.chat.step()
+    assert(not peer.teleport.busy())
+end
+poll()
+assert(#moves == 2 and #guest.chat.messages == 2 and #host.chat.messages == 0, "Duplicate result")
+assert(host.chat.submit("/tp start"))
+action = assert(schedule())
+for _, peer in ipairs({ host, guest }) do
+    peer.epoch = peer.epoch + 1
+    peer.chat.step(table.unpack(action))
+end
+assert(#moves == 2, "Stale cross-floor command executed")
 print("TELEPORT TESTS PASSED")

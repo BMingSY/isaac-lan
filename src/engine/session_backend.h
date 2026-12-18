@@ -29,6 +29,8 @@ struct Callbacks {
 };
 bool install(std::uintptr_t image, const Callbacks& callbacks);
 bool clearFileSelectSteamInvite(std::uint64_t lobby);
+// Main-thread only. Restore the native global stream even if the step throws.
+void withSimulationRandom(std::uint32_t seed, const Call& step);
 bool managerReady();
 bool gameReady();
 bool continueAvailable();

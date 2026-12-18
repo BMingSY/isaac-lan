@@ -75,6 +75,9 @@ for slot = 0, 2 do
                 return table.unpack(packet)
             end
         end,
+        validLockstepConsole = function(text)
+            return text == "g 1" or text == "rewind"
+        end,
         execute = function(owner, text)
             executions[#executions + 1] = { owner, text }
             if executeHook then
@@ -714,3 +717,53 @@ assert(host.roll(1, 100) == nil)
 poll()
 assert(guest.messages[#guest.messages].text == "掷骰失败，请重试")
 assert(#host.messages == 1 and #other.messages == 1)
+
+-- Only a confirmed input frame may execute a gameplay command. All three
+-- simulations must use the sender's slot, with one private reply from the host.
+for _, peer in ipairs(peers) do
+    peer.chat.reset()
+    peer.info.lockstep, peer.info.worldEpoch, peer.info.ready = 1, 5, 1
+    peer.info.runId = string.rep("f", 32)
+    peer.context.index, peer.context.dimension = 84, 0
+end
+poll()
+local sentBefore = #packets
+assert(not guest.submit("/c lua print(1)") and #packets == sentBefore)
+guest.reset()
+assert(guest.submit("/c g 1"))
+inbox[1][#inbox[1] + 1] = packets[#packets][2]
+poll()
+local baseline = #executions
+host.step()
+assert(#executions == baseline)
+local function take()
+    local frame
+    host.schedule(function(_, sender, bytes)
+        frame = { sender, bytes }
+        return true
+    end)
+    return frame
+end
+assert(not host.schedule(function()
+    return false
+end))
+local commandFrame = assert(take())
+assert(not take(), "Duplicate request reached a second frame")
+for _, peer in ipairs(peers) do
+    peer.chat.step(table.unpack(commandFrame))
+    assert(executions[#executions][1] == 1 and executions[#executions][2] == "g 1")
+end
+poll()
+assert(#executions == baseline + 3)
+assert(#host.messages == 0 and #other.messages == 0 and #guest.messages == 2)
+assert(guest.messages[2].text == "结果：g 1")
+assert(host.submit("/c rewind"))
+local rewindFrame = assert(take())
+for _, peer in ipairs(peers) do
+    peer.chat.step(table.unpack(rewindFrame))
+    assert(executions[#executions][1] == 0 and executions[#executions][2] == "rewind")
+    peer.info.worldEpoch = peer.info.worldEpoch + 1
+    peer.chat.step(table.unpack(rewindFrame))
+    peer.chat.step(1, "invalid")
+end
+assert(#executions == baseline + 6, "Stale or malformed frame was applied")

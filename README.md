@@ -59,6 +59,9 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 ```ini
 ; Isaac LAN：修改后重启游戏生效。
 [network]
+; 房主可选状态同步（state）或帧同步（lockstep），客机自动跟随。
+; 两种模式共用联机存档，续玩时请选择原来的模式。
+sync_mode = state
 ; 客机输入发送频率：30 / 60，默认 60；各端可以不同。
 ; 30 减少输入流量，但可能多等一个渲染帧；主机模拟和本机显示频率不变。
 input_hz = 60

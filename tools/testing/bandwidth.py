@@ -1,0 +1,123 @@
+"""Correlate the relay's offered traffic with the game updates observed by each player."""
+
+import math
+import re
+from statistics import median
+
+from datagram_relay import DATAGRAM_HEADER, IPV4_UDP_HEADERS
+from testing.delivery import distribution
+
+TICKS_PER_SECOND = 30
+PROJECTILES = 96
+# Allow natural removals during an update, but reject a different room's incidental bullets.
+MIN_PROJECTILE_FRACTION = 0.9
+BYTES_PER_KBIT = 1000 // 8
+# A new relay profile is polled by the runner and then by the engine.
+# Exclude both polls, queue drainage and the last partial second.
+SETTLE_SECONDS = 2
+END_MARGIN = 0.5
+
+
+def plan(steps):
+    result = []
+    finish = 0
+    for kind, seconds, host, guests in steps:
+        seconds, host, guests = int(seconds), int(host), int(guests)
+        if kind not in ("idle", "action", "stress") or seconds < 6 or min(host, guests) < 0:
+            raise ValueError("Use idle, action or stress for >=6 seconds and nonnegative kbps")
+        finish += seconds * TICKS_PER_SECOND
+        result.append(dict(kind=kind, finish=finish, host_kbps=host, guests_kbps=guests))
+    return result
+
+
+def profile(step):
+    return {
+        "ipv4_link": True,
+        "downstream_bytes_per_second": step.get("host_kbps", 0) * BYTES_PER_KBIT,
+        "upstream_bytes_per_second": step.get("guests_kbps", 0) * BYTES_PER_KBIT,
+    }
+
+
+def verify_limits(samples, stages):
+    """Require the relay itself to have observed the requested limits in order."""
+    remaining = iter(samples)
+    for step in stages:
+        expected = profile(step)
+        if not any(expected.items() <= sample.items() for sample in remaining):
+            raise ValueError(f"Unconfirmed relay limits: {expected}")
+
+
+def traffic(path, boundaries):
+    """Read the recording once. Its timestamps share the monitor's monotonic clock."""
+    windows = []
+    for start, stop in zip(boundaries, boundaries[1:]):
+        seconds = math.floor(stop - start - SETTLE_SECONDS - END_MARGIN)
+        if seconds < 1:
+            raise ValueError("Incomplete relay window")
+        windows.append((start + SETTLE_SECONDS, [[0, 0] for _ in range(seconds)]))
+    index = 0
+    with path.open("rb") as stream:
+        while header := stream.read(DATAGRAM_HEADER.size):
+            if len(header) != DATAGRAM_HEADER.size:
+                raise ValueError("Truncated relay header")
+            timestamp, direction, length = DATAGRAM_HEADER.unpack(header)
+            if direction > 1 or len(stream.read(length)) != length:
+                raise ValueError("Invalid relay datagram")
+            while index < len(windows):
+                start, buckets = windows[index]
+                second = math.floor(timestamp - start)
+                if second < len(buckets):
+                    if second >= 0:
+                        buckets[second][direction] += length + IPV4_UDP_HEADERS
+                    break
+                index += 1
+    result = []
+    for _, buckets in windows:
+        if not all(sum(column) for column in zip(*buckets)):
+            raise ValueError("Missing bidirectional traffic")
+        result.append(
+            {
+                name: distribution(pair[direction] / BYTES_PER_KBIT for pair in buckets)
+                for direction, name in enumerate(("guests_offered_kbps", "host_offered_kbps"))
+            }
+        )
+    return result
+
+
+def observations(text, stages):
+    """Count distinct verified ticks: a state replica can jump over unsent views."""
+    groups = [[] for _ in stages]
+    for line in text.splitlines():
+        if "LAN_NETWORK BW phase=" not in line:
+            continue
+        sample = {key: int(value) for key, value in re.findall(r"(\w+)=(-?\d+)", line)}
+        if 1 <= sample["phase"] <= len(groups):
+            groups[sample["phase"] - 1].append(sample)
+    result = []
+    for step, samples in zip(stages, groups):
+        if not samples:
+            raise ValueError("Missing native phase")
+        samples = [s for s in samples if s["ms"] >= samples[0]["ms"] + SETTLE_SECONDS * 1000]
+        if len(samples) < 2 or samples[-1]["ms"] <= samples[0]["ms"]:
+            raise ValueError("Incomplete native measurements")
+        a, b = samples[0], samples[-1]
+        duration = (b["ms"] - a["ms"]) / 1000
+        for earlier, later in zip(samples, samples[1:]):
+            if later["ms"] <= earlier["ms"] or later["tick"] < earlier["tick"]:
+                raise ValueError("Non-monotonic native measurements")
+        shots = median(s["shots"] for s in samples)
+        if step["kind"] == "stress" and shots < PROJECTILES * MIN_PROJECTILE_FRACTION:
+            raise ValueError("Projectile workload did not reach this player")
+        if step["kind"] != "idle" and not any(s["tears"] for s in samples):
+            raise ValueError("Missing player fire")
+        result.append(
+            dict(
+                ticks_per_second=round((b["tick"] - a["tick"]) / duration, 2),
+                updates_per_second=round((b["updates"] - a["updates"]) / duration, 2),
+                skipped_ticks=b["skips"] - a["skips"],
+                max_gap_ms=max(s["gap"] for s in samples[1:]),
+                ping_ms=distribution(s["ping"] for s in samples if s["ping"] >= 0),
+                median_projectiles=shots,
+            )
+        )
+    return result

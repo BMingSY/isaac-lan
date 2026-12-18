@@ -454,6 +454,7 @@ if(BUILD_TESTING)
         isaac_add_lua_test(bridge.sdk bridge_sdk.lua)
         isaac_add_lua_test(bridge.hud-sdk hud_sdk.lua)
         isaac_add_lua_test(bridge.effect-sync effect_sync.lua)
+        isaac_add_lua_test(bridge.lockstep-digest lockstep_digest.lua)
         isaac_add_lua_test(bridge.compat-observation compat_observation.lua)
         isaac_add_lua_test(bridge.goodtrip goodtrip_rules.lua)
         isaac_add_lua_test(bridge.prediction prediction.lua)
@@ -748,6 +749,9 @@ if(BUILD_TESTING)
         capture-demand
         delivery-backpressure
         delta-floor-boundary
+        lockstep
+        lockstep-recovery
+        mod-mismatch
         inputs-2
         render-inputs
         input-backpressure

@@ -35,6 +35,50 @@ return function(Phase, Command, endpoint, characters, text)
         return different ~= 0 and text("%s 的 Mod 与房主不同", names)
             or text("无法核对 %s 的 Mod", names)
     end
+    local function modError(failure, width, measure, wrap)
+        local rows = {}
+        local function add(line)
+            if not line then
+                return
+            end
+            if measure(line) <= width then
+                rows[#rows + 1] = line
+            else
+                for _, part in ipairs(wrap(line, width, measure)) do
+                    rows[#rows + 1] = part
+                end
+            end
+        end
+        if failure.reason == "order" or failure.reason == "registration" then
+            local title = failure.reason == "order" and "Mod 文件相同，但加载顺序不同"
+                or "Mod 文件相同，但注册的 Mod 不同"
+            return text(title),
+                {
+                    text("请全队重启游戏后重试"),
+                    text("若仍失败，一起停用可疑 Mod"),
+                }
+        end
+        local function group(label, names)
+            local line
+            for _, name in ipairs(names or {}) do
+                local nextLine = line and (line .. text("、") .. name)
+                if nextLine and measure(nextLine) <= width then
+                    line = nextLine
+                else
+                    add(line)
+                    line = text(label, name)
+                end
+            end
+            add(line)
+        end
+        group("缺少：%s", failure.missing)
+        group("多余：%s", failure.extra)
+        group("版本或文件不同：%s", failure.changed)
+        if #rows == 0 then
+            return text("无法核对 Mod，请检查文件并重启游戏"), rows
+        end
+        return text("与房主的 Mod 不一致"), rows
+    end
     local function compatibilityError(status)
         local failure = status.compatibilityError
         if status.phase ~= Phase.failed or not failure then
@@ -118,7 +162,7 @@ return function(Phase, Command, endpoint, characters, text)
                 and (status.players or 0)
             or 0
         local host = status.hosting == 1
-        local rulesLocked = challenge and challenge.roomOptionsLocked
+        local rulesLocked = status.lockstep or (challenge and challenge.roomOptionsLocked)
         local rulesEditable = host and not rulesLocked
         local ready = status["ready" .. localSlot] == 1
         local choice = status["choice" .. localSlot] or 0
@@ -151,11 +195,19 @@ return function(Phase, Command, endpoint, characters, text)
                 summary = summary .. " +" .. (selectedRules - 1)
             end
             local index = #rows + 1
-            row(text("房间规则：%s", summary), function()
-                if not rulesLocked then
-                    ui.page, ui.selection, ui.listScroll, ui.ruleReturn = "rules", 1, 1, index
-                end
-            end, not rulesLocked, nil, nil, not host and not rulesLocked and deps.accent or nil)
+            row(
+                status.lockstep and text("帧同步（同房）")
+                    or text("状态同步 · 规则：%s", summary),
+                function()
+                    if not rulesLocked then
+                        ui.page, ui.selection, ui.listScroll, ui.ruleReturn = "rules", 1, 1, index
+                    end
+                end,
+                not rulesLocked,
+                nil,
+                nil,
+                not host and not rulesLocked and deps.accent or nil
+            )
         end
         local teleport, roomChoices, selectedRooms = nil, {}, 0
         for _, definition in ipairs(deps.options or {}) do
@@ -180,6 +232,13 @@ return function(Phase, Command, endpoint, characters, text)
                 command("retry_save")
             end)
             row(text("返回"), deps.hide)
+        elseif status.lockstep and phase == Phase.waiting then
+            notice = "lockstep_wait"
+            if not status.prepared then
+                row(text("离开房间"), function()
+                    command("close")
+                end)
+            end
         elseif not host and (status.recovering or phase == Phase.running) then
             local busy = status.recovering and (phase ~= Phase.failed or status.prepared)
             notice = status.recovering and (busy and "reconnecting" or "reconnect_failed") or nil
@@ -262,6 +321,7 @@ return function(Phase, Command, endpoint, characters, text)
             for _, room in ipairs(rooms) do
                 local ping = room.pingMs and tostring(room.pingMs) or "--"
                 local summary = string.format("%d/%d  %sms", room.players, room.limit, ping)
+                summary = text(room.lockstep and "帧同步" or "状态同步") .. "  " .. summary
                 row(room.name .. "  " .. summary, function()
                     command("steam_join", room.id)
                 end, not status.steamBusy)
@@ -456,7 +516,7 @@ return function(Phase, Command, endpoint, characters, text)
             if host then
                 local function changeMode(delta)
                     local nextMode = ((challenge and CHALLENGE_MODE or ui.difficulty) + delta)
-                        % MODE_COUNT
+                        % (status.lockstep and CHALLENGE_MODE or MODE_COUNT)
                     if nextMode == CHALLENGE_MODE then
                         ui.page, ui.selection, ui.listScroll = "challenges", 1, 1
                     elseif command("challenge", "0") then
@@ -509,7 +569,10 @@ return function(Phase, Command, endpoint, characters, text)
                     allReady
                 )
                 if not challenge and (status.savedPlayers or 0) >= 2 then
-                    if (status.savedOptions or 0) ~= (status.roomOptions or 0) then
+                    if status.savedModeError then
+                        row(text("继续上次联机"), function() end, false)
+                        rows[#rows].disabledReason = text(status.savedModeError)
+                    elseif (status.savedOptions or 0) ~= (status.roomOptions or 0) then
                         row(text("载入上次规则"), function()
                             command("room_options", tostring(status.savedOptions or 0))
                         end, count == status.savedPlayers)
@@ -523,7 +586,7 @@ return function(Phase, Command, endpoint, characters, text)
                         end, allReady and count == status.savedPlayers)
                         rows[#rows].resume = true
                     end
-                    if count ~= status.savedPlayers then
+                    if not status.savedModeError and count ~= status.savedPlayers then
                         rows[#rows].disabledReason =
                             text("上次联机需要 %d 名玩家", status.savedPlayers)
                     end
@@ -597,6 +660,7 @@ return function(Phase, Command, endpoint, characters, text)
         idle = idle,
         back = back,
         compatibilityError = compatibilityError,
+        modError = modError,
         modAdvisory = modAdvisory,
     }
 end

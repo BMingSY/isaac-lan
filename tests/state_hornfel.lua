@@ -4,6 +4,7 @@ local testInput = assert(_IsaacLanTestInput)
 -- Mines II fixture-spawns the on-foot variant for allocation/cleanup coverage.
 local native, host, port = assert(_IsaacLan), _IsaacLanTest.host, _IsaacLanTest.port
 local linked, chosen, finished, renders = false, false, false, 0
+local lockstep, runs = false, 0
 local phase, at, origin, arena = "start", 0, nil, nil
 local departed, rejoined, leaveRequested, joinRequested = false, false, false, false
 local exitAt, snapshots, held, seenFloors, clearTicks = nil, 0, 0, {}, 0
@@ -50,6 +51,7 @@ function _IsaacLanFrame()
     end
     assert(not failed, s.error)
     if s.phase == 2 and not chosen then
+        lockstep = s.lockstep
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
@@ -64,7 +66,11 @@ function _IsaacLanFrame()
         and mountedCoverageReady()
     then
         leaveRequested = true
-        assert(native.net_command(4))
+        if lockstep then
+            _IsaacLanCommand("reconnect")
+        else
+            assert(native.net_command(4))
+        end
         report("LEAVE " .. coverageSummary())
     end
     if
@@ -141,8 +147,48 @@ local function setup(variant)
             .. arena
     )
 end
+local MINECART = 965
+local function observeNative()
+    if not native.rooms_ready() then
+        return
+    end
+    local positions = native.rooms_positions()
+    if native.rooms_connected() == 3 then
+        assert(positions["0"].index == positions["1"].index, "Hornfel split the party")
+    else
+        assert(positions["0"] and not positions["1"], "Absent player still in arena")
+    end
+    local entities = Isaac.GetRoomEntities()
+    local carts = {}
+    for _, e in ipairs(entities) do
+        if e.Type == MINECART then
+            carts[e.Index] = true
+        end
+    end
+    for _, e in ipairs(entities) do
+        if carts[native.entity_minecart(e:GetSprite())] then
+            cartViews = cartViews + 1
+        end
+        if e.Type == EntityType.ENTITY_HORNFEL and not e:IsDead() then
+            snapshots = snapshots + 1
+            seenFloors[Game():GetLevel():GetStage()] = true
+            if e.Visible then
+                visible = visible + 1
+            end
+            if native.room_rails():find("[^\255]") then
+                railViews = railViews + 1
+            end
+            local first, second = native.boss_held_bombs(e:GetSprite())
+            if first >= 0 or second >= 0 then
+                held = held + 1
+            end
+        end
+    end
+end
 local gate = native.net_gate
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+    runs = runs + 1
+    assert(not lockstep or runs == 1, "Hornfel reconnect restarted the simulation")
     return gate(
         function()
             return testInput.neutral
@@ -155,6 +201,13 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                         p:SetMinDamageCooldown(120)
                     end)
                 end
+            end
+            if lockstep and (phase == "combat" or phase == "combat2") then
+                observeNative()
+                if t % 300 == 0 then
+                    report("NATIVE " .. coverageSummary())
+                end
+                assert(t - at < 3600, "Hornfel coverage stalled: " .. coverageSummary())
             end
             if phase == "start" and t >= 30 then
                 floor(3)
@@ -236,6 +289,12 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 clearTicks = alive and 0 or clearTicks + 1
                 if clearTicks >= 90 and not finished then
                     assert(rejoined)
+                    if lockstep then
+                        assert(
+                            mountedCoverageReady() and seenFloors[3] and seenFloors[4],
+                            "Missing native Hornfel phases"
+                        )
+                    end
                     finished = true
                     report("PASS host room, rejoin, floor and death")
                 end

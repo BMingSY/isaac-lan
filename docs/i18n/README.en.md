@@ -58,6 +58,9 @@ The first launch creates `isaac-lan/config.ini` in the game directory. On later 
 
 ```ini
 [network]
+; The host chooses state sync (state) or frame sync (lockstep). Guests follow automatically.
+; Both modes share one co-op save per slot. Resume in the original mode.
+sync_mode = state
 ; Guest input updates per second. Each player can choose 30 or 60 (default).
 ; At 30, input uses less bandwidth and can take one extra render frame.
 ; The host simulation rate and your local rendering rate are independent of this setting.

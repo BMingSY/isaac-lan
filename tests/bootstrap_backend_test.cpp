@@ -318,10 +318,9 @@ bool halfAllowed() {
     events.emplace_back("half.allowed");
     return ::halfAllowed;
 }
-void halfStarted() {
+void halfStep(const std::function<void()>& update) {
     events.emplace_back("half.started");
-}
-void halfCompleted() {
+    update();
     events.emplace_back("half.completed");
 }
 } // namespace isaac::runtime

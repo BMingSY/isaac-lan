@@ -12,6 +12,7 @@ import lab_profile
 from testing.discovery import ROOT, inventory, suite_command
 from testing.engine import BackendCleanupError, engine_process
 from testing.results import finish_run
+from testing.lockstep import check_lockstep
 from testing import lua as lua_support
 from testing.special_routes import build as build_special
 from testing.endings import build as build_endings
@@ -153,7 +154,8 @@ if not ok then assert(message:find("A shot failed to hand over: still", 1, true)
 
 
 @pytest.mark.parametrize("case", ["home", "home-debug", "dogma-warning"])
-def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("lockstep", [False, True])
+def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case, lockstep):
     import run_special_routes as runner
 
     labs = [tmp_path / role for role in ("host", "client")]
@@ -182,6 +184,7 @@ def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case
             str(output),
             "--case",
             case,
+            *(["--lockstep"] if lockstep else []),
         ],
     )
     commands = []
@@ -194,10 +197,105 @@ def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case
     with pytest.raises(RuntimeError, match="offline launch boundary"):
         runner.main()
     assert len(commands) == 1 and "--knife-fixture" in commands[0]
+    assert ("--lockstep" in commands[0]) == lockstep
     report = json.loads((output / "report.json").read_text())
     assert report["restored"] and not report["passed"]
     for lab in labs:
         assert (log_path(lab).parent / "options.ini").read_text() == "PopUps=1\n"
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("same", True),
+        ("final_half_step", True),
+        ("missing_run", False),
+        ("missing_checks", False),
+        ("missing_peer", False),
+        ("state", False),
+        ("mismatch", False),
+        ("failure", False),
+        ("missing_tail", False),
+        ("late_input", False),
+    ],
+)
+def test_lockstep_native_evidence(tmp_path, change, expected):
+    run = "sync_mode=lockstep\nlockstep_check tick=0 digest=101\n"
+    checks = "lockstep_check tick=30 digest=102\nlockstep_check tick=60 digest=103\n"
+    host = run + checks + run
+    client = {
+        "same": host,
+        "final_half_step": host.replace("lockstep_check tick=60 digest=103\n", ""),
+        "missing_run": run + checks,
+        "missing_checks": run + checks + "sync_mode=lockstep\n",
+        "state": host.replace("lockstep", "state"),
+        "mismatch": host.replace("digest=102", "digest=104"),
+        "failure": host + "network_failure=Peer disconnected",
+        "missing_tail": run + run,
+        "late_input": host + "network_peer_removed slot=1 reason=Unexpected lockstep input",
+    }.get(change)
+    for role, text in (("host", host), ("client", client)):
+        if text:
+            path = tmp_path / "engine" / role / "probe.log"
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+    report = {"passed": True}
+    check_lockstep(tmp_path, report)
+    assert report["passed"] is expected
+    report["passed"] = False
+    check_lockstep(tmp_path, report)
+    assert not report["passed"]
+
+
+@pytest.mark.parametrize(
+    ("errors", "expected"),
+    [
+        (("Peer disconnected", "", ""), True),
+        (("", "", ""), False),
+        (("", "Peer disconnected", ""), False),
+        (("Peer disconnected", "", "Peer disconnected"), False),
+        (("Unexpected frame", "", ""), False),
+    ],
+)
+def test_only_planned_lockstep_interruption_is_accepted(tmp_path, errors, expected):
+    for role in ("host", "client"):
+        path = tmp_path / "engine" / role / "probe.log"
+        path.parent.mkdir(parents=True)
+        with path.open("w") as log:
+            for error in errors:
+                log.write("sync_mode=lockstep\nlockstep_check tick=0 digest=50\n")
+                if role == "client" and error:
+                    log.write(f"network_failure={error}\n")
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, drop_link=True, expected_runs=3)
+    assert report["passed"] is expected
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, drop_link=True, expected_runs=4)
+    assert not report["passed"]
+
+
+@pytest.mark.parametrize("change", ["none", "missing", "shifted", "duplicate"])
+def test_lockstep_shared_actions(tmp_path, change):
+    events = ["C0", "C1", "A1", "A0"]
+    for role in ("host", "client"):
+        folder = tmp_path / "engine" / role
+        folder.mkdir(parents=True)
+        (folder / "probe.log").write_text("sync_mode=lockstep\nlockstep_check tick=0 digest=50\n")
+        trace = [
+            f"LAN_NETWORK LOCKSTEP_ACTION tick={i} kind={k} slot={s}\n"
+            for i, (k, s) in enumerate(events)
+        ]
+        if change == "missing":
+            trace.pop()
+        if role == "client":
+            if change == "shifted":
+                trace[-1] = trace[-1].replace("tick=3", "tick=4")
+            elif change == "duplicate":
+                trace.append(trace[-1])
+        (folder / "log.txt").write_text("".join(trace))
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, actions=True)
+    assert report["passed"] == (change == "none")
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -1386,3 +1484,101 @@ probe.finish(true)
 """,
         tmp_path,
     )
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("ok", True),
+        ("host_restart", False),
+        ("cold_gap", False),
+        ("bad_cursor", False),
+        ("wrong_seat", False),
+        ("no_handoff", False),
+        ("bad_prefix", False),
+        ("fallback", False),
+    ],
+)
+def test_lockstep_warm_and_cold_rejoin(tmp_path, change, expected):
+    start = "sync_mode=lockstep\n"
+    prefix = "lockstep_check tick=0 digest=101\nlockstep_check tick=30 digest=102\n"
+    resumed = "lockstep_check tick=60 digest=103\nlockstep_check tick=90 digest=104\n"
+    host = (
+        start
+        + prefix
+        + resumed
+        + "lockstep_replay=LIVE slot=1 verified=30 tick=43\n"
+        + "lockstep_replay=LIVE slot=1 verified=60 tick=74\n"
+    )
+    guest = (
+        start
+        + prefix
+        + "lockstep_replay=START from=8\nlockstep_replay=LIVE tick=43\n"
+        + "lockstep_replay=START from=0\n"
+        + start
+        + prefix
+        + resumed
+        + "lockstep_replay=LIVE tick=74\n"
+    )
+    host = {
+        "host_restart": host + start + prefix,
+        "wrong_seat": host.replace("slot=1", "slot=2"),
+        "fallback": host + "lockstep_recovery=WAITING\n",
+    }.get(change, host)
+    guest = {
+        "cold_gap": guest.replace("digest=103", "digest=999"),
+        "bad_cursor": guest.replace("from=0", "from=12"),
+        "no_handoff": guest.replace("lockstep_replay=LIVE tick=74", ""),
+        "bad_prefix": guest.replace("digest=102", "digest=123", 1),
+    }.get(change, guest)
+    for role, text in (("host", host), ("client", guest)):
+        path = tmp_path / "engine" / role / "probe.log"
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, replay=True)
+    assert report["passed"] is expected
+
+
+@pytest.mark.parametrize(
+    "fault", ["expected", "wrong_tick", "unchanged", "extra", "bad_restore", "no_wait"]
+)
+def test_lockstep_replay_mismatch_recovery(tmp_path, fault):
+    start = "sync_mode=lockstep\n"
+    prefix = "lockstep_check tick=0 digest=101\nlockstep_check tick=30 digest=102\n"
+    host = (
+        start
+        + prefix
+        + "lockstep_replay=LIVE slot=1 verified=30 tick=43\n"
+        + "lockstep_check tick=60 digest=103\n"
+        + "lockstep_replay=WAIT_CLEAR slot=1\nlockstep_recovery=WAITING\n"
+        + "lockstep_recovery=RESTORING\n"
+        + start
+        + prefix
+    )
+    failed = prefix.replace("digest=102", "digest=999")
+    message = "Lockstep desync tick=30 host=102 local=999\n"
+    if fault == "wrong_tick":
+        message = message.replace("tick=30", "tick=60")
+    if fault == "extra":
+        message += message
+    if fault == "no_wait":
+        host = host.replace("lockstep_recovery=WAITING", "")
+    guest = (
+        start
+        + prefix
+        + "lockstep_replay=START from=8\nlockstep_replay=LIVE tick=43\n"
+        + "lockstep_replay=START from=0\n"
+        + start
+        + (prefix if fault == "unchanged" else failed)
+        + message
+        + start
+        + (failed if fault == "bad_restore" else prefix)
+    )
+    for role, text in (("host", host), ("client", guest)):
+        path = tmp_path / "engine" / role / "probe.log"
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, replay=True, mismatch=True)
+    assert report["passed"] is (fault == "expected")

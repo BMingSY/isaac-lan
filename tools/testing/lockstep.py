@@ -1,0 +1,122 @@
+"""Cross-check native lockstep evidence on both sides of a protected run."""
+
+import re
+
+
+def _matched(host, client):
+    # The runner may stop between the peers' last two simulation steps.
+    common = min(len(host), len(client))
+    return common > 0 and host[:common] == client[:common] and abs(len(host) - len(client)) <= 1
+
+
+def check_lockstep(
+    output,
+    report,
+    *,
+    drop_link=False,
+    expected_runs=None,
+    actions=False,
+    replay=False,
+    mismatch=False,
+    stall=False,
+    roles=("host", "client"),
+):
+    peers, runs, logs = {}, {}, {}
+    for role in roles:
+        path = output / "engine" / role / "probe.log"
+        log = path.read_text(errors="replace") if path.exists() else ""
+        logs[role] = log
+        sessions = log.split("sync_mode=lockstep")
+        failures = [
+            (index, reason)
+            for index, session in enumerate(sessions)
+            for reason in re.findall(r"network_failure=([^\r\n]*)", session)
+        ]
+        # Packet loss is injected on the guest's first run only. The next
+        # disconnect must be an explicit exit, with no transport error.
+        expected = [(1, "Peer disconnected")] if drop_link and role == "client" else []
+        runs[role] = [
+            re.findall(r"lockstep_check tick=(\d+) digest=(\d+)", run) for run in sessions[1:]
+        ]
+        peers[role] = {
+            "runs": len(runs[role]),
+            "checks": sum(map(len, runs[role])),
+            "failed": failures != expected
+            or "sync_mode=state" in log
+            or (
+                "Lockstep desync" in log
+                and not (
+                    mismatch
+                    and role == "client"
+                    and log.count("Lockstep desync") == 1
+                    and "Lockstep desync tick=30 " in log
+                )
+            )
+            or "reason=Unexpected lockstep input" in log
+            or (expected_runs is not None and len(runs[role]) != expected_runs),
+        }
+    host = runs["host"]
+    match = (
+        bool(host)
+        and len(runs) > 1
+        and all(
+            len(host) == len(peer) and all(_matched(a, b) for a, b in zip(host, peer))
+            for role, peer in runs.items()
+            if role != "host"
+        )
+    )
+    if replay:
+        # A warm reconnect keeps the original simulator. The cold join must
+        # reproduce all earlier checks from tick zero, then reach the live tip.
+        guest = runs["client"]
+        handoffs = re.findall(
+            r"lockstep_replay=LIVE slot=1 verified=(\d+) tick=(\d+)", logs["host"]
+        )
+        starts = re.findall(r"lockstep_replay=START from=(\d+)", logs["client"])
+        match = (
+            len(host) == (2 if mismatch else 1)
+            and len(guest) == (3 if mismatch else 2)
+            and bool(guest[0])
+            and len(guest[0]) < len(host[0])
+            and guest[0] == host[0][: len(guest[0])]
+            and len(handoffs) == (1 if mismatch else 2)
+            and all(int(check) < int(tick) and check in dict(host[0]) for check, tick in handoffs)
+            and [tick for _, tick in handoffs]
+            == re.findall(r"lockstep_replay=LIVE tick=(\d+)", logs["client"])
+            and (not stall or "lockstep_replay=RESUME" not in logs["client"])
+            and len(starts) == 2
+            and int(starts[0]) > 0
+            and starts[1] == "0"
+        )
+        if mismatch:
+            match = (
+                match
+                and len(guest[1]) == 2
+                and guest[1][0] == host[0][0]
+                and guest[1][1][0] == host[0][1][0] == "30"
+                and guest[1][1][1] != host[0][1][1]
+                and logs["host"].count("lockstep_replay=WAIT_CLEAR slot=1") == 1
+                and logs["host"].count("lockstep_recovery=WAITING") == 1
+                and logs["host"].count("lockstep_recovery=RESTORING") == 1
+                and _matched(host[1], guest[2])
+            )
+        else:
+            match = (
+                match
+                and _matched(host[0], guest[1])
+                and all("lockstep_recovery=WAITING" not in log for log in logs.values())
+            )
+    report["lockstep"] = {"peers": peers, "matched": match}
+    if actions:
+        traces = []
+        for role in ("host", "client"):
+            path = output / "engine" / role / "log.txt"
+            text = path.read_text(errors="replace") if path.exists() else ""
+            traces.append(
+                re.findall(r"LAN_NETWORK LOCKSTEP_ACTION tick=(\d+) kind=([CA]) slot=(\d+)", text)
+            )
+        kinds = {(kind, slot) for _, kind, slot in traces[0]}
+        matched = traces[0] == traces[1] and kinds == {(k, s) for k in "CA" for s in "01"}
+        report["lockstep"]["actions"] = {"count": len(traces[0]), "matched": matched}
+        match = match and matched
+    report["passed"] = report["passed"] and match and not any(p["failed"] for p in peers.values())

@@ -3,6 +3,7 @@ local testInput = assert(_IsaacLanTestInput)
 -- game-owned; only the four angel variants require explicit fixture spawns.
 local native, host, port = assert(_IsaacLan), _IsaacLanTest.host, _IsaacLanTest.port
 local frame = _IsaacLanFrame
+local lockstep = false
 local renders, linked, chosen, finished = 0, false, false, false
 local caseIndex, phase, at = 1, "floor", 0
 local live, visible, views, caseViews, seen, passed = 0, 0, 0, 0, false, {}
@@ -19,7 +20,7 @@ Isaac.AddCallback(
     { Name = "Isolated Boss encounter protection" },
     ModCallbacks.MC_ENTITY_TAKE_DMG,
     function(_, _, _, flags, source)
-        if host and not finished then
+        if (host or lockstep) and not finished then
             local key = bossCases[caseIndex].key
             local signature = key .. ":" .. flags .. ":" .. source.Type .. ":" .. source.Variant
             if not protectedDamage[signature] then
@@ -149,6 +150,7 @@ function _IsaacLanFrame()
     local status = frame()
     assert(status.phase ~= 4 and status.phase ~= 9, status.error)
     if status.phase == 2 and not chosen then
+        lockstep = status.lockstep
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
@@ -247,6 +249,9 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             end
             mark("fight", tick)
         elseif phase == "fight" then
+            if lockstep then
+                caseViews = caseViews + 1
+            end
             local clear = false
             actor(0, function(player)
                 observeRoom(case)
@@ -357,7 +362,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 Isaac.DebugString("LAN_NETWORK PASS all selected Boss encounters")
             else
                 caseIndex = caseIndex + 1
-                live, visible, seen, forms = 0, 0, false, {}
+                live, visible, caseViews, seen, forms = 0, 0, 0, false, {}
                 heldMask, stomachRooms, stomachSource = 0, {}, nil
                 mark("floor", tick)
             end

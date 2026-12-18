@@ -8,6 +8,12 @@
 
 后端能力 `native_emotes` 表示可使用原版轮盘和表情接口。应用装配只在能力存在时安装与绑定这些接口；文字聊天可在缺少表情接口时使用普通气泡绘制。核心房间、会话和存档能力仍是启动所必需的，不支持时不能以空实现进入联机。
 
+## 帧同步的随机序列
+
+[会话后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/session_backend.cpp)的 `withSimulationRandom(seed, step)` 仅在帧同步的新开局、读档、原生逻辑更新、半帧更新、过场、进房初始化及非玩家实体更新期间使用。游戏线程在栈上暂存游戏所有的 MT19937 状态（RVA `0x8a0d20` 起的 624 个 32 位字）和游标（RVA `0x85d454` 的 32 位字），调用原生初始化函数（RVA `0x2f58d0`，fastcall，ECX 传入 32 位种子）。入口按版本签名核对，跳过指令中重定位的地址。回调正常返回或抛出 C++ 异常时恢复原状态，不保留指针，不改写随机函数。该作用域不覆盖关卡、道具和实体自有的随机数生成器。
+
+[房间后端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rooms.cpp)在帧同步中从当前房间的实体列表收集非玩家实体的原生更新入口（虚表偏移 `0xc`），按入口去重。调用时重新检查实体类型，仅从非玩家实体借读 `InitSeed`（偏移 `0x3ec`，32 位），交给会话层派生本次更新的种子。原生更新执行一次，返回时恢复外层随机序列。即使共享同一入口，玩家更新也保留原逻辑帧的随机序列。后端不接管实体或列表的所有权。安装失败时中止会话，下一局开始前移除动态 Hook。
+
 ## 更新入口与诊断实验
 
 正式更新、半帧更新和渲染入口使用[共享更新组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/bootstrap.cpp)。忏悔＋ [绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/bootstrap.cpp) 分别提供 `0x40b030`、`0x304230`、`0x3028a0`；房间与渲染方法使用 ECX 接收对象，半帧方法无参数。更新组安装失败只撤销自身 Hook，渲染安装独立重试；仅成功的半帧推进才通知运行层完成。
@@ -287,6 +293,8 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 `session_backend` 在原版 `Game::Controls` 返回后检查 `Game+0x265cc` 的重开淡出动作：`5` 为结算确认，`6` 为长按重开。只有运行层接收联机请求时才清除该动作、`+0x265c0` 的淡出透明度和 `+0x265d4` 的按住帧数；其他转场及单人调用原样保留。不会调用或复制带原生容器的 `Manager::RestartGame` 参数。
 
 `input::restartHeld` 通过既有原生动作查询读取本机 `ACTION_RESTART=18`，不使用网络模拟输入；XInput 手柄同时按住双肩键和双摇杆时识别为重开组合。组合包含聊天／表情快捷键时，界面关闭其临时输入状态，以重开组合操作为先。运行层负责按住时长和松开后才可重复提交的规则，不改写角色控制器身份。
+
+状态同步按座位保存回退点。同房帧同步下，每端只保留一份全队检查点，发起者的座位仍用于选择原生使用者。联机控制台换层前保存全队回退点并释放房间作用域，由原版在完整队伍上切换楼层，帧末重新接管房间。检查点只在本机持有，重建会话时清空。
 
 回退使用者源房只在完整权威房间、无借用作用域时激活；不激活客机远端存储壳，不跨清理持有 Room Scope。来源和回放参数由运行事务维护，选路与对象分配／释放由原版负责。[共享检查点组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rewind.cpp) 通过 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/rewind.cpp) 执行采集、恢复与原生选择；Home 只发布换层事务，客机仅回放主机实际选择，只有动画 12 恢复旧玩家位置。
 

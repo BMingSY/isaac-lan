@@ -314,7 +314,7 @@ DWORD initialize() {
     const auto config = isaac::configuration::load(directory / L"isaac-lan/config.ini");
     settings = config.settings;
     isaac::presentation::player_opacity::configure(settings.otherPlayersOpacity);
-    isaac::runtime::configureNetwork(settings.inputHz);
+    isaac::runtime::configureNetwork(settings.inputHz, settings.syncMode);
     isaac::logging::configure(settings.logLevel);
     isaac::diagnostics::configure(settings);
     isaac::logging::InitializationFailure logFailure;
