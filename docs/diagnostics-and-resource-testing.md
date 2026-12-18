@@ -55,7 +55,9 @@ python3 tools/check_performance.py "$ISAAC_RUN_OUTPUT" --output "$ISAAC_PERFORMA
 
 ## 带宽测量
 
-[`tools/datagram_relay.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/datagram_relay.py) 对客机下行共享预算，上行有独立共享预算，默认不限速；375000 字节／秒对应十进制 3 Mbps。`--relay-control` 接受 JSON 中的双向带宽、延迟、抖动、停传、丢包和重复参数，配置先完整校验再应用。中继实际丢弃、复制和重排完整 UDP 报文；停传窗口表示突发丢包。`run_network_engine.py --record-relay` 保存带时间戳的 UDP 报文，逐秒中继记录包含双向转发字节数与实际配置。弱网功能与状态年龄验收见[开发测试说明](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md)。
+[`tools/datagram_relay.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/datagram_relay.py) 对客机下行共享预算，上行有独立共享预算，默认不限速；375000 字节／秒对应十进制 3 Mbps。`--relay-control` 接受 JSON 中的双向带宽、延迟、抖动、停传、丢包和重复参数，配置先完整校验再应用。中继实际丢弃、复制和重排完整 UDP 报文。停传窗口表示突发丢包。`run_network_engine.py --record-relay` 保存带时间戳的 UDP 报文，逐秒中继记录包含双向转发字节数与实际配置。弱网功能与状态年龄验收见[开发测试说明](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md)。
+
+按 IPv4 链路限速时，在中继配置中设 `"ipv4_link": true`。`downstream_bytes_per_second` 是房主到所有客机的合计预算，`upstream_bytes_per_second` 是反向合计预算，零表示不限速。此时每个数据报按 UDP 载荷加 28 字节的 IPv4 和 UDP 首部计费，每个方向最多积累 1500 字节的突发额度。默认配置只计载荷并允许积累 65536 字节。转发计数始终只含载荷。抓包记录的是限速前的流量，按秒汇总时需逐包计入首部，并单独核对客机收到的更新频率、停顿和中继丢包。Steam 中继、VPN 封装和链路层开销不在该模型内。
 
 [`tools/analyze_delirium_performance.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/analyze_delirium_performance.py) 汇总载荷、应用频率和帧间隔；状态滞后需要 `tick_ms`／`utc_ms` 时钟校准，战斗成本排除加载窗口。
 

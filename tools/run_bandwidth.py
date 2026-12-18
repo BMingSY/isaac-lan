@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Measure a single sync mode under consecutive aggregate IPv4 bandwidth limits."""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import time
+
+from game_logs import log_path
+from lab_profile import ProtectedLabs, idle, validate_labs
+from testing import bandwidth
+from testing.engine import ROOT, configure_interrupts, engine_command, monitor_engine
+from testing.lockstep import check_lockstep
+from testing.lua import literal
+from testing.results import finish_run
+
+
+def main():
+    configure_interrupts()
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("host", "client", "build", "output"):
+        parser.add_argument("--" + name, type=Path, required=True)
+    parser.add_argument("--extra-client", type=Path, action="append", default=[])
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--latency-ms", type=int, default=40, help="Added one-way delay")
+    parser.add_argument("--lockstep", action="store_true")
+    parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
+    parser.add_argument(
+        "--limit-from-start", action="store_true", help="Apply the first cap during connection"
+    )
+    parser.add_argument(
+        "--step",
+        nargs=4,
+        action="append",
+        metavar=("LOAD", "SECONDS", "HOST_KBPS", "GUESTS_KBPS"),
+        help="Repeat idle/action/stress stages. Each uplink cap is aggregate. Zero is unlimited.",
+    )
+    args = parser.parse_args()
+    if args.latency_ms < 1:
+        parser.error("The recording relay requires positive latency")
+    try:
+        stages = bandwidth.plan(
+            args.step or [(kind, 20, 0, 0) for kind in ("idle", "action", "stress")]
+        )
+    except ValueError as e:
+        parser.error(str(e))
+    output = args.output.resolve()
+    labs = validate_labs([args.host, args.client, *args.extra_client], output, count=None)
+    roles = ["host", "client", *(f"client{i}" for i in range(2, len(labs)))]
+    idle(labs, exclusive=True)
+    output.mkdir(parents=True, exist_ok=False)
+    guard = ProtectedLabs(labs, output, roles=roles)
+    report = {"passed": False, "mode": "lockstep" if args.lockstep else "state", "steps": stages}
+    try:
+        (output / "backup.json").write_text(json.dumps(guard.report(), indent=2))
+        fixture = ROOT / "tests/state_bandwidth.lua"
+        script = output / "bandwidth.lua"
+        options = {"stages": stages, "lockstep": args.lockstep}
+        script.write_text(
+            "_IsaacLanTest.bandwidth = "
+            + literal(options)
+            + "\n"
+            + fixture.read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+        control = output / "relay.json"
+        initial = stages[0] if args.limit_from_start else {}
+        control.write_text(json.dumps(bandwidth.profile(initial)))
+        engine = output / "engine"
+        command = engine_command(
+            labs,
+            args.build,
+            engine,
+            script,
+            "LAN_NETWORK PASS bandwidth",
+            "--frontend",
+            "--menu-start",
+            "--automatic",
+            "--menu-port",
+            str(args.port),
+            "--latency-ms",
+            str(args.latency_ms),
+            "--client-input-hz",
+            str(args.client_input_hz),
+            "--record-relay",
+            "--relay-control",
+            str(control),
+            "--scenario-timeout",
+            str(90 + stages[-1]["finish"] // 10),
+        )
+        if args.lockstep:
+            command.append("--lockstep")
+        for lab in labs[2:]:
+            command.extend(("--extra-client", str(lab)))
+        report["command"] = command
+        boundaries = []
+        report["relay_boundaries"] = boundaries
+        host_log = log_path(labs[0])
+        # A prior run in the protected profile may already contain phase markers.
+        host_log.unlink(missing_ok=True)
+
+        def observe():
+            if not host_log.is_file():
+                return
+            entries = re.findall(
+                r"LAN_NETWORK BW phase=(\d+)", host_log.read_text(errors="replace")
+            )
+            if not entries or int(entries[-1]) == len(boundaries):
+                return
+            index = len(boundaries)
+            if int(entries[-1]) != index + 1 or index > len(stages):
+                raise RuntimeError("Skipped bandwidth phase")
+            # The final marker releases both caps before the normal save/exit transaction.
+            profile = bandwidth.profile(stages[index] if index < len(stages) else {})
+            pending = control.with_suffix(".tmp")
+            pending.write_text(json.dumps(profile))
+            pending.replace(control)
+            boundaries.append(time.monotonic())
+
+        report["returncode"] = monitor_engine(command, output / "engine.log", observe)
+        if report["returncode"] or len(boundaries) != len(stages) + 1:
+            raise RuntimeError("Incomplete bandwidth run. See engine.log")
+        result = json.loads((engine / "result.json").read_text())
+        report["relay"] = result["relay_profile"]
+        bandwidth.verify_limits(json.loads((engine / "relay-samples.json").read_text()), stages)
+        traffic = bandwidth.traffic(engine / "relay/datagrams.bin", boundaries)
+        for step, offered in zip(stages, traffic):
+            step.update(offered)
+            step["peers"] = {}
+        for role in roles:
+            log = (engine / role / "log.txt").read_text(errors="replace")
+            for step, values in zip(stages, bandwidth.observations(log, stages)):
+                step["peers"][role] = values
+        report["passed"] = True
+        if args.lockstep:
+            check_lockstep(output, report, expected_runs=1, roles=roles)
+    finally:
+        finish_run(guard, report, output)
+    print(json.dumps(stages, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

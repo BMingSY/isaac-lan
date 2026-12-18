@@ -10,6 +10,12 @@ import threading
 import time
 
 
+IPV4_UDP_HEADERS = 20 + 8
+IPV4_MTU = 1500
+DEFAULT_BURST = 65536
+DATAGRAM_HEADER = struct.Struct("!dBH")
+
+
 class DatagramRelay:
     def __init__(self, listen_port, target_port, delay_ms, record_path=None):
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -19,6 +25,7 @@ class DatagramRelay:
         self.delay, self.jitter = delay_ms / 1000, 0
         self.loss, self.duplicate = 0, 0
         self.downstream_bytes_per_second = self.upstream_bytes_per_second = 0
+        self.ipv4_link = False
         self.stall = (0, 0)
         self.downstream_bytes = self.upstream_bytes = self.connections = 0
         self.dropped = self.duplicates = self.max_packet_bytes = 0
@@ -37,6 +44,9 @@ class DatagramRelay:
         loss = settings.get("loss_percent", 0)
         duplicate = settings.get("duplicate_percent", 0)
         rates = [settings.get(name + "_bytes_per_second", 0) for name in ("downstream", "upstream")]
+        ipv4_link = settings.get("ipv4_link", False)
+        if not isinstance(ipv4_link, bool):
+            raise ValueError("Invalid IPv4 link setting")
         interval, duration = settings.get("stall_every_ms", 0), settings.get("stall_ms", 0)
         numbers = (delay, jitter, loss, duplicate, interval, duration)
         if any(type(x) not in (int, float) or not math.isfinite(x) or x < 0 for x in numbers):
@@ -49,12 +59,14 @@ class DatagramRelay:
             raise ValueError("Invalid UDP burst-loss interval")
         self.delay, self.jitter = delay / 1000, jitter / 1000
         self.loss, self.duplicate = loss / 100, duplicate / 100
+        self.ipv4_link = ipv4_link
         self.downstream_bytes_per_second, self.upstream_bytes_per_second = rates
         self.stall = (interval / 1000, duration / 1000)
 
     def settings(self):
         return {
             "transport": "udp",
+            "ipv4_link": self.ipv4_link,
             "delay_ms": self.delay * 1000,
             "jitter_ms": self.jitter * 1000,
             "loss_percent": self.loss * 100,
@@ -73,7 +85,7 @@ class DatagramRelay:
         rng = random.Random(103)
         sequence, queued = 0, 0
         began = credited = time.monotonic()
-        credit = [65536.0, 65536.0]
+        credit = [float(DEFAULT_BURST)] * 2
         try:
             while not self.stop.is_set():
                 readable, _, _ = select.select([self.listener, *upstream], [], [], 0.002)
@@ -102,7 +114,9 @@ class DatagramRelay:
                         self.max_packet_bytes = max(self.max_packet_bytes, len(data))
                         if self.record:
                             # Timestamp, direction, payload length, complete UDP payload.
-                            self.record.write(struct.pack("!dBH", now, direction, len(data)) + data)
+                            self.record.write(
+                                DATAGRAM_HEADER.pack(now, direction, len(data)) + data
+                            )
                         interval, duration = self.stall
                         burst = (
                             interval
@@ -123,8 +137,12 @@ class DatagramRelay:
                             queued += len(data)
                 now = time.monotonic()
                 rates = [self.upstream_bytes_per_second, self.downstream_bytes_per_second]
+                # The optional link profile charges IP and UDP headers as well as payloads.
+                # One MTU of burst credit prevents idle time from hiding a slow link.
+                wire = self.ipv4_link
+                burst = IPV4_MTU if wire else DEFAULT_BURST
                 for direction, rate in enumerate(rates):
-                    credit[direction] = min(65536, credit[direction] + rate * (now - credited))
+                    credit[direction] = min(burst, credit[direction] + rate * (now - credited))
                 credited = now
                 deferred = []
                 blocked = set()
@@ -138,7 +156,11 @@ class DatagramRelay:
                     # Preserve due-order within each bandwidth queue. Letting
                     # later small packets spend its credit can permanently
                     # starve MTU-sized fragments under sustained load.
-                    if direction in blocked or (rates[direction] and credit[direction] < len(data)):
+                    cost = len(data) + (IPV4_UDP_HEADERS if wire else 0)
+                    # Charge oversized test packets in full, carrying any debt forward.
+                    if direction in blocked or (
+                        rates[direction] and credit[direction] < min(cost, burst)
+                    ):
                         blocked.add(direction)
                         deferred.append(packet)
                         continue
@@ -150,7 +172,7 @@ class DatagramRelay:
                         continue
                     queued -= len(data)
                     if rates[direction]:
-                        credit[direction] -= len(data)
+                        credit[direction] -= cost
                     if direction:
                         self.downstream_bytes += len(data)
                     else:

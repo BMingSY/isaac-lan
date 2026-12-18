@@ -43,6 +43,29 @@ class DatagramRelayTest(unittest.TestCase):
             client.close()
             server.close()
 
+    def test_ipv4_link_charges_headers_and_limits_initial_burst(self):
+        with (
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server,
+            socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client,
+        ):
+            server.bind(("127.0.0.1", 0))
+            server.settimeout(1)
+            relay = DatagramRelay(0, server.getsockname()[1], 0)
+            try:
+                relay.configure({"ipv4_link": True, "upstream_bytes_per_second": 4000}, 0)
+                start = time.monotonic()
+                # 100 x (2 bytes + 28 bytes of IPv4/UDP) uses the initial 1500 bytes
+                # and another 375 ms of bandwidth. Payload alone would fit.
+                for number in range(100):
+                    client.sendto(number.to_bytes(2, "big"), relay.listener.getsockname())
+                for number in range(100):
+                    self.assertEqual(server.recvfrom(65536)[0], number.to_bytes(2, "big"))
+                self.assertGreaterEqual(time.monotonic() - start, 0.32)
+                self.assertEqual(relay.upstream_bytes, 200)
+                self.assertEqual(relay.dropped, 0)
+            finally:
+                relay.close()
+
     def test_loss_reordering_duplication_and_recovery(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         server.bind(("127.0.0.1", 0))
@@ -108,6 +131,7 @@ class DatagramRelayTest(unittest.TestCase):
                 {"jitter_ms": float("nan")},
                 {"upstream_bytes_per_second": -1},
                 {"stall_ms": 100},
+                {"ipv4_link": "yes"},
             ):
                 with self.assertRaises(ValueError):
                     relay.configure(profile, 20)

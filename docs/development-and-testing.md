@@ -312,6 +312,15 @@ python tools/engine_test.py run special-routes -- \
 
 `tear-trajectory` 用正常射击输入覆盖静止、横向往返、0.6／1.6 弹速、尿一／妈妈的高跟鞋改变射程及快速点射。每组停止射击后等待确认完成，要求产生的预览全部接管，并分别核对超时、碰墙和落地计数。与 `attack-mirror` 复用进程检查镜面；沿用每方向 40 ms 的中继。离线 `presentation.tear-motion` 对照 [tear_motion.csv](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/tear_motion.csv) 中的原生轨迹，验证弹速、惯性和纵向运动；`presentation.attack-prediction` 对照原生小数冷却的发射时刻。
 
+[带宽测量](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 在一组隔离进程内依次测量静止、移动射击和约 96 枚移动弹幕下的移动射击。每次启动选择一个模式。用相同的游戏后端、人数、延迟和负载对照，分别指定新的输出目录。追加 `--extra-client` 可增加客机。每个 `--step` 依次指定场景（`idle`、`action` 或 `stress`）、按 30 Hz 计算的模拟秒数、房主上行上限和全体客机合计上行上限。单位为十进制 kbps，0 表示不限速。默认进入游戏后开始限速，传入 `--limit-from-start` 可从连接时就采用首段限速。最后一个阶段结束后解除限制并保存退出。状态同步可用 `--client-input-hz 30` 测量低频输入，默认值为 60。
+
+```sh
+python3 tools/run_bandwidth.py --host "$HOST" --client "$CLIENT" --build "$BUILD" --port "$PORT" --output "$STATE_OUTPUT" --latency-ms 40 --step action 20 0 0 --step stress 20 0 0 --step stress 20 256 128
+python3 tools/run_bandwidth.py --host "$HOST" --client "$CLIENT" --build "$BUILD" --port "$PORT" --output "$LOCKSTEP_OUTPUT" --latency-ms 40 --lockstep --step action 20 0 0 --step stress 20 0 0 --step stress 20 256 128
+```
+
+`report.json` 分阶段列出[限速前流量](https://github.com/BMingSY/isaac-lan/blob/main/docs/diagnostics-and-resource-testing.md#带宽测量)和各端的逻辑帧推进速度、实际更新次数、跳过帧数、最长更新间隔、Ping 和弹幕数量。流量统计跳过开头两秒和结尾半秒，仅取完整秒。状态同步可能跳过中间视图，判断限速是否足够时需核对客机实际更新次数及停顿。报告通过仅代表场景和证据完整，不能代替流畅度判定。
+
 `weak-network` 用正常客机输入核对八次主动道具使用不丢失、不重复，以及状态／库存恢复和停止后的预测收敛。固定战斗阶段保留两个 Horf 和两个 Attack Fly 的原生 AI 与弹幕，客机必须取得足够的战斗状态样本；结束后清理夹具实体和弹幕。使用 `--latency-ms 45 --relay-control tests/fixtures/udp_weak_network.json --case weak-network --case motion` 在同一对进程检查碰墙／松键。[UDP 中继](https://github.com/BMingSY/isaac-lan/blob/main/tools/datagram_relay.py)实际丢弃完整报文、复制报文并按抖动后的时间重排；停传窗口表示突发丢包，排队超过 500 ms 或容量上限也会丢弃。[配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)包含基础 RTT 90 ms、每方向 ±20 ms 抖动、双向限速、5% 丢包和 2% 重复。现场 Ping 还包含调度开销；无损对照移除丢包、抖动与限速。离线 `net.udp-loss` 通过真实套接字覆盖缺片、重排、重复、可靠按键计数、压缩基线恢复和换层。`net.udp-large-recovery` 使用约 88 KiB 的变化区，在 180 tick 测量窗口后另行停传 30 tick，确认视图已滞后，再恢复中继并要求 8 秒内收到停传之后的新状态；测量窗口中的吞吐与已收到视图间隔仍单独检查，恢复期间继续丢包／复制并逐字节核对内容。它不将低频恢复判定为可游玩的刷新率。
 
 弱网报告同时记录到达时的状态年龄、相邻应用间隔和按时间加权的视图年龄，并使用[场景阈值](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/weak_network_limits.json)判定整体结果；超过阈值时，即使动作和恢复成功也不算通过。该阈值面向上述标准弱网配置，其他条件通过 `--delivery-limits` 指定预算并随报告保留。离线 `net.world-pacing` 验证有界突发、恢复流量计费、拥塞退让、稳定 RTT 抬升后的恢复及应用卡顿隔离；`net.world-emission` 检查过期分片替换和替代视图的完成保障；`net.incoming-queue` 检查并发交接、可靠顺序与代次清理，真实 UDP 的 `net.receive-isolation` 检查慢消费者不会阻塞同一监听端点的其他连接；`net.world-shards-overhead` 核对小视图冗余及包数预算；`presentation.motion-recovery` 验证断流后的逐帧追赶上限、持续确认、停止和视图清理。时间加权的视图年龄计入等待下一份状态期间持续变旧的时间，避免降低发送频率后仅靠到达样本得出改善结论。时间来自同一 Windows 机器上的隔离主客机，不能直接用于不同机器而未校准的时钟。对照须使用相同场景和中继配置，分别冻结构建及夹具，保留每轮失败和恢复记录。
