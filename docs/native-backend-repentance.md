@@ -153,6 +153,7 @@ Hornfel／Horny Boys 的持有炸弹容器位于 `NPC+0xb40`，分别限定两�
 | 原生操作 | 忏悔入口与布局 |
 | --- | --- |
 | 开始入场 | `0x3e9ab0`，thiscall 接收 `RoomTransition*` 与两个 Boss ID，清栈 8 字节；转场对象为 `Game+0x1b6c0` |
+| 入场动画 | 联机单独播放 Boss 入场时，仅在转场模式 `+0` 为 0 时将 `+0x1c` 的动画类型设为普通步行（0）。进行中的转场保留原生动画类型 |
 | 原生推进 | `0x3ebfd0`，thiscall，无栈参数；模式 `+0` 的 2／3 为入场与退出阶段，Boss 标记为原生入场设置、原生更新与绘制读取的单字节 `+0x348` |
 | 入场角色 | `RoomTransition+0x340` 是登记到实体的 EntityPtr；用已校验的 `0x28cf00` fastcall 赋值，ECX 为引用槽、EDX 为当前房间首位角色，保留移除时清空引用的原生机制 |
 | 控制恢复 | `0x51dab0`，thiscall 接收 `Game+0x1ba40` 的 PlayerManager 与 true，清栈 4 字节；原生从管理器 `+0x10/+0x14` 的名单设置 `Player+0x360` |

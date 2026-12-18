@@ -21,6 +21,8 @@ constexpr unsigned firstBossOffset = 0x1bb0, secondBossOffset = 0x1bb4;
 constexpr unsigned controllerOffset = 0x161c, controlsOffset = 0x410, markerOffset = 0x238;
 constexpr unsigned hudOffset = 0x1da04, hudVisibleOffset = 0x54cc, hudStride = 0x6dc;
 #endif
+constexpr unsigned animationOffset = 0x1c;
+constexpr int walkAnimation = 0, rewindAnimation = 12;
 struct lua_State {
     struct Table {
         std::map<std::string, double> values;
@@ -389,8 +391,11 @@ int main() {
 
         reset();
         audience = 0;
+        field<int>(transition(), animationOffset) = rewindAnimation;
         field<int>(transition(), 0x14) = 77;
         start(30, 31);
+        require(field<int>(transition(), animationOffset) == rewindAnimation,
+                "Standalone intro overwrote a native rewind");
         require(starts == 1 && observedFirst == 30 && observedSecond == 31 && observedIndex == 77 &&
                     collect(0).empty() && !presentation::playedIntro() && !assignments,
                 "Ordinary native intro was adapted or published");
@@ -447,9 +452,20 @@ int main() {
         require(!restores, "Repentance+ control restoration bypassed its native guard");
 #endif
         reset();
+        constexpr int entering = 1;
+        field<int>(transition(), 0) = entering;
+        field<int>(transition(), animationOffset) = rewindAnimation;
+        start();
+        require(starts == 1 && field<int>(transition(), animationOffset) == rewindAnimation,
+                "Boss intro overwrote an in-progress native transition");
+        reset();
         audience = 3;
         playerRooms[1] = 10;
+        // The last completed transition may still describe an hourglass use.
+        field<int>(transition(), animationOffset) = rewindAnimation;
         isaac::rooms::withRoomPlayers(0, [] { start(256, 20); });
+        require(field<int>(transition(), animationOffset) == walkAnimation,
+                "Host intro inherited a completed hourglass animation");
         require(starts == 1 && observedIndex == 10 && observedDimension == 0 &&
                     observedRoster == 3 && observedActor == players[0].data() &&
                     presentation::introActive(),
@@ -576,10 +592,13 @@ int main() {
         reset();
         replica = true;
         localSlot = 1;
+        field<int>(transition(), animationOffset) = rewindAnimation;
         require(apply(event(1, 100, 4, 1, 0, 10)) && starts == 1 && localOnly &&
                     observedActor == players[1].data() && observedRoster == 2 &&
                     currentRoster() == 15,
                 "Replica intro did not replay in its borrowed local roster");
+        require(field<int>(transition(), animationOffset) == walkAnimation,
+                "Replica intro inherited a completed hourglass animation");
         require(apply(event(1, 100, 4, 1, 0, 10)) && starts == 1,
                 "Replica replayed a duplicate event");
         require(apply(event(2, 9, 4, 1, 0, 10)) && starts == 2,
