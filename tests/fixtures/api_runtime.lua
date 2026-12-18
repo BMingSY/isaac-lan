@@ -68,6 +68,7 @@ return function(root)
                 ready = p.ready,
                 authority = slot == 0 and 1 or 0,
                 lockstep = p.lockstep and 1 or 0,
+                syncMode = p.lockstep and "lockstep" or "state",
                 slot = slot,
                 players = p.players or 2,
                 connected = p.connected or 3,
@@ -151,6 +152,7 @@ return function(root)
         end
         for _, name in ipairs({
             "sync/effect_classes",
+            "api/sync_modes",
             "api/challenges",
             "api/effect_sync",
             "api/codec",

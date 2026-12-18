@@ -106,6 +106,7 @@ compat/characters/keeper
 sync/effect_classes
 api/codec
 api/state
+api/sync_modes
 api/challenges
 api/effect_sync
 api/lifecycle

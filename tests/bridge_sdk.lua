@@ -45,14 +45,26 @@ end)
 gm:render()
 assert(renders == 0, "View preparation fell back to a single-player view")
 guest.active = 0
+guest.lockstep = true
+assert(g:IsLockstep() and not g:IsActive())
+guest.lockstep = false
 assert(
     not g:IsReady() and g:View() == nil and not g:IsAuthority(),
     "A LAN ending or lobby fell back to solo while native players remained"
 )
 guest.networked = 0
-assert(g:IsReady() and not g:View().networked and g:IsAuthority())
+assert(g:IsReady() and not g:View().networked and g:IsAuthority() and not g:IsLockstep())
 guest.active, guest.networked = 1, 1
+host.lockstep, guest.lockstep = true, true
+assert(h:IsLockstep() and h:IsAuthority() and g:IsLockstep() and not g:IsAuthority())
+local apply = guest.bridge.states.apply
+guest.bridge.states.apply = function()
+    error("Lockstep guest applied a Mod snapshot")
+end
 host.bridge.commit()
+guest.bridge.commit()
+guest.bridge.states.apply = apply
+host.lockstep, guest.lockstep = false, false
 guest.bridge.commit()
 local withView = guest.env._IsaacLan.api_with_local_view
 guest.env._IsaacLan.api_with_local_view = function()
@@ -259,6 +271,7 @@ local effect = solo:Action("effect", {
 })
 assert(effect:Request(nil, { player = secondBody }).status == "applied" and soloCalls == 1)
 assert(effect:Request({ unexpected = true }).code == "invalid_payload" and soloCalls == 1)
+assert(not solo:IsLockstep())
 solo:Close()
 soloMod:render()
 assert(soloRenders == 1 and next(soloMod.callbacks) == nil)

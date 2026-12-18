@@ -4,6 +4,7 @@ local registry = {}
 bridge.registry = registry
 local definitions, targets, exports, sourceCache = {}, {}, {}, {}
 local pendingSources = {}
+local syncModes = _IsaacLanModules["api/sync_modes"]
 local function identify(source)
     if not sourceCache[source] then
         sourceCache[source] = native.api_mod_info(source, false) or false
@@ -94,8 +95,7 @@ local function attach(entry, target)
         -- name) must not deactivate the instance already matched and probed.
         return
     end
-    if not entry.enabled then
-        setState(entry, "disabled", "configuration")
+    if not entry.enabled or not entry.allowed then
         return
     end
     local source = pendingSources[target]
@@ -145,6 +145,46 @@ function registry.observeRequire(source, name, value)
     local loaded = exports[info.directory] or {}
     exports[info.directory] = loaded
     loaded[name] = value
+end
+-- A mode change is temporary. Keep the source match and callback wrappers,
+-- but roll back installed methods, SDK handles and independent actions.
+local function suspend(entry, reason)
+    uninstall(entry)
+    if entry.authorityCleanup then
+        entry.authorityCleanup()
+        entry.authorityCleanup = nil
+    end
+    setState(entry, "disabled", reason)
+end
+local function activate(entry)
+    if not entry.enabled or not entry.allowed then
+        setState(entry, "disabled", not entry.enabled and "configuration" or "sync_mode")
+        return true
+    end
+    local definition = entry.definition
+    setState(
+        entry,
+        entry.target and "pending" or "not_detected",
+        entry.target and "enabled" or "waiting_for_mod"
+    )
+    if definition.authority then
+        local ok, cleanup = pcall(definition.authority, bridge.api)
+        if not ok or type(cleanup) ~= "function" then
+            setState(entry, "error", ok and "missing_authority_cleanup" or tostring(cleanup))
+            return false, "authority_install_failed"
+        end
+        entry.authorityCleanup = cleanup
+    end
+    if entry.target then
+        probe(entry)
+    else
+        for _, target in ipairs(targets) do
+            if target.mod.Name == definition.modName then
+                attach(entry, target)
+            end
+        end
+    end
+    return true
 end
 function registry.register(definition)
     assert(
@@ -203,44 +243,40 @@ function registry.register(definition)
             "invalid_compatibility_target"
         )
     end
+    local state, lockstep = syncModes(definition.syncModes, "invalid_adapter_sync_modes")
     definition = bridge.copy(definition)
+    local modes = { state = state, lockstep = lockstep }
     local entry = {
         definition = definition,
         enabled = native.api_setting(definition.id) ~= false,
         callbackIds = callbackIds,
+        modes = modes,
+        allowed = modes[bridge.info().syncMode or "state"],
     }
     definitions[definition.id] = entry
-    setState(
-        entry,
-        entry.enabled and "not_detected" or "disabled",
-        entry.enabled and "waiting_for_mod" or "configuration"
-    )
-    if entry.enabled and definition.authority then
-        local ok, cleanup = pcall(definition.authority, bridge.api)
-        if ok and type(cleanup) == "function" then
-            entry.authorityCleanup = cleanup
-        else
-            setState(entry, "error", tostring(cleanup))
-        end
-    end
-    for _, target in ipairs(targets) do
-        if target.mod.Name == definition.modName then
-            attach(entry, target)
-        end
-    end
+    activate(entry)
     return function()
-        uninstall(entry)
-        if entry.authorityCleanup then
-            entry.authorityCleanup()
-            entry.authorityCleanup = nil
-        end
         entry.enabled = false
-        setState(entry, "disabled", "unregistered")
+        suspend(entry, "unregistered")
     end
 end
-function registry.poll()
+function registry.poll(info)
+    info = info or bridge.info()
+    -- Keep the installed set while a guest reconnects and awaits the host's mode.
+    local mode = info.syncMode or (info.networked ~= 1 and "state")
     for _, entry in pairs(definitions) do
-        probe(entry)
+        if mode and entry.allowed ~= entry.modes[mode] then
+            entry.allowed = entry.modes[mode]
+            if entry.enabled then
+                if entry.allowed then
+                    activate(entry)
+                else
+                    suspend(entry, "sync_mode")
+                end
+            end
+        else
+            probe(entry)
+        end
     end
 end
 function registry.nativeIntegration(mod)
@@ -265,32 +301,10 @@ function registry.enable(id, enabled)
         return true
     end
     entry.enabled = enabled
-    if not enabled then
-        uninstall(entry)
-        if entry.authorityCleanup then
-            entry.authorityCleanup()
-            entry.authorityCleanup = nil
-        end
-        setState(entry, "disabled", "configuration")
-    else
-        setState(entry, entry.target and "pending" or "not_detected", "enabled")
-        if entry.definition.authority then
-            local ok, cleanup = pcall(entry.definition.authority, bridge.api)
-            if not ok or type(cleanup) ~= "function" then
-                setState(entry, "error", ok and "missing_authority_cleanup" or tostring(cleanup))
-                return false, "authority_install_failed"
-            end
-            entry.authorityCleanup = cleanup
-        end
-        if not entry.target then
-            for _, target in ipairs(targets) do
-                if target.mod.Name == entry.definition.modName then
-                    attach(entry, target)
-                end
-            end
-        end
-        probe(entry)
+    if enabled then
+        return activate(entry)
     end
+    suspend(entry, "configuration")
     return true
 end
 function registry.status()
@@ -300,6 +314,7 @@ function registry.status()
         result[#result + 1] = {
             id = id,
             adapterVersion = entry.definition.adapterVersion,
+            syncModes = bridge.copy(entry.definition.syncModes or { "state" }),
             state = entry.state,
             reason = entry.reason,
             authority = entry.authorityCleanup ~= nil,

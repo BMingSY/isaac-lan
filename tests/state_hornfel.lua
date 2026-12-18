@@ -6,6 +6,7 @@ local native, host, port = assert(_IsaacLan), _IsaacLanTest.host, _IsaacLanTest.
 local linked, chosen, finished, renders = false, false, false, 0
 local lockstep, runs = false, 0
 local phase, at, origin, arena = "start", 0, nil, nil
+local expectedGuestRoom
 local departed, rejoined, leaveRequested, joinRequested = false, false, false, false
 local exitAt, snapshots, held, seenFloors, clearTicks = nil, 0, 0, {}, 0
 local visible, railViews, cartViews = 0, 0, 0
@@ -110,6 +111,11 @@ local function enterArena()
     end
     assert(arena, "Mines boss room missing")
     assert(native.rooms_move(0, arena, 0, -1))
+    expectedGuestRoom = origin
+end
+local function moveGuest(destination)
+    assert(native.rooms_move(1, destination, 0, -1))
+    expectedGuestRoom = destination
 end
 local function setup(variant)
     actor(0, function()
@@ -148,16 +154,7 @@ local function setup(variant)
     )
 end
 local MINECART = 965
-local function observeNative()
-    if not native.rooms_ready() then
-        return
-    end
-    local positions = native.rooms_positions()
-    if native.rooms_connected() == 3 then
-        assert(positions["0"].index == positions["1"].index, "Hornfel split the party")
-    else
-        assert(positions["0"] and not positions["1"], "Absent player still in arena")
-    end
+local function observeArena()
     local entities = Isaac.GetRoomEntities()
     local carts = {}
     for _, e in ipairs(entities) do
@@ -184,6 +181,24 @@ local function observeNative()
             end
         end
     end
+end
+local function observeNative()
+    if not native.rooms_ready() then
+        return
+    end
+    local positions = native.rooms_positions()
+    local hostRoom, guestRoom = positions["0"], positions["1"]
+    assert(hostRoom and hostRoom.index == arena, "Hornfel host left the arena")
+    if native.rooms_connected() == 3 then
+        assert(
+            guestRoom and guestRoom.index == expectedGuestRoom,
+            "Hornfel guest did not follow the scheduled room transition"
+        )
+    else
+        assert(not guestRoom, "Absent player still in arena")
+    end
+    -- Both peers inspect the arena even while the guest is in the starting room.
+    assert(native.rooms_with_player(0, observeArena))
 end
 local gate = native.net_gate
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
@@ -225,13 +240,13 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 phase, at = "combat", t
             elseif phase == "combat" then
                 if t == at + 60 then
-                    assert(native.rooms_move(1, arena, 0, -1))
+                    moveGuest(arena)
                     report("ENTER_OCCUPIED")
                 elseif t == at + 350 then
-                    assert(native.rooms_move(1, origin, 0, -1))
+                    moveGuest(origin)
                     report("LEAVE_ROOM")
                 elseif t == at + 400 then
-                    assert(native.rooms_move(1, arena, 0, -1))
+                    moveGuest(arena)
                     report("REENTER_ROOM")
                 end
                 if native.rooms_connected() == 1 then
@@ -258,7 +273,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 phase, at = "combat2", t
             elseif phase == "combat2" then
                 if t == at + 60 then
-                    assert(native.rooms_move(1, arena, 0, -1))
+                    moveGuest(arena)
                     report("ENTER_NEXT_FLOOR")
                 elseif t >= at + 500 then
                     actor(0, function(p)

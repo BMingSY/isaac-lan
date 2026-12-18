@@ -1,6 +1,7 @@
 local api, wrapping = assert(IsaacLAN), _IsaacLanModules["compat/mods/wrapping"]
 local definition = {
     id = "isaac-lan.compat.eid",
+    syncModes = { "state", "lockstep" },
     adapterVersion = 4,
     modName = "External Item Descriptions",
     targets = { { workshopId = "836319872" } },
@@ -101,6 +102,7 @@ function definition.install(target, api)
                 and lan:IsActive()
                 and lan:IsReady()
                 and not lan:IsAuthority()
+                and not lan:IsLockstep()
                 and self:EntitySanityCheck(entity)
                 and not self:IsGridEntity(entity)
                 and replicaMarker(entity)
@@ -185,7 +187,7 @@ function definition.dispatch(target, record, ...)
             target.mod:setPlayer()
             if render then
                 return renderRoom(
-                    not lan:IsAuthority(),
+                    not lan:IsAuthority() and not lan:IsLockstep(),
                     record.original,
                     table.unpack(args, 1, args.n)
                 )

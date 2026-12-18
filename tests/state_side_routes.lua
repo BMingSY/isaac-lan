@@ -76,6 +76,7 @@ local rooms, roomNumber, buttons, visited = {}, 0, 0, {}
 local knife, shadow = false, false
 -- Escape belongs to the current Level, rather than the run-wide Game flags.
 local escapeFlag = LevelStateFlag.STATE_MINESHAFT_ESCAPE
+local minimumChaseTicks, tunnelWaitTicks = 11, 60
 local chaseRooms, chaseMotion = {}, 0
 local chaseRoom
 local walkOrigin, walkDistance, walkSamples = nil, 0, 0
@@ -472,7 +473,10 @@ local function mines(t)
                 t - sample.start > 50 and (position.index ~= knifeRoom or t - sample.start > 150)
             then
                 assert(tracked, "Mother's Shadow disappeared after leaving the knife room")
-                assert(sample.motion > 10, "Mother's Shadow did not chase in this room")
+                assert(
+                    sample.motion >= minimumChaseTicks,
+                    "Mother's Shadow did not chase in room " .. position.index
+                )
             end
         end)
     end
@@ -598,8 +602,12 @@ local function mines(t)
                     report("CHECKED guest direction input after minecart entrance")
                 else
                     local count = 0
-                    for _, sample in pairs(chaseRooms) do
-                        assert(sample.motion > 10, "Escape room lacked actual Shadow movement")
+                    for index, sample in pairs(chaseRooms) do
+                        report("CHASE_ROOM index=" .. index .. " motion=" .. sample.motion)
+                        assert(
+                            sample.motion >= minimumChaseTicks,
+                            "Escape room lacked actual Shadow movement: " .. index
+                        )
                         count = count + 1
                     end
                     assert(count >= 2 and chaseMotion > 20, "Shadow did not chase across rooms")
@@ -620,8 +628,19 @@ local function mines(t)
                 beginWalk(p, "return-walk", t)
                 return
             end
-            if t - stepAt <= 60 then
+            if t - stepAt <= tunnelWaitTicks then
                 return
+            end
+            -- The pickup room can still be waking the Shadow when the door
+            -- opens. Keep sampling under the room's existing chase deadline.
+            if knife and position.dimension == 1 then
+                local sample = assert(chaseRooms[position.index])
+                if sample.motion < minimumChaseTicks then
+                    if t - stepAt == tunnelWaitTicks + 1 then
+                        report("CHASE_WAIT index=" .. position.index .. " motion=" .. sample.motion)
+                    end
+                    return
+                end
             end
             for _, e in ipairs(Isaac.GetRoomEntities()) do
                 if e.Type == 5 and e.Variant == 100 and e.SubType == 627 then

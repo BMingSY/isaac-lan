@@ -525,6 +525,8 @@ feedback = _IsaacLanModules["diagnostics/feedback"]({
         return table.concat({
             "phase=" .. tostring(phaseNames[status.phase] or status.phase),
             "hosting=" .. tostring(status.hosting or 0),
+            "sync_mode=" .. (info.syncMode or "unknown"),
+            "protocol=" .. tostring(status.protocolVersion),
             "players=" .. tostring(info.players),
             "slot=" .. tostring(info.slot),
             "ready=" .. tostring(info.ready),

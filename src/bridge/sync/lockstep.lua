@@ -35,7 +35,12 @@ local function roomDigest(game, player, entities)
     end
     local actors = {}
     for _, e in ipairs(entities()) do
-        if e.Type ~= EntityType.ENTITY_EFFECT and e.Type ~= EntityType.ENTITY_PLAYER then
+        -- A removed actor can linger in the room list until the local intro ends.
+        if
+            e:Exists()
+            and e.Type ~= EntityType.ENTITY_EFFECT
+            and e.Type ~= EntityType.ENTITY_PLAYER
+        then
             actors[#actors + 1] = string.pack(
                 ">i4i4I4I4f",
                 e.Type,

@@ -1261,6 +1261,7 @@ int poll(lua_State* L) {
                        : session    ? session->phase()
                                     : lan::Phase::idle;
     integer("phase", static_cast<int>(phase));
+    integer("protocolVersion", lan::protocolVersion);
     integer("slot", session ? session->slot() : 0);
     integer("hosting", session && session->isHost());
     lua.pushBoolean(L, session && session->lockstep());
@@ -1416,6 +1417,12 @@ int integrationInfo(lua_State* L) {
                          (session->isHost() || lockstep() || view.authoritative));
     integer("authority", active && session->isHost());
     integer("lockstep", lockstep());
+    // Adapters must select their mode in the lobby, before the simulation gate opens.
+    if (session && session->phase() != lan::Phase::idle &&
+        (session->phase() != lan::Phase::connecting || session->lockstep())) {
+        lua.pushString(L, session->lockstep() ? "lockstep" : "state");
+        lua.setField(L, -2, "syncMode");
+    }
     integer("menuPaused", active && view.gated && backend::pause() != 0);
     integer("slot", session ? session->slot() : 0);
     integer("players", session ? session->players() : 0);
