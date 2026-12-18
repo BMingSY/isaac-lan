@@ -501,6 +501,20 @@ setup(allGatherFlag)
 info.authority = 0
 starts(1, 85)
 assert(#moves == 0, "Replica ran all-room gathering")
+-- The guest simulates the same bounded gathering as the host, even when
+-- wall time passes while waiting for the next confirmed input.
+setup(allGatherFlag)
+info.authority, info.lockstep, info.tick = 0, 1, 120
+starts(1, 85)
+assert(#moves == 3 and queued[0].index == 85)
+info.nowMs, info.tick = info.nowMs + 10000, 209
+rules.step()
+assert(queued[0], "Wall time cancelled a lockstep gather")
+info.tick = 210
+rules.step()
+assert(not next(queued) and #cancelled == 3, "Guest retained expired transfers")
+info.lockstep, info.tick = 0, nil
+
 -- A selection is a filter, including special rooms that remain unchecked.
 setup(roomFlag(types.ROOM_BOSS))
 starts(1, 85, types.ROOM_SHOP)

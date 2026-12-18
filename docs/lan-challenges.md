@@ -1,6 +1,8 @@
 # 联机挑战
 
-联机挑战由房主在大厅选择，通过运行规则约束角色、难度、终点和效果。网络传输规则描述符，玩法由挑战兼容组件执行，界面复用原版 HUD。
+联机挑战由房主在大厅选择，通过运行规则约束角色、难度、终点和效果。状态同步和[帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)共用内置挑战列表、资格和房间规则。第三方挑战由作者在[注册时声明支持的同步模式](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#大厅挑战)。未声明时仅支持状态同步，开局要求全队均支持房主选择的模式。
+
+状态同步由房主执行玩法规则并向客机同步结果。帧同步由各端按同一组输入执行规则，房主统一发布挑战结束事件。道具掷骰和吃鸡分别使用私有随机序列，按开局种子和逻辑帧号初始化，回放时使用相同顺序。
 
 ## 当前规则：1001 恶魔形态
 
@@ -12,7 +14,7 @@
 | 身份变化 | 死亡、掉线和重连不重排观察环；目标缺失、幽灵或没有袋子时隐藏显示 |
 | 路线与终点 | 沿原版路线取得底片并前往暗室；羔羊清场后以原版奖杯替代结局宝箱 |
 | 完成 | 在线、存活且非幽灵的角色领取奖杯，房主发布一次可靠结束，全队返回菜单，不写入原版挑战解锁 |
-| 保存 | 临时会话，不保存整场续玩，不覆盖已有普通联机存档；原客机可通过当前层检查点重连 |
+| 保存 | 临时会话，不保存整场续玩，不覆盖已有普通联机存档；重连方式见[规则与生命周期](https://github.com/BMingSY/isaac-lan/blob/main/docs/lan-challenges.md#规则与生命周期) |
 
 非终点的终局宝箱、原生结局和跑圈入口受规则限制。羔羊清场后移除会绕开终点的虚空入口、楼层地洞和天堂光柱，保留普通房门；奖杯领取是唯一通关方式。死亡与主动退出仍可结束会话。
 
@@ -30,7 +32,7 @@
 | 终点 | 妈腿所在 Boss 房清场后生成奖杯，移除楼层出口；领取奖杯结束全队挑战 |
 | 聊天 | 仅公布拾取者、各玩家原版 `/d100` 输出、带幸运补正的得主；换层公布掷骰与赠送结果 |
 
-开局饰品由兼容组件在主机就绪和客机首个已提交视图中初始化；已有吞下状态的检查点不会重复添加，不依赖重新执行道具掷骰。
+帧同步在各端就绪时初始化开局饰品。状态同步在主机就绪和客机首个已提交视图中初始化。已有吞下状态的检查点不会重复添加。
 
 拾取与换层分配复用 [loot_roll.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/rules/loot_roll.lua) 的玩家分组、D100 排序与原生发放能力。挑战向它提供运气修正；普通[道具掷骰房间规则](https://github.com/BMingSY/isaac-lan/blob/main/docs/room-rules.md#道具掷骰分配) 不提供修正。挑战自己的拾取范围优先，两者同时开启只结算一次。
 
@@ -52,7 +54,7 @@
 | 下一轮 | 假换层重新随机地图；保留道具、属性和资源，淘汰者复活，全员补满当前红心容器，已有魂心／黑心保留且不额外补发。全灭或 Boss 战失败时无人得分，保留之前胜场并继续 |
 | 显示 | 血条上方使用图形胜场进度和赛点奖杯；各自探索地图独立；原生地图 HUD 上以实线标出当前安全区、虚线预告下一圈、淡红色标出圈外，并在地图下沿显示距下一次缩圈的进度条。提示随原生小地图／展开地图的裁剪、位置和透明度变化，生存结束后隐藏 |
 
-玩法组件为 [battle_royale.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale.lua)，可离线运行的胜场、缩圈与配额规则为 [battle_royale_rules.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_rules.lua)。[地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_map.lua)通过原生红房间规则展开地图，预留原生妈腿房并确定随机缩圈，再由[资源分布组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_resources.lua)补齐兼容模板和出生资源路径；普通胜场排除 XL 地图中的妈腿房。[奖励组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_rewards.lua)仅在结算抽取作用域中借用混沌，正常返回或异常时均移除临时副本，原有混沌保留。Boss、出口和整轮推进由房主裁决。个人地图保留各自探索及原生揭图效果，不提供数据保密或防作弊保证。
+玩法组件为 [battle_royale.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale.lua)，可离线运行的胜场、缩圈与配额规则为 [battle_royale_rules.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_rules.lua)。[地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_map.lua)通过原生红房间规则展开地图，预留原生妈腿房并确定随机缩圈，再由[资源分布组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_resources.lua)补齐兼容模板和出生资源路径；普通胜场排除 XL 地图中的妈腿房。[奖励组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/battle_royale_rewards.lua)仅在结算抽取作用域中借用混沌，正常返回或异常时均移除临时副本，原有混沌保留。帧同步按席位顺序处理玩家，使用共同的暂停状态计时。单个玩家看到的 Boss 入场动画不影响其他房间的战斗和结算。个人地图保留各自探索及原生揭图效果，不提供数据保密或防作弊保证。
 
 ## 当前规则：1004 超大房间
 
@@ -76,18 +78,18 @@
 | 分房与规则 | 允许分房射击；集合等房间规则由房主选择，GoodTrip 和 `/tp` 沿用已有规则 |
 | 终点 | 妈腿所在 Boss 房清场后生成奖杯，领取后结束全队挑战 |
 
-四人时射击控制关系为 P1 → P2 → P3 → P4 → P1，其他人数按开局席位顺序闭环。射击转交由 [aim_rotation.h](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/challenges/aim_rotation.h) 定义，在房主接受并过滤本轮输入后执行；网络仍传输各玩家自己的原始输入。鼠标使用来源玩家提供的房间坐标，由接收角色的原生射击锚点计算方向。客机保留本机移动预测，受队友控制的攻击使用已确认的方向、蓄力和弹幕表现。
+四人时射击控制关系为 P1 → P2 → P3 → P4 → P1，其他人数按开局席位顺序闭环。射击转交由 [aim_rotation.h](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/challenges/aim_rotation.h) 定义，在房主接受并过滤本轮输入后执行；网络仍传输各玩家自己的原始输入。鼠标使用来源玩家提供的房间坐标，由接收角色的原生射击锚点计算方向。状态同步的客机保留本机移动预测，受队友控制的攻击使用已确认的方向、蓄力和弹幕表现。
 
 ## 当前规则：1006 挑战45
 
 | 项目 | 行为 |
 | --- | --- |
 | 资格与开局 | 大厅直接可选，无挑战解锁要求；普通难度、2–8 人，自由选择各自已解锁的角色 |
-| 道具 | 每个席位开局持有错误技；错误道具由主机生成并执行随机效果，客机恢复相同定义、库存和结果 |
+| 道具 | 每个席位开局持有错误技；状态同步由主机生成错误道具并同步定义、库存和结果，帧同步由各端执行原生生成与效果 |
 | 房间 | 使用原版 DELETE THIS 的错乱房间外观；房间规则由房主自由选择 |
 | 路线与终点 | 沿原版挑战路线前往宝箱层，不要求普通存档已解锁相应路线；??? 所在 Boss 房清场后领取奖杯，结束全队挑战 |
 
-[开局组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/delete_this.lua)只由权威端初始化每个席位一次；跨房、跨层、重复视图不重复发放，后续移除错误技不会被立即补回。错误道具使用已有的[生成定义与库存契约](https://github.com/BMingSY/isaac-lan/blob/main/docs/generated-item-definitions.md)。[原生挑战环境能力](https://github.com/BMingSY/isaac-lan/blob/main/docs/generated-challenge.md)提供原版房间外观与路线查询，不接管联机选角和奖杯完成流程。
+[开局组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/delete_this.lua)在执行玩法的每一端为每个席位初始化一次；跨房、跨层、重复视图不重复发放，后续移除错误技不会被立即补回。错误道具使用已有的[生成定义与库存契约](https://github.com/BMingSY/isaac-lan/blob/main/docs/generated-item-definitions.md)。[原生挑战环境能力](https://github.com/BMingSY/isaac-lan/blob/main/docs/generated-challenge.md)提供原版房间外观与路线查询，不接管联机选角和奖杯完成流程。
 
 ## 1007 捕风捉影
 
@@ -105,7 +107,7 @@
 
 切换规则清空全员准备状态；加入、选角、准备和启动分别校验本机存档资格及规则代次。普通选角使用原生菜单目录与可选判定，包含本机已加载的 Mod 角色。新开局所需的消耗型资格不重复限制已有角色恢复。
 
-挑战均为临时会话，不保存整场续玩，不覆盖普通联机存档。规则 ID／版本、原栏位与材料随检查点和实时视图恢复。R 键与沙漏保留会话规则，退出恢复受保护的单人 Continue。玩法层决定奖励与结束时机，运行层协调原生退出。
+挑战均为临时会话，不保存整场续玩，不覆盖普通联机存档。状态同步的客机从当前层检查点和实时视图恢复规则、栏位与材料。帧同步的客机从原有模拟或开局追帧，记录不足或回放校验失败时无法接管，其他玩家继续挑战。R 键与沙漏保留会话规则，退出恢复受保护的单人 Continue。玩法层决定奖励与结束时机，运行层协调原生退出。
 
 ## 显示与扩展位置
 
@@ -120,8 +122,8 @@
 | 运气游戏规则 | [compat/challenges/luck_game.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/challenges/luck_game.lua) |
 | 菜单与本机显示 | [presentation/menu.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/presentation/menu.lua)、[忏悔＋ HUD 能力](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#hud-与本机输入) |
 
-地图策略可通过 `maps[id]` 提供 `onLayoutReady(info, level)` 与 `canEnter(ctx)`。前者在权威布局准备后调用，后者在迁移入队前验证来源／目标和传送类型。1001 和 1002 不配置地图策略，1003 通过这些回调展开红房间并限制 Boss 入口。回调只协调游戏 API，新增房间沿用既有布局同步。
+地图策略可通过 `maps[id]` 提供 `onLayoutReady(info, level)` 与 `canEnter(ctx)`。前者在模拟端的布局准备后调用，后者在迁移入队前验证来源／目标和传送类型。1001 和 1002 不配置地图策略，1003 通过这些回调展开红房间并限制 Boss 入口。回调只协调游戏 API，状态同步传输房间布局，帧同步在各端生成布局。
 
-有动态进度的挑战通过世界字段 `challenge` 传输规则编号、规则版本和组件载荷，重连恢复后再绘制图形 HUD。1003 的规则版本为 4，载荷包含轮次、阶段、已用生存帧、胜者、八个栏位的胜场、存活掩码、四个安全区的左上角网格索引和可选传送门位置。整轮缩圈位置只由房主抽取，按 13、9、5、1 的边长验证边界与逐级包含关系；字段位置由可移植规则模块定义，玩法状态由挑战组件统一清理。[个人地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/sync/map_visibility.lua)按玩家投影显示／探索字段，不改变权威房间的清场、掉落或布局。
+状态同步通过世界字段 `challenge` 传输动态进度，包括规则编号、规则版本和组件载荷。帧同步将同一份进度纳入摘要校验，HUD 读取本机模拟结果。1003 的规则版本为 4，载荷包含轮次、阶段、已用生存帧、胜者、八个栏位的胜场、存活掩码、四个安全区的左上角网格索引和可选传送门位置。整轮缩圈位置在开局时确定，按 13、9、5、1 的边长验证边界与逐级包含关系；字段位置由可移植规则模块定义，玩法状态由挑战组件统一清理。[个人地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/sync/map_visibility.lua)按玩家投影显示／探索字段，不改变权威房间的清场、掉落或布局。
 
 规则变更更新定义版本；启动与恢复均校验规则。恶魔形态专项入口为 [run_lan_challenges.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lan_challenges.py)，运气游戏专项入口为 [run_luck_game.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_luck_game.py)。使用方法和执行范围见[开发与测试](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md#开发专项入口)。

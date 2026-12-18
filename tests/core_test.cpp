@@ -286,16 +286,10 @@ void compatibilityTargets() {
     targets.reset();
     require(!targets.take() && !targets.request(0) && !targets.request(1),
             "A new run retained old pending/checkpoint state");
-    targets.rememberParty(400);
-    require(targets.request(1) && !targets.request(0) && targets.take() == 1 &&
+    targets.remember(1, 400);
+    require(!targets.request(0) && targets.request(1) && targets.take() == 1 &&
                 targets.at(1) == 400,
-            "Team checkpoint did not preserve the requesting controller");
-    targets.rememberParty(500);
-    require(targets.request(0) && targets.at(0) == 500 && targets.at(1) == 500 &&
-                !targets.request(4),
-            "The party retained different room histories");
-    targets.reset();
-    require(!targets.take() && !targets.request(1), "A new run retained a team checkpoint");
+            "A teammate's departure created a rewind target for another controller");
 }
 void deathCertificateArrival() {
     using isaac::compat::items::deathCertificateArrival;
@@ -1755,18 +1749,23 @@ void archiveCapacity() {
 }
 
 void challengeRules() {
+    using isaac::SyncMode;
+    using isaac::SyncModes;
     using isaac::compat::challenges::ExternalCatalog;
     ExternalCatalog host, guest;
     constexpr auto slot = isaac::externalRuleBase;
     constexpr std::uint64_t first = 0x1122334455667788ull, second = first + 1;
-    require(host.add(3, "Host name", 0, 0, 4, first) == slot &&
+    require(host.add(3, "Host name", 0, 0, 4, first, false, SyncModes::both) == slot &&
                 host.add(3, "Other Mod", 0, 0, 4, second, true) == slot + 1 &&
                 guest.add(3, "Other Mod", 0, 0, 4, second, true) == slot &&
                 guest.add(3, "Localized name", 0, 0, 4, first) == slot + 1 &&
                 !host.add(3, "Duplicate contract", 0, 0, 4, first),
             "Namespaces or registration order prevented coexistence");
     RunRules selected{slot, 3, 0, 0, true, isaac::roomOptions::lootRoll, first};
-    require(host.localId(selected) == slot && guest.localId(selected) == slot + 1 &&
+    require(host.localId(selected, SyncMode::state) == slot &&
+                guest.localId(selected, SyncMode::state) == slot + 1 &&
+                host.localId(selected, SyncMode::lockstep) == slot &&
+                guest.localId(selected, SyncMode::lockstep) == -1 &&
                 host.lookup(selected)->requiredPlayers == 4 &&
                 !host.lookup(selected)->roomOptionsLocked &&
                 guest.lookup(selected)->name == "Localized name",
@@ -1775,13 +1774,18 @@ void challengeRules() {
     checkpoint.settings.rules = selected;
     require(Archive::decode(checkpoint.encode()).settings.rules == selected,
             "Reconnect checkpoint lost scoped identity or room preferences");
-    isaac::lan::LobbyAccess local{{0}, {{slot, 3, first}, {slot, 3, second}}, {0}};
-    require(local.valid() && local.allowsRules(selected), "Namespaced challenge unavailable");
+    isaac::lan::LobbyAccess local{{0}, {{slot, 3, first, SyncModes::both}, {slot, 3, second}}, {0}};
+    require(local.valid() && local.allowsRules(selected, SyncMode::state) &&
+                local.allowsRules(selected, SyncMode::lockstep),
+            "Namespaced challenge unavailable");
     selected.contract = second;
-    require(host.lookup(selected)->roomOptionsLocked && local.allowsRules(selected),
+    require(host.lookup(selected)->roomOptionsLocked &&
+                local.allowsRules(selected, SyncMode::state) &&
+                !local.allowsRules(selected, SyncMode::lockstep),
             "Opt-in room lock was not per declaration");
     selected.contract++;
-    require(!local.allowsRules(selected) && guest.localId(selected) == -1,
+    require(!local.allowsRules(selected, SyncMode::state) &&
+                guest.localId(selected, SyncMode::state) == -1,
             "Missing namespace was mapped to a local challenge");
     host.erase(slot);
     require(!host.lookup(slot) && host.lookup(slot + 1) && host.lookup(1001) &&

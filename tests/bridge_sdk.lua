@@ -378,14 +378,22 @@ do
             difficulty,
             players,
             contract,
-            locked
+            locked,
+            state,
+            lockstep
         )
             local slot = 0x8000
             while declarations[slot] do
                 slot = slot + 1
             end
-            declarations[slot] =
-                { version = version, players = players, contract = contract, locked = locked }
+            declarations[slot] = {
+                version = version,
+                players = players,
+                contract = contract,
+                locked = locked,
+                state = state,
+                lockstep = lockstep,
+            }
             return slot
         end
         function native.api_remove_challenge(slot)
@@ -409,6 +417,10 @@ do
         name = "Raid",
         players = 4,
         character = 0,
+        syncModes = { "state", "lockstep" },
+        canEnter = function(request)
+            return request.room ~= 13
+        end,
         step = function(ctx)
             ticks = ticks + 1
             assert(ctx.players[1] == runtime.actors[1] and ctx.players[2] == nil)
@@ -431,6 +443,7 @@ do
         localized[key] = value
     end
     localized.name = "雷霆"
+    localized.syncModes = { "lockstep", "state" }
     local remote = g:RegisterChallenge(localized)
     local function slotOf(peer, handle)
         for slot, entry in pairs(peer.bridge.challenges.entries) do
@@ -445,6 +458,43 @@ do
     assert(hostSpecs[hs].contract == guestSpecs[gs].contract and hostSpecs[hs].players == 4)
     assert(hostSpecs[hs].version == 1 and not hostSpecs[hs].locked and guestSpecs[hs].locked)
     assert(hostSpecs[hs].contract ~= guestSpecs[hs].contract)
+    assert(
+        hostSpecs[hs].state
+            and hostSpecs[hs].lockstep
+            and guestSpecs[gs].state
+            and guestSpecs[gs].lockstep
+    )
+    assert(guestSpecs[hs].state and guestSpecs[hs].lockstep == false)
+    for _, invalid in ipairs({
+        false,
+        "both",
+        {},
+        { "other" },
+        { "state", "state" },
+        { "lockstep", "lockstep" },
+        { [2] = "lockstep" },
+        { state = true },
+        { "state", "lockstep", "state" },
+    }) do
+        local ok, err =
+            pcall(h.RegisterChallenge, h, { id = "modes", name = "Bad modes", syncModes = invalid })
+        assert(not ok and tostring(err):find("invalid_challenge_sync_modes", 1, true))
+    end
+    local lockstepOnly = other:RegisterChallenge({
+        id = "modes",
+        name = "Frames",
+        syncModes = { "lockstep" },
+        capture = function()
+            return { score = 2 }
+        end,
+    })
+    local framesSlot = slotOf(host, lockstepOnly)
+    assert(hostSpecs[framesSlot].state == false and hostSpecs[framesSlot].lockstep)
+    assert(
+        host.bridge.challenges.entries[framesSlot].snapshot()
+            and not host.bridge.challenges.entries[framesSlot].apply
+    )
+    lockstepOnly:Close()
     assert(not pcall(h.RegisterChallenge, h, def))
     assert(
         not pcall(h.RegisterChallenge, h, { id = "bad", name = "Bad", capture = function() end })
@@ -480,6 +530,30 @@ do
     assert(replica.damage == 6 and replica.party[4] == 4)
     assert(not pcall(client.apply, { second.id, 1, snapshot[3] }))
     assert(challenge:Finish() and not second:Finish())
+    guest.connected = 1
+    client.step()
+    assert(ticks == 1 and client.canEnter(0, 0, 84, 0, 13, false))
+    guest.lockstep = true
+    client.step()
+    client.step()
+    assert(ticks == 2 and not client.canEnter(0, 0, 84, 0, 13, false))
+    assert(client.canEnter(0, 0, 84, 0, 14, false))
+    local digest = client.snapshot()
+    assert(digest[1] == snapshot[1] and digest[3] == snapshot[3])
+    -- During a warm rejoin the transport leaves the running phase while
+    -- the game, run ID and last completed tick are still the same.
+    local beforeReconnect = resets
+    guest.active, guest.challenge, guest.ready = 0, 0, 0
+    client.viewState()
+    client.step()
+    guest.active, guest.challenge, guest.ready = 1, gs, 1
+    client.step()
+    assert(resets == beforeReconnect and ticks == 2, "Warm rejoin reset challenge progress")
+    guest.tick = guest.tick + 1
+    client.step()
+    assert(ticks == 3)
+    client.reset()
+    assert(resets == beforeReconnect + 1)
     local originalContract = hostSpecs[hs].contract
     local before = resets
     h:Close()

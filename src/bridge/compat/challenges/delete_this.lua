@@ -3,7 +3,7 @@
 return function(deps)
     local initialized = {}
     local function initialize(info)
-        if info.authority ~= 1 then
+        if info.authority ~= 1 and info.lockstep ~= 1 then
             return
         end
         for _, seat in ipairs(deps.party(info)) do

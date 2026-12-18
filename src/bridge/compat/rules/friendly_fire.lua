@@ -1,4 +1,4 @@
--- Authority-only PvP contacts. Native damage owns defenses and death; emission
+-- Simulated PvP contacts. Native damage owns defenses and death; emission
 -- pricing and scoped cooldowns preserve rapid hits without delayed damage debt.
 return function(deps)
     local native, enums, policy = deps.native, deps.enums, deps.policy
@@ -36,7 +36,7 @@ return function(deps)
     end
     local function current()
         local info = native.api_info()
-        if info.active ~= 1 or info.authority ~= 1 or info.ready ~= 1 then
+        if info.active ~= 1 or (info.authority ~= 1 and info.lockstep ~= 1) or info.ready ~= 1 then
             reset()
             return
         end
@@ -147,7 +147,7 @@ return function(deps)
             and attacker
             and victim.slot ~= attacker.slot
         then
-            if not enabled(info) or deps.paused() then
+            if not enabled(info) or deps.paused(info) then
                 return false
             end
             local tick = deps.frame()
@@ -340,7 +340,7 @@ return function(deps)
         if not info then
             return
         end
-        if deps.paused() then
+        if deps.paused(info) then
             return
         end
         if not enabled(info) then
@@ -351,7 +351,7 @@ return function(deps)
             lastTick, pending = nil, {}
             return
         end
-        local tick, rooms, nextPrevious = deps.frame(), {}, {}
+        local tick, rooms, order, nextPrevious = deps.frame(), {}, {}, {}
         if tick == lastTick then
             return
         elseif lastTick and tick < lastTick then
@@ -368,10 +368,12 @@ return function(deps)
             if not room then
                 room = { slot = actor.slot, targets = {} }
                 rooms[actor.room] = room
+                order[#order + 1] = actor.room
             end
             room.targets[#room.targets + 1] = actor
         end
-        for key, room in pairs(rooms) do
+        for _, key in ipairs(order) do
+            local room = rooms[key]
             native.rooms_with_player(room.slot, function()
                 local entries = {}
                 local entities = deps.entities()
@@ -424,14 +426,14 @@ return function(deps)
         beforeUseItem = function(item, player)
             local info = prepare()
             local source = owners[deps.hash(player)]
-            if info and not deps.paused() and source and alive(player) then
+            if info and not deps.paused(info) and source and alive(player) then
                 items.beforeUse(source, item, deps.frame(), deps.entities())
             end
         end,
         useItem = function(item, player)
             local info = prepare()
             local source = owners[deps.hash(player)]
-            if info and not deps.paused() and source and alive(player) then
+            if info and not deps.paused(info) and source and alive(player) then
                 items.use(source, item, deps.frame(), deps.entities(), enabled(info))
             end
         end,

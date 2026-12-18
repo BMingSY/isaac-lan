@@ -18,6 +18,7 @@ class IntroSimulationScope {
 };
 bool install(std::uintptr_t image);
 bool bind(lua_State*, HMODULE);
+void prepareTransitionActor();
 void roomEntered(std::uintptr_t room, bool created);
 void reset();
 unsigned playedIntro();

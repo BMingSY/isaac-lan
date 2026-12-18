@@ -419,13 +419,6 @@ end
 local function mines(t)
     if abyssProbe then
         abyssProbe.observe(t)
-    elseif lockstep and knife then
-        local party = native.rooms_positions()
-        assert(
-            party["0"].index == party["1"].index and party["0"].dimension == party["1"].dimension,
-            "Escape split the team"
-        )
-        knifeRoom = knifeRoom or party["1"].index
     elseif knife and not checkedTeleport and splitEscape(t) then
         return
     end
@@ -610,10 +603,7 @@ local function mines(t)
                         count = count + 1
                     end
                     assert(count >= 2 and chaseMotion > 20, "Shadow did not chase across rooms")
-                    assert(
-                        lockstep or abyssProbe or checkedTeleport,
-                        "Party teleport was not exercised"
-                    )
+                    assert(abyssProbe or checkedTeleport, "Party teleport was not exercised")
                     report("CHECKED chase_rooms=" .. count .. " movement_ticks=" .. chaseMotion)
                     checkpoint.complete = true
                     mark("done", t)

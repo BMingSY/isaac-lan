@@ -383,6 +383,14 @@ assert(not pendingRemoval[8] and gridRemovals == 4)
 enemy = 273
 rule.pickup(restoredReward)
 assert(pendingRemoval[8] and gridRemovals == 5)
+-- A lockstep guest must run the same endpoint logic, including pickup contact.
+info.authority, info.lockstep = 0, 1
+local simulated, previousFinish = chest(), finish
+rule.pickup(simulated)
+assert(simulated.Variant == 370 and simulated.Wait == 30)
+simulated.Wait = 0
+assert(rule.collide(simulated, collider) == true and finish == previousFinish + 1)
+info.authority, info.lockstep = 1, nil
 print(
     "PASS challenge authority, Lamb trophy/exits, all collectors, rollback/reconnect, vanilla routes and map hooks"
 )

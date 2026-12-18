@@ -48,7 +48,8 @@ std::array<Address, 5> roster{};
 std::array<int, 5> playerRooms{10, 20, 10, 20, 10};
 unsigned tick = 100, audience = 1, connected = 3;
 int localSlot = 0;
-bool replica = false, ending = false, ready = true, virtualized = true, finalCombat = false;
+bool lockstepMode = false, replica = false, ending = false, ready = true, virtualized = true,
+     finalCombat = false;
 bool gatherAccepted = true, failSelector = false;
 unsigned starts = 0, updates = 0, restores = 0, queries = 0, assignments = 0, itemResets = 0;
 unsigned observedFirst = 0, observedSecond = 0, observedRoster = 0;
@@ -64,6 +65,13 @@ template <class T> T& field(void* object, unsigned offset) {
 }
 void* transition() {
     return game.data() + transitionOffset;
+}
+void* transitionActor() {
+#ifdef ISAAC_LAN_TEST_REPENTANCE
+    return reinterpret_cast<void*>(field<Address>(transition(), 0x340));
+#else
+    return reinterpret_cast<void*>(field<Address>(game.data(), 0x1bb74));
+#endif
 }
 void setRoster(unsigned mask) {
     unsigned count = 0;
@@ -102,11 +110,10 @@ void __attribute__((fastcall)) nativeStart(void* object, void*, unsigned first, 
     observedIndex = field<int>(object, 0x14);
     observedDimension = field<int>(object, 0x18);
     observedRoster = currentRoster();
+    observedActor = transitionActor();
 #ifdef ISAAC_LAN_TEST_REPENTANCE
-    observedActor = reinterpret_cast<void*>(field<Address>(object, 0x340));
     field<bool>(object, markerOffset) = true;
 #else
-    observedActor = reinterpret_cast<void*>(field<Address>(game.data(), 0x1bb74));
     field<unsigned>(object, markerOffset) = first;
 #endif
     field<int>(object, 0) = 2;
@@ -214,7 +221,7 @@ void reset() {
     connected = 3;
     tick = 100;
     localSlot = 0;
-    replica = ending = finalCombat = failSelector = false;
+    lockstepMode = replica = ending = finalCombat = failSelector = false;
     ready = virtualized = gatherAccepted = true;
     gathered = {};
     starts = updates = restores = queries = assignments = 0;
@@ -223,6 +230,9 @@ void reset() {
 }
 } // namespace
 namespace isaac::runtime {
+bool lockstep() {
+    return lockstepMode;
+}
 bool replica() {
     return ::replica;
 }
@@ -423,6 +433,32 @@ int main() {
                 "Intro completion restored the wrong players or retained its room barrier");
         presentation::observeIntro(1, 1, false);
         require(restores == 1, "Duplicate intro completion restored controls again");
+        for (int local : {0, 1}) {
+            reset();
+            lockstepMode = true;
+            localSlot = local;
+            audience = 2;
+            field<int>(game.data(), roomIndexOffset) = 20;
+            isaac::rooms::withRoomPlayers(1, [] { start(); });
+            require(starts == static_cast<unsigned>(local) && presentation::roomPaused(),
+                    "Lockstep rendered the wrong seat's encounter");
+            presentation::observeIntro(1, 1, true);
+            require(presentation::skipIntro(1) && !presentation::introActive() &&
+                        presentation::roomPaused(),
+                    "A local skip released the simulation before frame confirmation");
+            presentation::observeIntro(1, 1, false);
+            require(!presentation::roomPaused() && observedRoster == 2,
+                    "The confirmed guest skip did not release its room");
+            // The next native transfer must select its own actor on both
+            // machines, even when only one played the previous encounter.
+            isaac::rooms::withPlayer(0, presentation::prepareTransitionActor);
+            require(transitionActor() == players[0].data() && currentRoster() == 15 &&
+                        starts == static_cast<unsigned>(local),
+                    "Room entry inherited a local intro actor or replayed the intro");
+            isaac::rooms::withPlayer(1, presentation::prepareTransitionActor);
+            require(transitionActor() == players[1].data() && currentRoster() == 15,
+                    "The next guest transfer inherited the host's actor");
+        }
         for (int boundary : {0, 1, 2, 3, 4}) {
             reset();
             audience = 2;
@@ -696,7 +732,7 @@ int main() {
                 "Hidden native HUD returned stale player anchors");
         presentation::reset();
         require(!presentation::playedIntro() && presentation::intros.empty() &&
-                    !presentation::hostIntro && itemResets,
+                    !presentation::localIntro && itemResets,
                 "Presentation reset retained events or skipped item cleanup");
         require(MH_Uninitialize() == MH_OK, "Remove presentation fixture hooks");
         VirtualFree(image, 0, MEM_RELEASE);

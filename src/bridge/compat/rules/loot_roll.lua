@@ -1,4 +1,4 @@
--- Confirmed pedestal acquisitions are rolled once on the authority.
+-- State sync rolls on the host. Lockstep peers use the same private stream.
 -- Challenge and optional room rules supply their own luck policy.
 return function(deps)
     local pending = {}
@@ -48,16 +48,17 @@ return function(deps)
         end
         return result
     end
-    local function roll(seats, luck)
+    local function roll(seats, luck, info)
+        local random = info and info.lockstep == 1 and deps.frameRandom(info) or nil
         for _, seat in ipairs(seats) do
             seat.luck = luck and seat.player.Luck or 0
-            seat.roll = assert(deps.chat.roll(seat.slot, DICE_SIDES), "Loot dice failed")
+            seat.roll = assert(deps.chat.roll(seat.slot, DICE_SIDES, random), "Loot dice failed")
             seat.total = seat.roll + seat.luck
         end
         -- Shuffle before a stable score ordering: every tied seat has the same
         -- chance, and the highest/lowest remain distinct when all scores tie.
         for i = #seats, 2, -1 do
-            local j = deps.random(i)
+            local j = (random or deps.random)(i)
             seats[i], seats[j] = seats[j], seats[i]
         end
         for i = 2, #seats do
@@ -68,7 +69,7 @@ return function(deps)
             end
             seats[j] = value
         end
-        return seats[#seats], seats[1]
+        return seats[#seats], seats[1], random or deps.random
     end
     local function scoped(seat, fn)
         assert(deps.native.rooms_with_player(seat.slot, fn, 1), "Loot recipient unavailable")
@@ -111,7 +112,7 @@ return function(deps)
             else
                 local name = itemName(item.id)
                 output(item.owner, label(item.owner) .. " 拾取到了野生的 " .. name .. "！")
-                local winner = roll(seats, luck)
+                local winner = roll(seats, luck, info)
                 give(
                     winner,
                     item,

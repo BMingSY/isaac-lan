@@ -806,10 +806,14 @@ for _, host in ipairs({ 0, 1 }) do
     for _, row in ipairs(model.rows(page, lobby, { 0 }, {}, deps)) do
         labels[row.label] = row
     end
-    assert(not labels["帧同步（同房）"].enabled)
+    local rules = assert(labels["帧同步 · 规则：无"])
+    assert(rules.enabled)
+    rules.action()
+    assert(page.page == "rules")
+    page.page = "lan"
     if host == 1 then
         labels["贪婪加强"].action()
-        assert(page.difficulty == 0 and page.page == "lan")
+        assert(page.difficulty == 3 and page.page == "challenges")
     end
 end
 do

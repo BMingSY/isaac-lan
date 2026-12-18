@@ -48,7 +48,7 @@ std::deque<Intro> intros;
 unsigned serial = 0;
 std::map<IntroBarrier::Room, unsigned> seen;
 unsigned played = 0;
-unsigned hostIntro = 0;
+unsigned localIntro = 0;
 using HasCollectible = bool(__attribute__((thiscall)) *)(void*, int, bool);
 HasCollectible originalHasCollectible;
 bool __attribute__((fastcall)) visibleCollectible(void* player, void*, int item, bool effects) {
@@ -93,6 +93,22 @@ void playIntro(void* transition, unsigned first, unsigned second) {
     bindings.prepareActor(image, game, target);
     originalIntro(transition, first, second);
 }
+void playForAudience(const Intro& event, unsigned audience, void* transition) {
+    const int slot = runtime::localViewSlot();
+    if (!(audience & engine::native_player_hud::seatBit(slot)))
+        return;
+    localIntro = played = event.serial;
+    if (!runtime::lockstep())
+        waiting.observe(slot, localIntro, true);
+    playIntro(transition, event.first, event.second);
+}
+// In lockstep even the local seat releases its barrier only through a
+// confirmed InputRoom. Rendering or skipping can finish earlier on one peer.
+void closeLocalIntro() {
+    if (!runtime::lockstep())
+        observeIntro(0, localIntro, false);
+    localIntro = 0;
+}
 void __attribute__((fastcall)) startIntro(void* transition, void*, unsigned first,
                                           unsigned second) {
     const auto audience = rooms::soundAudience();
@@ -130,14 +146,7 @@ void __attribute__((fastcall)) startIntro(void* transition, void*, unsigned firs
                   audience);
     while (intros.size() > maxIntroEvents)
         intros.pop_front();
-    // A native intro owns the process-wide transition screen. Background room
-    // entry must notify its occupants without taking over the host's viewport.
-    if (audience & 1u) {
-        hostIntro = event.serial;
-        waiting.observe(0, hostIntro, true);
-        played = event.serial;
-        playIntro(transition, first, second);
-    }
+    playForAudience(event, audience, transition);
 }
 isaac::lua::API lua{};
 int minimap(lua_State* L) {
@@ -294,37 +303,38 @@ IntroSimulationScope::IntroSimulationScope(bool advance) {
         return;
     simulatingIntro = entered = true;
     try {
-        if (runtime::replica() || !hostIntro || !rooms::stateReady())
+        if (runtime::replica() || !localIntro || !rooms::stateReady())
             return;
         const auto game = currentGame();
         if (!game)
             return;
         const auto target = game + bindings.layout.game.transition;
         if (at<int>(target, bindings.layout.transition.state) == 0) {
-            observeIntro(0, hostIntro, false);
-            hostIntro = 0;
+            closeLocalIntro();
             return;
         }
         if (at<int>(target, bindings.layout.transition.state) != 2 &&
             at<int>(target, bindings.layout.transition.state) != 3)
             return;
-        if (!waiting.pending(0, hostIntro, runtime::tick())) {
-            rooms::withRoomPlayers(0, finishIntro);
-            observeIntro(0, hostIntro, false);
-            hostIntro = 0;
+        const auto slot = runtime::localViewSlot();
+        if (!waiting.pending(slot, localIntro, runtime::tick())) {
+            rooms::withRoomPlayers(slot, finishIntro);
+            closeLocalIntro();
             return;
         }
         if (advance && at<int>(game, bindings.layout.game.pauseMenu) == 0) {
             using Update = void(__attribute__((thiscall))*)(void*);
             // Game::Update otherwise advances this screen and returns before ANY
             // Room::Update. Advance it once, then let the room scheduler run.
-            rooms::withRoomPlayers(0, [&] {
+            rooms::withRoomPlayers(slot, [&] {
                 reinterpret_cast<Update>(image + bindings.entry.updateTransition)(
                     reinterpret_cast<void*>(target));
             });
-            waiting.observe(0, hostIntro, at<int>(target, bindings.layout.transition.state) != 0);
+            if (!runtime::lockstep())
+                waiting.observe(slot, localIntro,
+                                at<int>(target, bindings.layout.transition.state) != 0);
             if (at<int>(target, bindings.layout.transition.state) == 0)
-                hostIntro = 0;
+                localIntro = 0;
         }
         if (at<int>(target, bindings.layout.transition.state) == enterPhase ||
             at<int>(target, bindings.layout.transition.state) == exitPhase) {
@@ -418,7 +428,11 @@ void reset() {
     intros.clear();
     waiting.clear();
     seen.clear();
-    serial = played = hostIntro = 0;
+    serial = played = localIntro = 0;
+}
+void prepareTransitionActor() {
+    if (const auto game = currentGame())
+        bindings.prepareActor(image, game, game + bindings.layout.game.transition);
 }
 unsigned playedIntro() {
     return played;
@@ -451,12 +465,12 @@ bool skipIntro(unsigned id) {
     const auto audience = waiting.audience(id, runtime::tick(), rooms::connected());
     if (!audience)
         return false;
-    waiting.finish(id);
-    if (hostIntro == id) {
+    if (!runtime::lockstep())
+        waiting.finish(id);
+    if (localIntro == id) {
         if (introActive())
-            rooms::withRoomPlayers(0, finishIntro);
-        observeIntro(0, id, false);
-        hostIntro = 0;
+            rooms::withRoomPlayers(runtime::localViewSlot(), finishIntro);
+        closeLocalIntro();
     }
     return true;
 }
@@ -464,9 +478,8 @@ void observeIntro(unsigned slot, unsigned id, bool active) {
     const auto completed = waiting.observe(slot, id, active);
     if (!completed || runtime::ending())
         return;
-    // A guest-only versus screen never runs on the authority. Complete its
-    // native control restoration once, after that guest finished both phases,
-    // using only its actors in the room where the event originated.
+    // Other seats may never display this versus screen. Restore controls
+    // once for the acknowledged actors in their original room.
     rooms::withPlayer(slot, [&] {
         const auto game = currentGame();
         if (!game)
@@ -512,12 +525,8 @@ void roomEntered(std::uintptr_t room, bool created) {
             const auto added = waiting.join(key, event.serial, runtime::tick(),
                                             rooms::soundAudience() & rooms::connected());
             event.audience |= added;
-            if (added & 1u) {
-                hostIntro = played = event.serial;
-                waiting.observe(0, hostIntro, true);
-                playIntro(reinterpret_cast<void*>(game + bindings.layout.game.transition),
-                          event.first, event.second);
-            }
+            playForAudience(event, added,
+                            reinterpret_cast<void*>(game + bindings.layout.game.transition));
         }
         return;
     }

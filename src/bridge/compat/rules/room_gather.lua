@@ -1,4 +1,4 @@
--- Observe committed authority locations outside native room scopes. Doors,
+-- Observe committed player locations outside native room scopes. Doors,
 -- cards and commands share the same entry detection and resolved teleport path.
 return function(deps)
     local native, types = deps.native, deps.roomTypes
@@ -8,20 +8,29 @@ return function(deps)
             firstRoomFlag = assert(rule.firstRoomFlag)
         end
     end
-    local arrivalTimeout = 3000
+    local arrivalTimeout, arrivalTicks = 3000, 90
+    local function clock(info)
+        return info.lockstep == 1 and info.tick or info.nowMs
+    end
     local previous, pending = {}, nil
     local function sameRoom(a, b)
         return a and b and a.index == b.index and a.dimension == b.dimension
     end
     local function cancel(slot, batch, info)
-        if info.authority == 1 and info.runId == batch.run and info.worldEpoch == batch.epoch then
+        if
+            (info.authority == 1 or info.lockstep == 1)
+            and info.runId == batch.run
+            and info.worldEpoch == batch.epoch
+        then
             native.api_cancel_move(slot, batch.destination.index, batch.destination.dimension)
         end
     end
     local function cancelPending(info)
         if pending then
-            for slot in pairs(pending.waiting) do
-                cancel(slot, pending, info)
+            for slot = 0, pending.players - 1 do
+                if pending.waiting[slot] then
+                    cancel(slot, pending, info)
+                end
             end
         end
         pending = nil
@@ -71,32 +80,36 @@ return function(deps)
         local consumed = {}
         if pending then
             local valid = sameRoom(current[pending.owner], pending.destination)
-                and info.nowMs - pending.started < arrivalTimeout
+                and clock(info) - pending.started < (info.lockstep == 1 and arrivalTicks or arrivalTimeout)
                 and selected(pending.owner, options)
-            for slot, source in pairs(pending.waiting) do
-                consumed[slot] = true
-                local position = current[slot]
-                if not valid or not position or sameRoom(position, pending.destination) then
-                    if valid and sameRoom(position, pending.destination) then
-                        placeNear(slot, pending.owner)
-                    end
-                    cancel(slot, pending, info)
-                    pending.waiting[slot] = nil
-                elseif not sameRoom(position, source) then
-                    -- The native queue may already contain a card/door move
-                    -- when it accepts our request. Finish gathering after that
-                    -- move commits, within the original bounded wait.
-                    if
-                        native.rooms_teleport(
-                            slot,
-                            pending.destination.index,
-                            pending.destination.dimension
-                        )
-                    then
-                        pending.waiting[slot] = position
-                    else
+            -- Follower placement and requeued transfers can affect later seats.
+            for slot = 0, pending.players - 1 do
+                local source = pending.waiting[slot]
+                if source then
+                    consumed[slot] = true
+                    local position = current[slot]
+                    if not valid or not position or sameRoom(position, pending.destination) then
+                        if valid and sameRoom(position, pending.destination) then
+                            placeNear(slot, pending.owner)
+                        end
                         cancel(slot, pending, info)
                         pending.waiting[slot] = nil
+                    elseif not sameRoom(position, source) then
+                        -- The native queue may already contain a card/door move
+                        -- when it accepts our request. Finish gathering after that
+                        -- move commits, within the original bounded wait.
+                        if
+                            native.rooms_teleport(
+                                slot,
+                                pending.destination.index,
+                                pending.destination.dimension
+                            )
+                        then
+                            pending.waiting[slot] = position
+                        else
+                            cancel(slot, pending, info)
+                            pending.waiting[slot] = nil
+                        end
                     end
                 end
             end
@@ -118,10 +131,11 @@ return function(deps)
                 cancelPending(info)
                 local batch = {
                     owner = owner,
+                    players = info.players,
                     destination = destination,
                     run = info.runId,
                     epoch = info.worldEpoch,
-                    started = info.nowMs,
+                    started = clock(info),
                     waiting = {},
                 }
                 for slot = 0, info.players - 1 do

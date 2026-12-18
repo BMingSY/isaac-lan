@@ -67,12 +67,13 @@
 ---@field players? integer Required party size (2–8).
 ---@field character? integer Fixed player type; otherwise selected in the lobby.
 ---@field difficulty? integer Defaults to normal.
+---@field syncModes? ('state'|'lockstep')[] Supported room modes. Omit for state sync only.
 ---@field roomOptionsLocked? boolean Defaults to false. True disables the lobby's optional room rules during this challenge.
----@field step? fun(ctx: IsaacLANChallengeContext) Host simulation step.
----@field capture? fun(): any Full state for replicas. Supply with apply.
----@field apply? fun(value: any) Restore a full state on a guest. Supply with capture.
+---@field step? fun(ctx: IsaacLANChallengeContext) Host step in state sync, every peer's step in lockstep.
+---@field capture? fun(): any Full state for replicas or a deterministic digest input in lockstep.
+---@field apply? fun(value: any) Restore a guest snapshot. Required with capture when supporting state sync.
 ---@field reset? fun() Release local state and effects.
----@field canEnter? fun(request: table): boolean Host-side room entry decision.
+---@field canEnter? fun(request: table): boolean Room entry decision on each simulating peer.
 ---@class IsaacLANChallenge
 ---@field id string Qualified ID for comparison with view.challengeId.
 ---@field Finish fun(self: IsaacLANChallenge): boolean

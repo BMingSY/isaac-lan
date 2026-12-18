@@ -200,6 +200,11 @@ w:step()
 check(w.guest.hearts == 6, "replica settled damage")
 
 w = new(root)
+w.info.authority, w.info.lockstep = 0, 1
+shoot(w, 1000)
+check(w.guest.hearts < 6, "lockstep guest skipped friendly fire")
+
+w = new(root)
 shoot(w, 1000, nil, w.host, w.twin)
 check(w.host.hearts == 6 and w.twin.hearts == 6, "owned bodies hurt each other")
 w.guest.room = "0:2"

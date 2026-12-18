@@ -13,6 +13,21 @@ return function(deps)
     local finishing = false
     local PORTAL_RADIUS, PORTAL_ARM_FRAMES, AWARD_DELAY = 22, 30, 15
     local VISIBILITY_FRAMES = 15
+    local function simulates(info)
+        return info.authority == 1 or info.lockstep == 1
+    end
+    -- Revival, room requests and rewards may consume native random numbers.
+    local function seats(players)
+        local slot = -1
+        return function()
+            repeat
+                slot = slot + 1
+            until slot == native.max_players or players[slot]
+            if slot < native.max_players then
+                return slot, players[slot]
+            end
+        end
+    end
     local function party()
         local result = {}
         for _, actor in ipairs(native.api_actors()) do
@@ -27,7 +42,7 @@ return function(deps)
     end
     local function cleanupDogma()
         local players = party()
-        for slot, count in pairs(dogma) do
+        for slot, count in seats(dogma) do
             local player = players[slot]
             if player and player:GetCollectibleNum(enums.collectible.COLLECTIBLE_DOGMA) > count then
                 scoped(slot, function()
@@ -50,17 +65,13 @@ return function(deps)
                 or deps.random(enums.stage.STAGE1_1, enums.stage.STAGE3_1),
             deps.random(enums.stageType.STAGETYPE_ORIGINAL, enums.stageType.STAGETYPE_AFTERBIRTH)
         )
-        game:StartStageTransition(
-            true,
-            enums.transition.FADE,
-            assert(party()[native.api_info().slot])
-        )
+        game:StartStageTransition(true, enums.transition.FADE, assert(party()[0]))
     end
     local function initialize(info)
-        if info.authority ~= 1 then
+        if not simulates(info) then
             return
         end
-        for slot, player in pairs(party()) do
+        for slot, player in seats(party()) do
             if not initialized[slot] then
                 scoped(slot, function()
                     if player:HasCollectible(enums.collectible.COLLECTIBLE_D6) then
@@ -84,7 +95,7 @@ return function(deps)
         deps.visibility.reset()
         observed = {}
         deadSince, eliminated = {}, {}
-        for slot, player in pairs(party()) do
+        for slot, player in seats(party()) do
             if player:IsCoopGhost() then
                 assert(native.rooms_revive_player(slot), "Round revival failed")
             end
@@ -98,7 +109,7 @@ return function(deps)
         end
         model.start(layout.zones)
         generated, moving, lastFrame, pressureFrame, bossFrame = true, false, nil, nil, nil
-        for slot in pairs(party()) do
+        for slot in seats(party()) do
             pendingSpawns[slot] = layout.spawns[slot + 1]
             assert(
                 native.rooms_teleport(slot, layout.spawns[slot + 1], 0),
@@ -137,7 +148,7 @@ return function(deps)
     end
     local function living(info, players, frame)
         local alive, reviving = 0, false
-        for slot, player in pairs(players) do
+        for slot, player in seats(players) do
             if (info.connected & (1 << slot)) == 0 then
                 eliminated[slot] = true
             elseif eliminated[slot] then
@@ -203,7 +214,7 @@ return function(deps)
     local function step(info)
         initialize(info)
         local game, state = deps.game(), model.state
-        if state.phase == phase.loading or not layout or game:IsPaused() then
+        if state.phase == phase.loading or not layout or deps.paused(info) then
             return
         end
         local frame = game:GetFrameCount()
@@ -222,7 +233,7 @@ return function(deps)
             makePortal(state.winner, "boss", frame)
         end
         local positions = native.rooms_positions()
-        for slot, player in pairs(players) do
+        for slot, player in seats(players) do
             local at = positions[tostring(slot)]
             if at and (info.connected & (1 << slot)) ~= 0 then
                 local previous = observed[slot]
@@ -377,7 +388,7 @@ return function(deps)
             or nil
     end
     local function view()
-        if native.api_info().authority ~= 1 then
+        if not simulates(native.api_info()) then
             return clientView
         end
         local result = rules.read(model.snapshot(), native.max_players)
@@ -385,7 +396,7 @@ return function(deps)
         return result
     end
     local function canEnter(ctx)
-        if ctx.info.authority ~= 1 then
+        if not simulates(ctx.info) then
             return true
         end
         local desc = deps.game():GetLevel():GetRoomByIdx(ctx.room, ctx.dimension)
@@ -421,7 +432,7 @@ return function(deps)
         projectMap = deps.visibility.project,
         mapView = function(begin, slot, record)
             local info = native.api_info()
-            if info.authority == 1 and model.state.round > 0 then
+            if simulates(info) and model.state.round > 0 then
                 deps.visibility.present(slot and slot >= 0 and slot or info.slot, begin, record)
             end
         end,

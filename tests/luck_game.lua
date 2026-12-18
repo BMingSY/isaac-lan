@@ -232,8 +232,11 @@ local deps = {
             assert(options.audience == "party")
             messages[#messages + 1] = { text = text, owner = options.owner }
         end,
-        roll = function(slot, sides)
+        roll = function(slot, sides, draw)
             assert(sides == 100)
+            if draw then
+                return draw(sides)
+            end
             draws = draws + 1
             return rolls[slot + 1] or 50
         end,
@@ -479,3 +482,41 @@ assert(not ordinary.collect(0, 1, 1, 0, false, 0, 0))
 print(
     "PASS loot rule no-luck allocation and native active pickup, authority, single grant and epoch cleanup"
 )
+
+local function lockstepLoot(authority)
+    ordinary.reset()
+    info.authority, info.lockstep, info.roomOptions = authority, 1, 4
+    deps.seed = function()
+        return seed
+    end
+    local results = {}
+    deps.rng = function()
+        local value
+        return {
+            SetSeed = function(_, start)
+                assert(start > 0)
+                value = start
+            end,
+            RandomInt = function(_, sides)
+                value = value + 1
+                results[#results + 1] = value
+                return value % sides
+            end,
+        }
+    end
+    deps.frameRandom = dofile(root .. "/src/bridge/sync/lockstep_random.lua")(deps.rng, deps.seed)
+    deps.random = function()
+        error("Used process-local randomness")
+    end
+    for _, tick in ipairs({ 30, 30, 31 }) do
+        info.tick = tick
+        assert(ordinary.collect(0, players[1].InitSeed, 1, 0, false, 0, 0))
+        ordinary.step()
+        results[#results + 1] = grants[#grants].slot
+    end
+    return table.concat(results, ",")
+end
+local beforeDraws, beforeGrants = draws, #grants
+local hostRolls = lockstepLoot(1)
+assert(lockstepLoot(0) == hostRolls)
+assert(draws == beforeDraws and #grants == beforeGrants + 6)

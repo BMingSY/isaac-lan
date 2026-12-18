@@ -18,7 +18,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 74;
+constexpr std::uint16_t protocolVersion = 75;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;
@@ -232,9 +232,14 @@ struct Choice {
 struct RuleKey {
     std::uint16_t id = 0, version = 0;
     std::uint64_t contract = 0;
+    SyncModes modes = id == externalRuleBase ? SyncModes::stateOnly : SyncModes::both;
     bool operator==(const RuleKey&) const = default;
+    // Peers may support different sets of modes for the same declaration.
+    auto identity() const {
+        return std::tie(id, version, contract);
+    }
     bool operator<(const RuleKey& other) const {
-        return std::tie(id, version, contract) < std::tie(other.id, other.version, other.contract);
+        return identity() < other.identity();
     }
 };
 // Bounded, immutable declarations from each participant's local profile. The
@@ -258,7 +263,9 @@ struct LobbyAccess {
         for (std::size_t i = 0; i < rules.size(); ++i)
             if (rules[i].id > externalRuleBase ||
                 (rules[i].id == externalRuleBase) != (rules[i].contract != 0) || !rules[i].id ||
-                !rules[i].version || (i && !(rules[i - 1] < rules[i])))
+                !rules[i].version || (i && !(rules[i - 1] < rules[i])) ||
+                (rules[i].contract ? !validSyncModes(rules[i].modes)
+                                   : rules[i].modes != SyncModes::both))
                 return false;
         return true;
     }
@@ -279,10 +286,12 @@ struct LobbyAccess {
                std::includes(characters.begin(), characters.end(), choice.candidates.begin(),
                              choice.candidates.end());
     }
-    bool allowsRules(const RunRules& value, bool continuing = false) const {
+    bool allowsRules(const RunRules& value, SyncMode mode, bool continuing = false) const {
         const RuleKey key{value.id, value.version, value.contract};
         const auto it = std::lower_bound(rules.begin(), rules.end(), key);
-        return value.valid() && (!value.id || (it != rules.end() && *it == key)) &&
+        return value.valid() &&
+               (!value.id || (it != rules.end() && it->identity() == key.identity() &&
+                              supports(it->modes, mode))) &&
                (value.character == 65535 || allowsCharacter(value.character, continuing));
     }
 };
@@ -436,8 +445,10 @@ class Writer {
         for (auto rule : value.rules) {
             u16(rule.id);
             u16(rule.version);
-            if (rule.id >= externalRuleBase)
+            if (rule.id >= externalRuleBase) {
                 u64(rule.contract);
+                u8(static_cast<std::uint8_t>(rule.modes));
+            }
         }
     }
     void choice(const Choice& value, const LobbyAccess& access) {
@@ -570,7 +581,10 @@ class Reader {
         for (unsigned i = 0; i < rules; ++i) {
             const auto id = u16();
             const auto version = u16();
-            value.rules.push_back({id, version, id >= externalRuleBase ? u64() : 0});
+            if (id >= externalRuleBase)
+                value.rules.push_back({id, version, u64(), static_cast<SyncModes>(u8())});
+            else
+                value.rules.push_back({id, version});
         }
         if (!value.valid())
             throw std::runtime_error("Invalid lobby access");

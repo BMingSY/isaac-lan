@@ -162,7 +162,7 @@ return function(Phase, Command, endpoint, characters, text)
                 and (status.players or 0)
             or 0
         local host = status.hosting == 1
-        local rulesLocked = status.lockstep or (challenge and challenge.roomOptionsLocked)
+        local rulesLocked = challenge and challenge.roomOptionsLocked
         local rulesEditable = host and not rulesLocked
         local ready = status["ready" .. localSlot] == 1
         local choice = status["choice" .. localSlot] or 0
@@ -196,7 +196,7 @@ return function(Phase, Command, endpoint, characters, text)
             end
             local index = #rows + 1
             row(
-                status.lockstep and text("帧同步（同房）")
+                status.lockstep and text("帧同步 · 规则：%s", summary)
                     or text("状态同步 · 规则：%s", summary),
                 function()
                     if not rulesLocked then
@@ -516,7 +516,7 @@ return function(Phase, Command, endpoint, characters, text)
             if host then
                 local function changeMode(delta)
                     local nextMode = ((challenge and CHALLENGE_MODE or ui.difficulty) + delta)
-                        % (status.lockstep and CHALLENGE_MODE or MODE_COUNT)
+                        % MODE_COUNT
                     if nextMode == CHALLENGE_MODE then
                         ui.page, ui.selection, ui.listScroll = "challenges", 1, 1
                     elseif command("challenge", "0") then

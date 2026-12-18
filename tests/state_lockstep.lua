@@ -25,6 +25,22 @@ local mismatch, restored = _IsaacLanReplayMismatch, false
 local phases = native.net_phases()
 local soakFrames = _IsaacLanSoakFrames or 0
 local roomInterval, switches, destination = 450, 0, nil
+local split
+local options = 0
+for _, rule in ipairs(native.net_room_options()) do
+    if rule.key == "autoTeleport" then
+        options = options | rule.flag
+        if splitScenario then
+            for _, group in ipairs(rule.groups) do
+                if group.key == "ordinary" or group.key == "boss" then
+                    options = options & ~group.flag
+                end
+            end
+        end
+    elseif splitScenario then
+        options = options | rule.flag
+    end
+end
 local exercise = actionScenario and actionScenario(host, report)
 local actionStart
 local turnInterval, inputTimes = 12, {}
@@ -45,11 +61,17 @@ function _IsaacLanFrame()
     if not linked and renders >= (host and 300 or 360) then
         linked = true
         _IsaacLanCommand(host and "host" or "join", host and port or "127.0.0.1:" .. port)
+        if host then
+            assert(native.net_configure_options(options), "Host could not select room rules")
+        end
         report("MENU_READY")
     end
     local s = original()
+    if split and returns == 2 and s.prepared then
+        split.observe()
+    end
     if s.phase == phases.lobby and not chosen then
-        assert(s.lockstep, "Missing negotiated mode")
+        assert(s.lockstep and s.roomOptions == options, "Missing negotiated mode or room rules")
         _IsaacLanCommand("choose", "0:1")
         chosen = true
     end
@@ -88,8 +110,8 @@ function _IsaacLanFrame()
             assert(Isaac.GetPlayer(0):GetNumCoins() == coins, "Restored divergent inventory")
             assert(Isaac.GetPlayer(1):GetNumKeys() == 7, "Lost guest inventory on restore")
             done = true
-            report("PASS same-room lockstep")
-        elseif not host and requested == 0 and s.verified >= 450 then
+            report(split and "PASS split-room lockstep" or "PASS same-room lockstep")
+        elseif not host and requested == 0 and s.verified >= (split and 790 or 450) then
             requested = 1
             if _IsaacLanTestDropLink then
                 report("LOCKSTEP_DROP_LINK")
@@ -100,7 +122,7 @@ function _IsaacLanFrame()
             requested = 2
             assert(native.net_command(native.net_commands().leave))
             report("LOCKSTEP_COLD_EXIT")
-        elseif actionStart and s.verified >= actionStart + (actionTicks or 0) then
+        elseif actionStart and s.verified >= actionStart + (split and 770 or actionTicks or 0) then
             assert(sawMovement and sawTears and changedFloor, "Missing native gameplay")
             assert(s.slot == (host and 0 or 1) and s.lockstep, "Changed seat or mode")
             assert(runs == (host and 1 or 2) and returns == 2, "Wrong restart count")
@@ -122,7 +144,7 @@ function _IsaacLanFrame()
                 )
             end
             done = true
-            report("PASS same-room lockstep")
+            report(split and "PASS split-room lockstep" or "PASS same-room lockstep")
         end
     end
     return s
@@ -137,6 +159,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         assert(sawMovement and sawTears and changedFloor and coins, "Missing initial run")
         assert(not host and runs == 2 and joined, "Restarted a healthy simulation")
     end
+    split = splitScenario and splitScenario(host, report, input, native)
     ticks, sawMovement, sawTears, changedFloor = 0, false, false, false
     away, returns, returnedAt, actionStart = nil, 0, nil, nil
     local level = Game():GetLevel()
@@ -158,6 +181,9 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
     return gate(function(t)
         if restored then
             return input.neutral
+        end
+        if split and t >= 100 then
+            return split.buttons(t)
         end
         if t >= 20 and t < 40 and not host then
             return input.buttons(1 << ButtonAction.ACTION_RIGHT)
@@ -194,14 +220,22 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         end
         local positions = native.rooms_positions()
         local a, b = positions["0"], positions["1"]
+        if t == 0 then
+            assert(native.api_info().roomOptions == options, "Lost room rules")
+        end
         if native.rooms_connected() == 1 then
             away = away or t
         else
-            assert(a.index == b.index and a.dimension == b.dimension, "Party split")
+            if not split and (t == 0 or t == 110 or t == 210) then
+                assert(a.index == b.index and a.dimension == b.dimension, "Failed to gather")
+            end
             if away then
                 assert(t > away and level:GetStage() == LevelStage.STAGE1_2, "Bad handoff")
                 assert(Isaac.GetPlayer(0):GetNumCoins() == coins, "Lost post-transition progress")
                 assert(Isaac.GetPlayer(1):GetNumKeys() == 7, "Lost returning inventory")
+                if split then
+                    split.step(0, 2, a, b)
+                end
                 returns, returnedAt = returns + 1, t
                 if returns == 2 then
                     actionStart = returnedAt + 90 + soakFrames
@@ -220,6 +254,13 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 end
                 report("LOCKSTEP_RESUMED " .. returns .. " tick=" .. t .. " away=" .. (t - away))
                 away = nil
+            end
+        end
+        if split then
+            if t < 790 then
+                split.step(t, 1, a, b)
+            elseif actionStart and t >= actionStart then
+                split.step(t - actionStart, 3, a, b)
             end
         end
         if t == 30 then
@@ -266,6 +307,14 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             elseif elapsed > 0 and elapsed % roomInterval == 0 then
                 destination = a.index == origin and other or origin
                 assert(native.rooms_move(switches % 2, destination, 0, -1))
+            end
+        elseif split then
+            if t == 740 then
+                local guest = Isaac.GetPlayer(native.rooms_heads()["1"])
+                guest:AddKeys(7 - guest:GetNumKeys())
+                Isaac.GetPlayer(0):AddCoins(17)
+                coins = Isaac.GetPlayer(0):GetNumCoins()
+                changedFloor = level:GetStage() == LevelStage.STAGE1_2
             end
         elseif t == 100 then
             assert(native.rooms_move(1, other, 0, -1))

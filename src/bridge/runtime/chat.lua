@@ -226,10 +226,10 @@ return function(deps, wire)
         end
         return nil, "未知聊天命令；原版命令请使用 /console 命令"
     end
-    local function rollExpression(owner, parsed, audience)
+    local function rollExpression(owner, parsed, audience, draw)
         local info = deps.info()
         if
-            info.hosting ~= 1
+            (info.hosting ~= 1 and not (info.lockstep == 1 and draw))
             or type(owner) ~= "number"
             or owner % 1 ~= 0
             or owner < 0
@@ -238,7 +238,7 @@ return function(deps, wire)
         then
             return nil
         end
-        local result, total = dice.roll(parsed, deps.roll)
+        local result, total = dice.roll(parsed, draw or deps.roll)
         if not result then
             errorTo("掷骰失败，请重试", owner)
             return nil
@@ -250,11 +250,16 @@ return function(deps, wire)
         return total
     end
     -- Gameplay callers retain the numeric single-die API and party audience.
-    function chat.roll(owner, sides)
+    function chat.roll(owner, sides, draw)
         if type(sides) ~= "number" or sides % 1 ~= 0 or sides < 1 or sides > limits.dice then
             return nil
         end
-        return rollExpression(owner, dice.parse(string.format("d%d", sides), limits.dice), "party")
+        return rollExpression(
+            owner,
+            dice.parse(string.format("d%d", sides), limits.dice),
+            "party",
+            draw
+        )
     end
     local function accept(sender, request)
         local ledger = seen[sender]

@@ -75,6 +75,7 @@ return function(root, native, modules)
         "compat/rules/friendly_fire",
         "compat/rules/boss_rewards",
         "compat/rules/loot_roll",
+        "sync/lockstep_random",
         "compat/rules/clear_charge",
         "compat/rules/room_gather",
         "runtime/room_rules",

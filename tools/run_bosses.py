@@ -32,7 +32,7 @@ def main():
     parser.add_argument(
         "--lockstep",
         action="store_true",
-        help="Run native encounters on both peers in same-room lockstep",
+        help="Run native encounters on both peers in lockstep",
     )
     args = parser.parse_args()
     labs = validate_owned_labs(

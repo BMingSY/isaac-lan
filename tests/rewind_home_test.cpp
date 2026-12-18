@@ -62,8 +62,7 @@ struct Fixture {
     std::vector<int> luaResults;
     std::vector<std::uint8_t> luaBytes;
     std::optional<rewind::NativeTransition> lowerExpected;
-    bool replica = false, lockstep = false, virtualized = true, decodeAllowed = true,
-         storeReady = true;
+    bool replica = false, virtualized = true, decodeAllowed = true, storeReady = true;
     bool encodeAllowed = true, homeAtCanonicalStart = !originalRepentance, firstVisit = true,
          prepareAllowed = true;
     bool decisionReturned = false;
@@ -333,9 +332,6 @@ bool decodeAt(Address image, Address state, std::span<const std::uint8_t> bytes)
 }
 } // namespace isaac::save
 namespace isaac::runtime {
-bool lockstep() {
-    return current->lockstep;
-}
 bool replica() {
     return current->replica;
 }
@@ -406,23 +402,27 @@ void normalTransaction() {
                 f.cleanups == 1,
             "Ordinary rewind changed its exact wire payload or restored player positions");
 }
-void partyCheckpoint() {
+void separateCheckpoints() {
     Fixture f(2);
-    f.lockstep = true;
     f.homeAtCanonicalStart = false;
+    f.userSlot = 1;
+    f.remember();
+    require(!rewind::request(0), "A teammate borrowed the guest's checkpoint");
+    const auto expected = f.payload(f.chosenTransition());
+    const auto before = f.locations;
+    f.userSlot = 0;
     f.locations[1].index = f.locations[0].index;
     f.locations[1].dimension = f.locations[0].dimension;
-    f.userSlot = 0;
     f.remember();
     f.userSlot = 1;
-    const auto expected = f.payload(f.chosenTransition());
+    f.locations = before;
     require(rewind::request(f.userSlot) && rewind::executePending(),
-            "A teammate could not use the party checkpoint");
+            "A second departure erased the guest's checkpoint");
     f.validABI();
     require(f.rewindEvents.size() == 1 && f.rewindEvents.front() == expected &&
                 f.resumed.size() == 1 && sameLocations(f.resumed.front(), f.locations) &&
                 !rewind::executePending(),
-            "Party rewind changed the requesting actor, lost a seat or replayed");
+            "Separate rewind changed the requesting actor, lost a seat or replayed");
 }
 void replicaHomeFallback() {
     for (unsigned difficulty : {0, 1})
@@ -1143,7 +1143,7 @@ int main(int argc, char** argv) {
     return runTests(argc, argv,
                     {{"host-home-transaction", homeTransaction},
                      {"host-normal-transaction", normalTransaction},
-                     {"lockstep-party-checkpoint", partyCheckpoint},
+                     {"separate-room-checkpoints", separateCheckpoints},
                      {"replica-home-fallback", replicaHomeFallback},
                      {"replica-party-sizes", replicaNormalAndPartySizes},
                      {"greed-authority-selection", greedReplaysAuthoritySelection},

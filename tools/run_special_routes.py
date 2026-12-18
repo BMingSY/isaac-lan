@@ -84,7 +84,7 @@ def main():
         "--frame-ms", type=int, default=250, help="Recording interval (16..1000 ms)"
     )
     parser.add_argument(
-        "--lockstep", action="store_true", help="Run both native simulations in same-room lockstep"
+        "--lockstep", action="store_true", help="Run both native simulations in lockstep"
     )
     args = parser.parse_args()
     cases = args.case or CASES
