@@ -47,6 +47,7 @@ if lan.OnHUDRender then
 end
 local coin = lan:Action("coin", {
     cooldownTicks = 30,
+    lockstep = true,
     execute = function(context)
         context.player:AddCoins(1)
         return {

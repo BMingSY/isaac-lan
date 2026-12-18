@@ -57,6 +57,11 @@ def main():
     )
     parser.add_argument("--mod", type=Path, action="append", default=[])
     parser.add_argument(
+        "--goodtrip",
+        type=Path,
+        help="Load GoodTrip and test shared actions and chat commands after reconnect",
+    )
+    parser.add_argument(
         "--check-common-mods",
         action="store_true",
         help="Check EID player context, Mod Config Menu and Planetarium Chance after each start",
@@ -83,8 +88,13 @@ def main():
     try:
         (output / "backup.json").write_text(json.dumps(guard.report(), indent=2))
         script = ROOT / "tests/state_lockstep.lua"
-        if args.drop_link or args.soak_frames or args.check_common_mods:
+        if args.goodtrip:
+            args.mod.append(args.goodtrip)
+        if args.drop_link or args.soak_frames or args.check_common_mods or args.goodtrip:
             body = script.read_text(encoding="utf-8")
+            if args.goodtrip:
+                fixture = ROOT / "tests/state_lockstep_actions.lua"
+                body = fixture.read_text(encoding="utf-8") + "\n" + body
             script = output / "lockstep.lua"
             script.write_text(
                 f"local _IsaacLanTestDropLink = {literal(args.drop_link)}\n"
@@ -107,7 +117,11 @@ def main():
             "--latency-ms",
             str(max(1, args.latency_ms) if args.drop_link else args.latency_ms),
             "--scenario-timeout",
-            str((150 if args.drop_link else 90) + args.soak_frames // 10),
+            str(
+                (150 if args.drop_link else 90)
+                + args.soak_frames // 10
+                + (90 if args.goodtrip else 0)
+            ),
         )
         if args.record:
             command.extend(("--native-record-both", "--frame-ms", "1000"))
@@ -122,7 +136,9 @@ def main():
             else run_engine(command).returncode
         )
         report["passed"] = result == 0
-        check_lockstep(output, report, drop_link=args.drop_link, expected_runs=3)
+        check_lockstep(
+            output, report, drop_link=args.drop_link, expected_runs=3, actions=bool(args.goodtrip)
+        )
     finally:
         finish_run(guard, report, output)
     print(json.dumps({key: report[key] for key in ("passed", "restored")}, indent=2))

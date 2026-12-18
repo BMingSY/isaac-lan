@@ -23,6 +23,8 @@ local runs, requested, coins, waited = 0, 0, nil, false
 local phases = native.net_phases()
 local soakFrames = _IsaacLanSoakFrames or 0
 local roomInterval, switches, destination = 450, 0, nil
+local exercise = actionScenario and actionScenario(host, report)
+local actionStart = 90 + soakFrames
 local turnInterval, inputTimes = 12, {}
 local walk = {
     ButtonAction.ACTION_LEFT,
@@ -69,7 +71,7 @@ function _IsaacLanFrame()
         waited = true
         report("LOCKSTEP_WAIT " .. runs)
     elseif s.phase == phases.running and s.prepared and not done and runs > 0 then
-        local goal = runs == 1 and 450 or runs == 3 and (90 + soakFrames) or 90
+        local goal = runs == 1 and 450 or runs == 3 and (actionStart + (actionTicks or 0)) or 90
         if s.verified >= goal and requested < runs then
             assert(sawMovement and sawTears and changedFloor, "Missing native gameplay")
             assert(s.slot == (host and 0 or 1) and s.lockstep, "Changed seat or mode")
@@ -135,7 +137,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if t >= 20 and t < 40 and not host then
             return input.buttons(1 << ButtonAction.ACTION_RIGHT)
         end
-        if runs == 3 and soakFrames > 0 and t >= 90 then
+        if runs == 3 and soakFrames > 0 and t >= 90 and t < actionStart then
             if t % turnInterval == 0 then
                 submitted[t] = native.api_info().nowMs
             end
@@ -144,7 +146,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             local shoot = fire[(math.floor(t / 30) + offset) % #fire + 1]
             return input.buttons((1 << move) | (1 << shoot))
         end
-        if t >= 50 and t < 180 then
+        if t >= 50 and t < 180 and not (exercise and runs == 3 and t >= actionStart) then
             return input.buttons(
                 1 << (host and ButtonAction.ACTION_SHOOTLEFT or ButtonAction.ACTION_SHOOTRIGHT)
             )
@@ -192,6 +194,8 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             end
         elseif t == 80 then
             sawTears = #Isaac.FindByType(EntityType.ENTITY_TEAR) > 0
+        elseif runs == 3 and exercise and t >= actionStart then
+            exercise(t - actionStart, a, other)
         elseif runs == 3 and soakFrames > 0 then
             for slot = 0, 1 do
                 local p = Isaac.GetPlayer(native.rooms_heads()[tostring(slot)])

@@ -9,7 +9,7 @@ def _matched(host, client):
     return common > 0 and host[:common] == client[:common] and abs(len(host) - len(client)) <= 1
 
 
-def check_lockstep(output, report, *, drop_link=False, expected_runs=None):
+def check_lockstep(output, report, *, drop_link=False, expected_runs=None, actions=False):
     peers, runs = {}, {}
     for role in ("host", "client"):
         path = output / "engine" / role / "probe.log"
@@ -41,4 +41,16 @@ def check_lockstep(output, report, *, drop_link=False, expected_runs=None):
         and all(_matched(a, b) for a, b in zip(host, client))
     )
     report["lockstep"] = {"peers": peers, "matched": match}
+    if actions:
+        traces = []
+        for role in ("host", "client"):
+            path = output / "engine" / role / "log.txt"
+            text = path.read_text(errors="replace") if path.exists() else ""
+            traces.append(
+                re.findall(r"LAN_NETWORK LOCKSTEP_ACTION tick=(\d+) kind=([CA]) slot=(\d+)", text)
+            )
+        kinds = {(kind, slot) for _, kind, slot in traces[0]}
+        matched = traces[0] == traces[1] and kinds == {(k, s) for k in "CA" for s in "01"}
+        report["lockstep"]["actions"] = {"count": len(traces[0]), "matched": matched}
+        match = match and matched
     report["passed"] = report["passed"] and match and not any(p["failed"] for p in peers.values())

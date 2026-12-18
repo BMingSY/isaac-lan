@@ -286,6 +286,16 @@ void compatibilityTargets() {
     targets.reset();
     require(!targets.take() && !targets.request(0) && !targets.request(1),
             "A new run retained old pending/checkpoint state");
+    targets.rememberParty(400);
+    require(targets.request(1) && !targets.request(0) && targets.take() == 1 &&
+                targets.at(1) == 400,
+            "Team checkpoint did not preserve the requesting controller");
+    targets.rememberParty(500);
+    require(targets.request(0) && targets.at(0) == 500 && targets.at(1) == 500 &&
+                !targets.request(4),
+            "The party retained different room histories");
+    targets.reset();
+    require(!targets.take() && !targets.request(1), "A new run retained a team checkpoint");
 }
 void deathCertificateArrival() {
     using isaac::compat::items::deathCertificateArrival;
@@ -1133,6 +1143,18 @@ void introBarrier() {
             "Floor/session reset retained a late intro subscription");
 }
 void automationInput() {
+    using isaac::input::lockstepConsole;
+    require(
+        lockstepConsole("g 1") == "giveitem c1" &&
+            lockstepConsole("giveitem   t31 ") == "giveitem t31" &&
+            lockstepConsole("remove 01") == "remove c1" && lockstepConsole("r c1") == "remove c1" &&
+            lockstepConsole("stage 2c") == "stage 2c" && lockstepConsole("rewind ") == "rewind" &&
+            lockstepConsole("spawn 5.100.1") == "spawn 5.100.1",
+        "Lost a supported lockstep command");
+    for (auto invalid : {"lua print(1)", "rewind extra", "g 1;restart", "g 1\\nlua 1", "g -1",
+                         "g 0", "g 1 2", "giveitem c", "spawn 5..1", "spawn 5.1.1.1", "stage 0",
+                         "stage 9d", "stage 14", "stage 999999999999999"})
+        require(!lockstepConsole(invalid), "Unsafe lockstep console command");
     using isaac::input::consoleArguments;
     require(consoleArguments("rewind", "rewind") == std::string_view{} &&
                 consoleArguments("rewind\t ", "rewind") == " " &&

@@ -86,6 +86,7 @@ class Session {
     void lockstepAtMenu();
     bool inputDue() const;
     // State mode coalesces remote samples. Lockstep consumes one per seat in order.
+    bool scheduleAction(std::string_view action);
     std::optional<Frame> take();
     bool ready();
     bool publish(unsigned slot, WorldState state);

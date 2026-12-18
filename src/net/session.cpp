@@ -2073,6 +2073,10 @@ bool Session::submit(std::uint32_t sequence, const InputFrame& input,
     ++impl->nextInput;
     return true;
 }
+bool Session::scheduleAction(std::string_view action) {
+    return impl->hosting && lockstep() && impl->state == Phase::running && !impl->ending &&
+           impl->lockstep->schedule(action);
+}
 std::optional<Frame> Session::take() {
     if ((!impl->hosting && !lockstep()) || impl->state != Phase::running || impl->cinematicEpoch ||
         !impl->localReady || !impl->nextInput)

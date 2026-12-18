@@ -218,6 +218,10 @@ return function(deps, wire)
             if verb:lower() == "rebirth" then
                 return parseRebirth(rest)
             end
+            if deps.info().lockstep == 1 and not deps.validLockstepConsole(args) then
+                return nil,
+                    "帧同步支持 rewind、g、remove、spawn 和 stage，请使用数字编号"
+            end
             return { kind = "native", text = args }
         end
         return nil, "未知聊天命令；原版命令请使用 /console 命令"
@@ -496,15 +500,49 @@ return function(deps, wire)
             end
         end
     end
-    function chat.step()
+    function chat.busy()
+        return deps.teleport and deps.teleport.busy()
+    end
+    function chat.schedule(publish, tag)
+        local request = commands[1]
+        if request and publish(tag, request.owner, wire.encodeRequest(request)) then
+            table.remove(commands, 1)
+            return true
+        end
+    end
+    function chat.step(sender, bytes)
         if deps.teleport then
             deps.teleport.step()
         end
-        if #commands == 0 then
+        local info, request = deps.info()
+        if info.lockstep == 1 then
+            if not sender then
+                return
+            end
+            local ok, value = pcall(wire.decode, bytes, party.capacity)
+            if not ok or value.packet ~= wire.request then
+                return
+            end
+            local parsed = chat.parse(value.text)
+            if
+                not parsed
+                or (
+                    parsed.kind ~= "teleport"
+                    and parsed.kind ~= "native"
+                    and parsed.kind ~= "rebirth"
+                )
+            then
+                return
+            end
+            request = value
+            request.owner, request.command, request.kind =
+                sender, parsed.text or parsed.target, parsed.kind
+        elseif #commands > 0 then
+            request = table.remove(commands, 1)
+        else
             return
         end
-        local request = table.remove(commands, 1)
-        local info, context = deps.info(), deps.context(request.owner)
+        local context = deps.context(request.owner)
         if
             info.ready ~= 1
             or (info.connected & (1 << request.owner)) == 0
@@ -514,7 +552,9 @@ return function(deps, wire)
             or context.index ~= request.room
             or context.dimension ~= request.dimension
         then
-            errorTo("命令未执行：角色或房间已变化", request.owner)
+            if info.hosting == 1 then
+                errorTo("命令未执行：角色或房间已变化", request.owner)
+            end
             return
         end
         executingOwner = request.owner
@@ -526,6 +566,9 @@ return function(deps, wire)
         end
         local ok, result = pcall(execute, request.owner, request.command)
         executingOwner = nil
+        if info.hosting ~= 1 then
+            return
+        end
         if not ok then
             result = "命令执行失败：" .. tostring(result)
         end

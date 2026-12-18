@@ -49,7 +49,8 @@
 ---@field validate? fun(payload: any): boolean Defaults to accepting nil only.
 ---@field execute? fun(context: IsaacLANActionContext, payload: any): IsaacLANResult|table
 ---@field solo? fun(context: IsaacLANActionContext, payload: any): IsaacLANResult Overrides execute outside LAN.
----@field cooldownTicks? integer Host-side per-participant cooldown; defaults to 15.
+---@field cooldownTicks? integer Per-participant cooldown in simulation ticks, defaults to 15.
+---@field lockstep? boolean Opt in to deterministic execution on every peer at the same tick.
 ---@class IsaacLANAction
 ---@field IsAvailable fun(self: IsaacLANAction): boolean
 ---@field Request fun(self: IsaacLANAction, payload?: any, options?: {player?: EntityPlayer, onResult?: fun(result: IsaacLANResult)}): IsaacLANRequest
@@ -393,6 +394,7 @@ function SDK.create(mod, id, backend)
                 validate = validate,
                 execute = definition.execute,
                 cooldownTicks = definition.cooldownTicks,
+                lockstep = definition.lockstep,
             })
         end
         local action, disposed, pending = {}, false, {}

@@ -272,6 +272,30 @@ def test_only_planned_lockstep_interruption_is_accepted(tmp_path, errors, expect
     assert not report["passed"]
 
 
+@pytest.mark.parametrize("change", ["none", "missing", "shifted", "duplicate"])
+def test_lockstep_shared_actions(tmp_path, change):
+    events = ["C0", "C1", "A1", "A0"]
+    for role in ("host", "client"):
+        folder = tmp_path / "engine" / role
+        folder.mkdir(parents=True)
+        (folder / "probe.log").write_text("sync_mode=lockstep\nlockstep_check tick=0 digest=50\n")
+        trace = [
+            f"LAN_NETWORK LOCKSTEP_ACTION tick={i} kind={k} slot={s}\n"
+            for i, (k, s) in enumerate(events)
+        ]
+        if change == "missing":
+            trace.pop()
+        if role == "client":
+            if change == "shifted":
+                trace[-1] = trace[-1].replace("tick=3", "tick=4")
+            elif change == "duplicate":
+                trace.append(trace[-1])
+        (folder / "log.txt").write_text("".join(trace))
+    report = {"passed": True}
+    check_lockstep(tmp_path, report, actions=True)
+    assert report["passed"] == (change == "none")
+
+
 @pytest.mark.parametrize("packed", [False, True])
 def test_dogma_observer_reads_both_entity_field_encodings(tmp_path, packed):
     run_lua(

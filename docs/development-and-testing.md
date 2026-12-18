@@ -46,6 +46,8 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 离线用例 `net.lockstep` 检查模式协商、输入顺序、不同往返延迟下的队列上限和失同步终止，`net.lockstep-recovery` 检查三人等待、身份和 Mod 校验、原席重连及输入重置，`bridge.lockstep-digest` 检查摘要字段、实体顺序和弹幕随机序列隔离。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后连续重连两次，核对原座位、楼层、金币和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。
 
+使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、队友回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。
+
 长局检查可追加 `--soak-frames 36000 --latency-ms 75 --drop-link --heap-check --record`。第二次重连后，两端持续移动和射击，每 450 帧轮换发起换房并检查到达位置。`LOCKSTEP_INPUT` 记录转向输入从本地采样到同编号逻辑帧开始执行的等待时间，不含屏幕显示延迟。用多个 `--mod` 指定两端共用的 Mod 目录。另加 `--check-common-mods` 时，需要同时提供 EID、Mod Config Menu 和 Planetarium Chance，检查每次开局和读档后的本地玩家视角与 Mod 初始化。
 
 [六结局](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_endings.py)、[专项路线](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py)及 [Boss 分组](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bosses.py)可加 `--lockstep`。六结局使用 `--first-floor`，专项选择 `greed`、`greedier`、`knife` 和 `hornfel`。两端分别检查原生玩法，同房场景检查全队同行；每次开局或重连都核对同步模式、逻辑帧号和摘要。用 [check_boss_coverage.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_boss_coverage.py) 分游戏版本汇总同一同步模式的报告。

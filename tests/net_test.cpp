@@ -256,6 +256,11 @@ void lockstep() {
     });
     require(host.ready() && guest.ready(), "Not ready");
     require(!host.captureRequested(1) && !host.publish(1, {}), "Published a world in lockstep");
+    const std::string action(maxCommunicationSize, '\0');
+    require(!guest.scheduleAction(action) && !host.scheduleAction("") &&
+                !host.scheduleAction(action + "x") && host.scheduleAction(action) &&
+                !host.scheduleAction("overlap"),
+            "Unbounded or unauthorized lockstep action");
     const InputRoom room{0, 84, 0};
     for (unsigned i = 0; i < 3; ++i) {
         InputFrame local;
@@ -283,7 +288,8 @@ void lockstep() {
             b = guest.take();
             return b.has_value();
         });
-        require(*a == *b && !guest.take(), "Frame mismatch or replay");
+        require(a->action == (i == 0 ? action : "") && *a == *b && !guest.take(),
+                "Frame or action mismatch or replay");
         host.completed(i, 42);
         guest.completed(i, i == 2 ? 43 : 42);
     }
@@ -356,8 +362,9 @@ void lockstepRecovery() {
             frame = host.take();
             return frame.has_value();
         });
-        require(frame->tick == 0 && frame->connected == 7 && frame->inputs[1].values[0] == pass + 1,
-                "Missing seat or stale input");
+        require(frame->tick == 0 && frame->connected == 7 &&
+                    frame->inputs[1].values[0] == pass + 1 && frame->action.empty(),
+                "Missing seat or stale input/action");
         for (auto* guest : {&survivor, returning.get()}) {
             std::optional<Frame> received;
             until([&] {
@@ -372,7 +379,8 @@ void lockstepRecovery() {
         if (pass == 2)
             break;
         const auto run = host.runId();
-        require(host.submit(1, {}) && survivor.submit(1, {}), "Cannot queue input before loss");
+        require(host.scheduleAction("stale") && host.submit(1, {}) && survivor.submit(1, {}),
+                "Cannot queue input and action before loss");
         returning->close();
         until([&] {
             poll();

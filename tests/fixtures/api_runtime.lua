@@ -67,6 +67,7 @@ return function(root)
                 networked = p.networked == nil and 1 or p.networked,
                 ready = p.ready,
                 authority = slot == 0 and 1 or 0,
+                lockstep = p.lockstep and 1 or 0,
                 slot = slot,
                 players = p.players or 2,
                 connected = p.connected or 3,

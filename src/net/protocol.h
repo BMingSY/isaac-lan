@@ -18,7 +18,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = lockstepAvailable ? 70 : 67;
+constexpr std::uint16_t protocolVersion = lockstepAvailable ? 71 : 67;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;
@@ -166,6 +166,7 @@ struct Frame {
     std::array<std::optional<InputRoom>, maxPlayers> inputRooms{};
     std::array<Command, maxPlayers> commands{};
     std::uint8_t connected = allPlayersMask;
+    std::string action; // Opaque, ordered with the confirmed inputs in lockstep only.
     bool operator==(const Frame&) const = default;
 };
 struct ProgressValues {

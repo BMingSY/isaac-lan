@@ -412,6 +412,7 @@ chat = _IsaacLanModules["runtime/chat"]({
     send = native.chat_send,
     receive = native.chat_receive,
     execute = native.chat_execute,
+    validLockstepConsole = native.lockstep_console,
     revive = native.rooms_coop_revive,
     roll = native.chat_roll,
     dice = _IsaacLanModules["runtime/chat_dice"],
@@ -517,7 +518,7 @@ function _IsaacLanViewCommitted()
     challenge.view()
     integration.commit(_IsaacLanState.modStates)
 end
-function _IsaacLanActionStep()
+function _IsaacLanActionStep(packet)
     challenge.step()
     roomRules.step()
     friendlyFire.prepare()
@@ -526,8 +527,13 @@ function _IsaacLanActionStep()
     if info.ready == 1 then
         _IsaacLanModules["compat/mods/goodtrip/authority"].observe()
     end
-    integration.actions.step()
-    chat.step()
+    _IsaacLanModules["runtime/frame_actions"](
+        info,
+        packet,
+        integration.actions,
+        chat,
+        native.lockstep_schedule
+    )
 end
 local function modFingerprint()
     local parts = {}

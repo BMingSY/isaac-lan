@@ -333,6 +333,7 @@ bool sessionCommand(lan::Command command) {
     return true;
 }
 std::uint32_t nextTick = 0, currentTick = 0;
+bool applyingFrameAction = false;
 std::array<std::uint32_t, lan::maxPlayers> consumedInputSequences{};
 struct StateCost {
     unsigned samples = 0;
@@ -363,7 +364,7 @@ void consoleCommand(std::string_view command, const backend::Call& original) {
         // Native console rewind restores its process-wide room buffer. LAN
         // suppresses that buffer in favor of controller checkpoints, so the
         // native command would end the session and restart with an empty seed.
-        const bool queued = session->isHost() && rooms::stateReady() &&
+        const bool queued = session->isHost() && !lockstep() && rooms::stateReady() &&
                             args->find_first_not_of(" \t\r\n") == std::string_view::npos &&
                             rewind::request(0);
         if (logger)
@@ -470,14 +471,17 @@ bool call(int reference, int arguments, int results, int stackBefore) {
     lua.setTop(state, stackBefore);
     return false;
 }
-void integrationCallback(const char* name, std::optional<int> argument = std::nullopt) {
+void integrationCallback(const char* name, std::optional<int> argument = std::nullopt,
+                         std::string_view action = {}) {
     if (!state || !view.gated || !session)
         return;
     const int top = lua.getTop(state);
     if (lua.getGlobal(state, name) == 6) {
         if (argument)
             lua.pushInteger(state, *argument);
-        if (lua.pcall(state, argument ? 1 : 0, 0, 0, 0, nullptr) && logger) {
+        if (!action.empty())
+            lua.pushLString(state, action.data(), action.size());
+        if (lua.pcall(state, argument.has_value() + !action.empty(), 0, 0, 0, nullptr) && logger) {
             const auto reason = lua.toString(state, -1, nullptr);
             logger(std::string("integration_error=") + name + " " +
                    (reason ? reason : "Lua error"));
@@ -855,7 +859,11 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
     const auto arrivals = frame.connected & ~rooms::connected();
     rooms::setConnected(frame.connected);
     rooms::protectArrivals(arrivals);
-    integrationCallback("_IsaacLanActionStep");
+    if (lockstep())
+        currentTick = frame.tick;
+    applyingFrameAction = !frame.action.empty();
+    integrationCallback("_IsaacLanActionStep", std::nullopt, frame.action);
+    applyingFrameAction = false;
     const auto requests = session->takeRoomRequests();
     for (unsigned slot = 1; slot < frame.players; ++slot)
         if (requests[slot]) {
@@ -1338,6 +1346,7 @@ int integrationInfo(lua_State* L) {
     integer("ready", active && view.gated && rooms::viewReady() &&
                          (session->isHost() || lockstep() || view.authoritative));
     integer("authority", active && session->isHost());
+    integer("lockstep", lockstep());
     integer("slot", session ? session->slot() : 0);
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
@@ -1429,21 +1438,52 @@ int restartSession(lua_State* L) {
 int communicationReceive(lua_State* L) {
     return sideChannelReceive(L, true);
 }
+int validLockstepConsole(lua_State* L) {
+    std::size_t size = 0;
+    const auto data = lua.checkString(L, 1, &size);
+    lua.pushBoolean(L, size <= chat::maxCommandBytes &&
+                           input::lockstepConsole({data, size}).has_value());
+    return 1;
+}
+int scheduleAction(lua_State* L) {
+    std::size_t size = 0;
+    const auto data = lua.checkString(L, 1, &size);
+    lua.pushBoolean(L, lockstep() && session->scheduleAction({data, size}));
+    return 1;
+}
 int executeChatCommand(lua_State* L) {
     const auto slot = lua.checkInteger(L, 1);
     std::size_t length = 0;
     const auto data = lua.checkString(L, 2, &length);
-    const std::string_view command(data, length);
-    if (!session || !session->isHost() || session->phase() != lan::Phase::running || !view.gated ||
-        !rooms::stateReady() || slot < 0 || slot >= lan::maxPlayers ||
-        !(session->connectedMask() & (1u << slot)) || length > chat::maxCommandBytes ||
-        !chat::boundaries(command))
+    std::string_view command(data, length);
+    if (!session || (lockstep() ? !applyingFrameAction : !session->isHost()) ||
+        session->phase() != lan::Phase::running || !view.gated || !rooms::stateReady() ||
+        slot < 0 || slot >= lan::maxPlayers || !(session->connectedMask() & (1u << slot)) ||
+        length > chat::maxCommandBytes || !chat::boundaries(command))
         return 0;
+    std::optional<std::string> canonical;
+    if (lockstep()) {
+        canonical = input::lockstepConsole(command);
+        if (!canonical)
+            return 0;
+        command = *canonical;
+    }
     std::string result;
     if (const auto args = input::consoleArguments(command, "rewind")) {
         const bool ok =
             args->find_first_not_of(" \t\r\n") == std::string_view::npos && rewind::request(slot);
         result = ok ? "已请求房间回退" : "当前无法回退";
+    } else if (lockstep() && input::consoleArguments(command, "stage")) {
+        // The native console replaces the floor synchronously, bypassing
+        // the ordinary departure hook. Never hold a borrowed roster or room
+        // across it. Re-adopt the new room at the normal finishFrame boundary.
+        const auto locations = rooms::captureLocations();
+        if (!rooms::withCheckpointRoster([&] { rewind::remember(slot, -1, locations); }))
+            return 0;
+        beginStage(false, 0);
+        rooms::beforeStart();
+        result = backend::executeConsole(command);
+        rooms::resumeAfterTransition({});
     } else if (!rooms::withPlayer(slot, [&] { result = backend::executeConsole(command); }))
         return 0;
     lua.pushLString(L, result.data(), result.size());
@@ -2460,8 +2500,9 @@ void beginRewind(std::span<const std::uint8_t> bytes) {
     value.rewind.assign(bytes.begin(), bytes.end());
     session->beginStage(value);
     if (logger)
-        logger("hourglass_event=SENT epoch=" + std::to_string(view.floorEpoch) +
-               " bytes=" + std::to_string(bytes.size()));
+        logger(std::string(lockstep() ? "hourglass_event=LOCAL epoch="
+                                      : "hourglass_event=SENT epoch=") +
+               std::to_string(view.floorEpoch) + " bytes=" + std::to_string(bytes.size()));
 }
 bool requestRoom(const lan::RoomRequest& request) {
     // UI Mods request native transitions from a render callback, while their
@@ -2642,6 +2683,8 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("chat_send", communicationSend);
     function("chat_receive", communicationReceive);
     function("chat_execute", executeChatCommand);
+    function("lockstep_console", validLockstepConsole);
+    function("lockstep_schedule", scheduleAction);
     function("net_steam", steamAction);
     function("net_steam_list", steamList);
     function("net_host", host);

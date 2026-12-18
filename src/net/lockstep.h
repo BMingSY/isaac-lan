@@ -17,6 +17,7 @@ class Lockstep {
     };
     std::array<std::deque<InputSample>, maxPlayers> pending;
     std::deque<Confirmed> confirmed;
+    std::string scheduled;
     std::uint64_t digest = 0;
 
   public:
@@ -35,6 +36,12 @@ class Lockstep {
         const auto ms = static_cast<std::uint32_t>(std::max(0, roundTripMs));
         const auto inFlight = (ms * stepsPerSecond + 999) / 1000;
         return sequence - next < std::clamp(inFlight + schedulingSteps, minLead, maxLead);
+    }
+    bool schedule(std::string_view action) {
+        if (action.empty() || action.size() > maxCommunicationSize || !scheduled.empty())
+            return false;
+        scheduled.assign(action);
+        return true;
     }
     void complete(std::uint64_t value) {
         digest = value;
@@ -67,6 +74,7 @@ class Lockstep {
             frame.inputRooms[i] = queue.front().room;
             queue.pop_front();
         }
+        frame.action.swap(scheduled);
         return frame;
     }
     Writer encode(std::string_view run, const Frame& frame) const {
@@ -77,6 +85,7 @@ class Lockstep {
             writeInput(w, {frame.tick, frame.inputs[i], frame.inputRooms[i]});
             w.u8(static_cast<unsigned>(frame.commands[i]));
         }
+        w.blob({reinterpret_cast<const std::uint8_t*>(frame.action.data()), frame.action.size()});
         return w;
     }
     void receive(Reader& r, std::string_view run, unsigned players, std::uint32_t next,
@@ -99,8 +108,10 @@ class Lockstep {
             frame.inputRooms[i] = sample.room;
             frame.commands[i] = command;
         }
+        const auto bytes = r.blobView(maxCommunicationSize);
+        frame.action.assign(bytes.begin(), bytes.end());
         r.finish();
-        confirmed.push_back(value);
+        confirmed.push_back(std::move(value));
     }
     std::optional<Frame> take(std::uint32_t next) {
         if (confirmed.empty())
@@ -111,7 +122,7 @@ class Lockstep {
         if (value.previousDigest != digest)
             throw Desync("Lockstep desync tick=" + std::to_string(next - 1) + " host=" +
                          std::to_string(value.previousDigest) + " local=" + std::to_string(digest));
-        auto result = value.frame;
+        auto result = std::move(confirmed.front().frame);
         confirmed.pop_front();
         return result;
     }
