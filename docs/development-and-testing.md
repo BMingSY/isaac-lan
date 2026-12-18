@@ -48,6 +48,8 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 使用 `--challenges` 在同一对隔离实例中运行[内置挑战场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_challenges.lua)。《忏悔》覆盖七项，《忏悔＋》还覆盖「幺幺幺九」。检查开局规则、「运气游戏」的拾取与换层转移、「吃鸡」的两轮结算、「你的准星」的客机重连、「挑战45」的错误道具拾取，以及「幺幺幺九」的客机拾枪射击。夹具跳至目标楼层并加速击杀，核对两端的帧摘要、奖杯、结束事件及返回大厅。该检查不覆盖逐层通关。
 
+用 [run_network_engine.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_network_engine.py) 运行[第三方挑战场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_challenge_modes.lua)，指定 `--frontend --menu-start --automatic --heap-check` 和 `--completion "LAN_NETWORK PASS challenge sync modes"`。默认检查状态同步，房主加 `--lockstep` 检查帧同步。两端用不同顺序注册挑战，核对大厅筛选、房间准入、玩法回调、结算与清理，帧同步还检查原席追帧。
+
 使用 `--explore` 运行[分房场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_rooms.lua)，核对同房队友伤害、走门、分房射击、同时换房、清房充能、汇合、换层、分房重连、道具掷骰、指定房型集合、个人回退点与单人 Boss 演出。
 
 使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、发起者回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。

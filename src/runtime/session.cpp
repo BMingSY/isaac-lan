@@ -109,8 +109,16 @@ lan::RunRules rulesFor(const compat::challenges::Definition* definition) {
                                definition->contract}
                : lan::RunRules{};
 }
-bool supportedChallenge(const compat::challenges::Definition& definition) {
+SyncMode sessionMode() {
+    if (!session)
+        return hostMode;
+    return session->lockstep() ? SyncMode::lockstep : SyncMode::state;
+}
+bool availableOnBackend(const compat::challenges::Definition& definition) {
     return !definition.crimeMode || backend::supportsCrimeMode();
+}
+bool supportedChallenge(const compat::challenges::Definition& definition) {
+    return availableOnBackend(definition) && supports(definition.syncModes, sessionMode());
 }
 bool challengePartyReady(const lan::RunRules& rules, unsigned connected) {
     const auto* def = challengeCatalog.lookup(rules);
@@ -241,10 +249,11 @@ lan::LobbyAccess personalAccess() {
     std::sort(access.characters.begin(), access.characters.end());
     std::sort(access.unlockedCharacters.begin(), access.unlockedCharacters.end());
     challengeCatalog.each([&](const auto& definition) {
-        if (supportedChallenge(definition) &&
+        // The guest declares capabilities before learning the host's mode.
+        if (availableOnBackend(definition) &&
             compat::challenges::available(definition, progress.achievements))
-            access.rules.push_back(
-                {rulesFor(&definition).id, definition.version, definition.contract});
+            access.rules.push_back({rulesFor(&definition).id, definition.version,
+                                    definition.contract, definition.syncModes});
     });
     std::sort(access.rules.begin(), access.rules.end());
     return access;
@@ -1342,7 +1351,7 @@ int poll(lua_State* L) {
     lua.pushString(L, session ? session->settings().seed.c_str() : "");
     lua.setField(L, -2, "seed");
     integer("difficulty", session ? session->settings().difficulty : 0);
-    integer("challenge", session ? challengeCatalog.localId(session->rules()) : 0);
+    integer("challenge", session ? challengeCatalog.localId(session->rules(), sessionMode()) : 0);
     integer("challengeVersion", session ? session->rules().version : 0);
     integer("remoteShooting", remoteShooting() ? 1 : 0);
     integer("roomOptions", session ? session->rules().options : 0);
@@ -1371,7 +1380,7 @@ int poll(lua_State* L) {
         integer(("network" + std::to_string(i)).c_str(), session ? session->networkLatency(i) : -1);
         integer(("sync" + std::to_string(i)).c_str(), session ? session->syncLatency(i) : -1);
         lua.pushBoolean(L, session && i < session->players() &&
-                               session->access()[i].allowsRules(session->rules()));
+                               session->access()[i].allowsRules(session->rules(), sessionMode()));
         lua.setField(L, -2, ("eligible" + std::to_string(i)).c_str());
     }
     return 1;
@@ -1412,7 +1421,8 @@ int integrationInfo(lua_State* L) {
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
     integer("worldEpoch", view.floorEpoch);
-    integer("challenge", active ? challengeCatalog.localId(session->settings().rules) : 0);
+    integer("challenge",
+            active ? challengeCatalog.localId(session->settings().rules, sessionMode()) : 0);
     integer("challengeVersion", active ? session->settings().rules.version : 0);
     integer("roomOptions", active ? session->settings().rules.options : 0);
     integer("restrictedBags", craftingBagViewTarget() != -1);
@@ -1558,14 +1568,19 @@ int registerChallenge(lua_State* L) {
                players = lua.checkInteger(L, 5);
     std::size_t length = 0;
     const char* identity = lua.checkString(L, 6, &length);
+    const bool state = lua.toBoolean(L, 8);
+    const bool frames = lua.toBoolean(L, 9);
     unsigned slot = 0;
-    if (!session && version > 0 && version <= 65535 && character >= 0 && character <= 65535 &&
-        difficulty >= 0 && difficulty <= 3 && players >= 0 && players <= lan::maxPlayers &&
-        size <= 96 && length <= 160) {
+    if (!session && (state || frames) && version > 0 && version <= 65535 && character >= 0 &&
+        character <= 65535 && difficulty >= 0 && difficulty <= 3 && players >= 0 &&
+        players <= lan::maxPlayers && size <= 96 && length <= 160) {
         const auto contract =
             lan::snapshotHash({reinterpret_cast<const std::uint8_t*>(identity), length});
+        const auto modes = state && frames ? SyncModes::both
+                           : frames        ? SyncModes::lockstepOnly
+                                           : SyncModes::stateOnly;
         slot = challengeCatalog.add(version, {name, size}, character, difficulty, players, contract,
-                                    lua.toBoolean(L, 7));
+                                    lua.toBoolean(L, 7), modes);
     }
     if (!slot)
         return 0;
@@ -1576,7 +1591,7 @@ int removeChallenge(lua_State* L) {
     const auto id = lua.checkInteger(L, 1);
     if (id >= externalRuleBase && id <= 65535 && challengeCatalog.lookup(id)) {
         if (session && (session->phase() == lan::Phase::lobby ||
-                        challengeCatalog.localId(session->rules()) == id))
+                        challengeCatalog.localId(session->rules(), sessionMode()) == id))
             fail("Lobby challenge registration removed");
         challengeCatalog.erase(id);
     }
@@ -1586,7 +1601,7 @@ int challengeList(lua_State* L) {
     const auto access = session ? session->localAccess() : personalAccess();
     lua.createTable(L, 0, compat::challenges::definitions.size());
     challengeCatalog.each([&](const auto& def) {
-        if (!supportedChallenge(def) || (session && session->lockstep() && def.contract))
+        if (!supportedChallenge(def))
             return;
         lua.createTable(L, 0, 10);
         auto integer = [&](const char* key, long long value) {
@@ -1601,10 +1616,11 @@ int challengeList(lua_State* L) {
         integer("requiredPlayers", def.requiredPlayers);
         lua.pushBoolean(L, def.roomOptionsLocked);
         lua.setField(L, -2, "roomOptionsLocked");
-        lua.pushBoolean(L, access.allowsRules(rulesFor(&def)));
+        const auto rules = rulesFor(&def);
+        const bool available = access.allowsRules(rules, sessionMode());
+        lua.pushBoolean(L, available);
         lua.setField(L, -2, "available");
-        lua.pushBoolean(L, session ? session->rulesAvailable(rulesFor(&def))
-                                   : access.allowsRules(rulesFor(&def)));
+        lua.pushBoolean(L, session ? session->rulesAvailable(rules) : available);
         lua.setField(L, -2, "team_available");
         lua.pushString(L, def.name.data());
         lua.setField(L, -2, "name");
@@ -1652,8 +1668,7 @@ int selectChallenge(lua_State* L) {
     const auto* definition = id >= 0 && id <= 65535 ? challengeCatalog.lookup(id) : nullptr;
     auto rules = rulesFor(definition);
     bool accepted = false;
-    if (session && (id == 0 || (definition && supportedChallenge(*definition) &&
-                                (!session->lockstep() || !definition->contract)))) {
+    if (session && (id == 0 || (definition && supportedChallenge(*definition)))) {
         const auto* previous = challengeCatalog.lookup(session->rules());
         const auto preferences =
             previous && previous->roomOptionsLocked ? lobbyRoomOptions : session->rules().options;
@@ -1816,9 +1831,6 @@ int progressValues(lua_State* L) {
     lua.pushInteger(L, value.achievements[achievement]);
     lua.pushInteger(L, value.counters[counter]);
     return 2;
-}
-SyncMode sessionMode() {
-    return session->lockstep() ? SyncMode::lockstep : SyncMode::state;
 }
 int startEngine(lua_State* L) {
     if (!session || !validRules(session->settings().rules)) {

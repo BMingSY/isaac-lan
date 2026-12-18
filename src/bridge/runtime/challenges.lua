@@ -20,6 +20,11 @@ return function(deps)
     end
     local function current()
         local info = native.api_info()
+        -- A warm rejoin keeps the simulator gated while the transport reconnects.
+        -- Suspend callbacks until it resumes. Game exit and new runs still reset.
+        if info.active ~= 1 and info.lockstep == 1 and info.runId == lastRun then
+            return
+        end
         if info.active ~= 1 or not info.challenge or info.challenge == 0 then
             if lastRun then
                 reset()

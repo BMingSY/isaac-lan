@@ -1,6 +1,6 @@
 # 联机挑战
 
-联机挑战由房主在大厅选择，通过运行规则约束角色、难度、终点和效果。状态同步和[帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)共用内置挑战列表、资格和房间规则。第三方 Mod 注册的挑战仅支持状态同步。
+联机挑战由房主在大厅选择，通过运行规则约束角色、难度、终点和效果。状态同步和[帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)共用内置挑战列表、资格和房间规则。第三方挑战由作者在[注册时声明支持的同步模式](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#大厅挑战)。未声明时仅支持状态同步，开局要求全队均支持房主选择的模式。
 
 状态同步由房主执行玩法规则并向客机同步结果。帧同步由各端按同一组输入执行规则，房主统一发布挑战结束事件。道具掷骰和吃鸡分别使用私有随机序列，按开局种子和逻辑帧号初始化，回放时使用相同顺序。
 

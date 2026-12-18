@@ -364,16 +364,20 @@ struct Session::Impl {
         w.u8(next.unchecked);
         broadcast(w);
     }
+    SyncMode mode() const {
+        return lockstep ? SyncMode::lockstep : SyncMode::state;
+    }
     bool rulesAvailable(const RunRules& rules, bool continuing = false) const {
-        if ((lockstep && rules.contract) || !localAccess.allowsRules(rules, continuing))
+        if (!localAccess.allowsRules(rules, mode(), continuing))
             return false;
         if (hosting) {
             for (unsigned i = 1; i < maxPlayers; ++i)
-                if (peers[i] && peers[i]->accepted && !access[i].allowsRules(rules, continuing))
+                if (peers[i] && peers[i]->accepted &&
+                    !access[i].allowsRules(rules, mode(), continuing))
                     return false;
         } else {
             for (unsigned i = 0; i < playerCount; ++i)
-                if (!access[i].allowsRules(rules, continuing))
+                if (!access[i].allowsRules(rules, mode(), continuing))
                     return false;
         }
         return true;
@@ -1161,8 +1165,6 @@ struct Session::Impl {
             localSlot = r.u8();
             rulesRevision = r.u32();
             runRules = readRules(r);
-            if (lockstep && runRules.contract)
-                throw std::runtime_error("Unexpected lockstep rules");
             if (playerCount < 2 || playerCount > maxPlayers || !localSlot ||
                 localSlot >= playerCount)
                 throw std::runtime_error("Invalid lobby");
@@ -1230,9 +1232,8 @@ struct Session::Impl {
                 value.connected >= (1u << playerCount) ||
                 snapshotSize > maxSnapshotSize + StateCompression::headerSize)
                 throw std::runtime_error("Invalid start state");
-            if ((lockstep && (value.rules.contract || value.connected != (1u << playerCount) - 1 ||
-                              value.firstTick)) ||
-                !localAccess.allowsRules(value.rules, snapshotSize != 0) ||
+            if ((lockstep && (value.connected != (1u << playerCount) - 1 || value.firstTick)) ||
+                !localAccess.allowsRules(value.rules, mode(), snapshotSize != 0) ||
                 !localAccess.allowsCharacter(value.characters[localSlot], snapshotSize != 0) ||
                 (value.rules.character != 65535 &&
                  value.characters[localSlot] != value.rules.character) ||
@@ -1434,7 +1435,7 @@ struct Session::Impl {
                     if (peers[i] || (activeMask & (1u << i)))
                         throw std::runtime_error("Player already connected");
                     requireMods(p);
-                    if (!declaredAccess.allowsRules(runRules, true) ||
+                    if (!declaredAccess.allowsRules(runRules, mode(), true) ||
                         !declaredAccess.allowsCharacter(startSettings.characters[i], true))
                         throw std::runtime_error("Saved seat is unavailable for the local profile");
                     if (lockstep && runRules.transient &&
@@ -2080,7 +2081,7 @@ bool Session::restart(const Start& settings) {
             return false;
     for (unsigned slot = 0; slot < impl->playerCount; ++slot)
         if ((impl->activeMask & (1u << slot)) &&
-            (!impl->access[slot].allowsRules(settings.rules) ||
+            (!impl->access[slot].allowsRules(settings.rules, impl->mode()) ||
              !impl->access[slot].allowsCharacter(settings.characters[slot]) ||
              (slot && (!impl->peers[slot] || !impl->peers[slot]->ready))))
             return false;

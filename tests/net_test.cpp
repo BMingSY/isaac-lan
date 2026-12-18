@@ -280,7 +280,10 @@ void lockstep() {
     TestSession host, guest, rejected;
     const RunRules external{isaac::externalRuleBase, 1, 0, 0, true, 0, 17};
     auto access = testAccess();
-    access.rules.push_back({external.id, external.version, external.contract});
+    access.rules.push_back(
+        {external.id, external.version, external.contract, isaac::SyncModes::both});
+    auto guestAccess = access;
+    guestAccess.rules.back().modes = isaac::SyncModes::stateOnly;
     const auto open = host.host(0, "build", "same", access, {}, {}, isaac::SyncMode::lockstep);
     require(open && host.lockstep(), "Lockstep unavailable");
     require(!Lockstep::canSubmit(3, 0, -1) && Lockstep::canSubmit(3, 0, 60) &&
@@ -300,7 +303,8 @@ void lockstep() {
     require(rejected.modFailure() &&
                 rejected.modFailure()->kind == isaac::ModDifference::Kind::unchecked,
             "Unreadable Mod list was reported as a known mismatch");
-    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", access), "Join failed");
+    require(host.configureRules(external), "Host cannot preselect a dual-mode rule");
+    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", guestAccess), "Join failed");
     const auto poll = [&] {
         host.poll();
         guest.poll();
@@ -312,8 +316,10 @@ void lockstep() {
         return host.players() == 2 && guest.players() == 2;
     });
     require(guest.lockstep(), "Guest did not adopt host mode");
-    require(!host.configureRules(external) && !guest.rulesAvailable(external),
-            "Lockstep accepted an external rule despite being state-only");
+    require(guest.rules() == external && !host.configureRules(external) &&
+                !guest.rulesAvailable(external) && !guest.choose({0, true}) &&
+                !host.choose({0, true}),
+            "The state-only guest could start the host's lockstep challenge");
     const RunRules challenge{1002, 1, 65535, 0, true};
     require(host.configureRules(challenge) && guest.rulesAvailable(challenge),
             "Lockstep rejected an available challenge");
@@ -435,11 +441,19 @@ void replayWindow() {
             "Handoff ignored untransmitted frames");
 }
 
-void lockstepRecoveryCase(bool transient) {
+void lockstepRecoveryCase(const RunRules& rules) {
+    const bool transient = rules.transient;
+    auto hostAccess = testAccess(), guestAccess = testAccess();
+    if (rules.contract) {
+        hostAccess.rules.push_back(
+            {rules.id, rules.version, rules.contract, isaac::SyncModes::both});
+        guestAccess.rules.push_back(
+            {rules.id, rules.version, rules.contract, isaac::SyncModes::lockstepOnly});
+    }
     TestSession host(modList(true)), survivor;
     auto returning = std::make_unique<TestSession>();
     bool rejectingReplay = false;
-    require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
+    require(host.host(0, "build", "same", hostAccess, {}, {}, isaac::SyncMode::lockstep),
             "Cannot host lockstep");
     auto poll = [&] {
         for (auto* peer : {&host, &survivor, returning.get()}) {
@@ -449,7 +463,7 @@ void lockstepRecoveryCase(bool transient) {
         }
     };
     for (auto* peer : {returning.get(), &survivor}) {
-        require(peer->join("127.0.0.1", host.port(), "build", {}, "same", testAccess()),
+        require(peer->join("127.0.0.1", host.port(), "build", {}, "same", guestAccess),
                 "Join failed");
         until([&] {
             poll();
@@ -460,7 +474,7 @@ void lockstepRecoveryCase(bool transient) {
     settings.seed = "YV039KQF";
     settings.characters = {0, 1, 2};
     if (transient) {
-        settings.rules = {1002, 1, 65535, 0, true};
+        settings.rules = rules;
         require(host.configureRules(settings.rules), "Transient rules rejected");
         until([&] {
             poll();
@@ -576,11 +590,26 @@ void lockstepRecoveryCase(bool transient) {
                 else
                     require(!rejected.modFailure(), "Unknown player received the Mod list");
             }
+            if (rules.contract) {
+                auto changed = guestAccess;
+                changed.rules.back().modes = isaac::SyncModes::stateOnly;
+                TestSession incompatible;
+                require(
+                    incompatible.join("127.0.0.1", host.port(), "build", identity, "same", changed),
+                    "Cannot test changed rule capabilities");
+                until([&] {
+                    poll();
+                    incompatible.poll();
+                    return incompatible.phase() == Phase::failed;
+                });
+                require(host.connectedMask() == 5 && host.runId() == run,
+                        "Incompatible replay reclaimed the seat");
+            }
             require(returning->resumeLockstep(), "Cannot keep live simulator");
         } else {
             returning = std::make_unique<TestSession>();
             require(
-                returning->join("127.0.0.1", host.port(), "build", identity, "same", testAccess()),
+                returning->join("127.0.0.1", host.port(), "build", identity, "same", guestAccess),
                 "Fresh client cannot reclaim the original identity");
         }
         until([&] {
@@ -672,8 +701,9 @@ void lockstepRecoveryCase(bool transient) {
 }
 void lockstepRecovery() {
     replayWindow();
-    lockstepRecoveryCase(false);
-    lockstepRecoveryCase(true);
+    lockstepRecoveryCase({});
+    lockstepRecoveryCase({1002, 1, 65535, 0, true});
+    lockstepRecoveryCase({isaac::externalRuleBase, 1, 65535, 0, true, 0, 17});
 }
 void codec() {
     Writer strings(Message::world);
@@ -2420,8 +2450,15 @@ void runRules() {
     common.options = isaac::roomOptions::lootRoll;
     hostAccess.rules.push_back({external.id, external.version, external.contract});
     guestAccess.rules.push_back({external.id, external.version, external.contract + 1});
-    for (auto* access : {&hostAccess, &guestAccess})
-        access->rules.push_back({common.id, common.version, common.contract});
+    auto framesOnly = common;
+    ++framesOnly.contract;
+    hostAccess.rules.push_back({common.id, common.version, common.contract});
+    guestAccess.rules.push_back(
+        {common.id, common.version, common.contract, isaac::SyncModes::both});
+    hostAccess.rules.push_back(
+        {framesOnly.id, framesOnly.version, framesOnly.contract, isaac::SyncModes::both});
+    guestAccess.rules.push_back(
+        {framesOnly.id, framesOnly.version, framesOnly.contract, isaac::SyncModes::lockstepOnly});
     TestSession host, guest;
     require(host.host(0, "test", {}, hostAccess), "Host failed");
     require(guest.join("127.0.0.1", host.port(), "test", {}, {}, guestAccess), "Join failed");
@@ -2435,6 +2472,8 @@ void runRules() {
     });
     require(!host.configureRules(external) && !guest.rulesAvailable(external),
             "Different external namespaces qualified for the same challenge");
+    require(!host.configureRules(framesOnly) && !guest.rulesAvailable(framesOnly),
+            "A lockstep-only guest qualified in state sync");
     require(host.configureRules(common),
             "Shared challenge rejected with different local catalogues");
     until([&] {
@@ -3007,10 +3046,25 @@ void deferredChoice() {
 
 void lobbyAccess() {
     accessWireValidation();
+    LobbyAccess declared{{0}, {{isaac::externalRuleBase, 1, 17, isaac::SyncModes::both}}, {0}};
+    Writer supported(Message::hello);
+    supported.access(declared);
+    for (auto bad : {0u, 4u, 255u}) {
+        supported.bytes.back() = bad;
+        rejects(
+            [&] {
+                Reader r(supported.bytes);
+                r.u8();
+                r.access();
+            },
+            "Invalid rule capability received");
+    }
+    declared.rules.push_back({isaac::externalRuleBase, 1, 17, isaac::SyncModes::stateOnly});
+    require(!declared.valid(), "A rule cannot be declared twice with different modes");
     const RunRules rules{1001, 2, 23, 0, true};
     const LobbyAccess basic{{0}, {}, {0}};
     require(LobbyAccess{}.valid() && !LobbyAccess{}.allowsCharacter(0) &&
-                !LobbyAccess{}.allowsRules(rules),
+                !LobbyAccess{}.allowsRules(rules, isaac::SyncMode::state),
             "Empty profile declaration granted access");
     LobbyAccess maximum;
     for (unsigned i = 0; i < 256; ++i)

@@ -20,11 +20,12 @@ class ExternalCatalog {
     ExternalCatalog(const ExternalCatalog&) = delete;
     ExternalCatalog& operator=(const ExternalCatalog&) = delete;
     unsigned add(unsigned version, std::string name, unsigned character, unsigned difficulty,
-                 unsigned players, std::uint64_t contract, bool lockRoomOptions = false) {
+                 unsigned players, std::uint64_t contract, bool lockRoomOptions = false,
+                 SyncModes modes = SyncModes::stateOnly) {
         if (!version || version > 65535 || name.empty() || name.size() > 96 ||
             name.find('\0') != std::string::npos || character > unrestrictedCharacter ||
             difficulty > 3 || (players && (players < 2 || players > party::maxPlayers)) ||
-            !contract || contracts.contains(contract) ||
+            !contract || contracts.contains(contract) || !validSyncModes(modes) ||
             entries.size() + definitions.size() >= maxLobbyRules)
             return 0;
         unsigned slot = externalRuleBase;
@@ -47,7 +48,8 @@ class ExternalCatalog {
                             .requiredAchievements = {},
                             .roomOptionsLocked = lockRoomOptions,
                             .requiredPlayers = players,
-                            .contract = contract};
+                            .contract = contract,
+                            .syncModes = modes};
         return slot;
     }
     void erase(unsigned id) {
@@ -73,11 +75,11 @@ class ExternalCatalog {
         return it == contracts.end() ? nullptr : lookup(it->second);
     }
     // An unavailable external declaration can be selected before a guest joins.
-    int localId(const RunRules& rules) const {
+    int localId(const RunRules& rules, SyncMode mode) const {
         if (!rules.contract)
             return rules.id;
         const auto* definition = lookup(rules);
-        return definition ? definition->id : -1;
+        return definition && supports(definition->syncModes, mode) ? definition->id : -1;
     }
     template <typename Visitor> void each(Visitor visit) const {
         for (const auto& def : definitions)

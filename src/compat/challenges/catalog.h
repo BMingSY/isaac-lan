@@ -1,5 +1,6 @@
 #pragma once
 #include "compat/game_ids.h"
+#include "core/sync_mode.h"
 #include <array>
 #include <cstdint>
 #include <limits>
@@ -30,6 +31,7 @@ struct Definition {
 
     unsigned requiredPlayers = 0;
     std::uint64_t contract = 0;
+    SyncModes syncModes = SyncModes::both;
 
     unsigned nativeRewardChallenge(int stage) const {
         // I RULE! continues past the Lamb to Mega Satan. The Dark Room needs
