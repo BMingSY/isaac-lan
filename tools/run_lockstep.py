@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import time
 from pathlib import Path
 from game_logs import log_path, probe_text
 from lab_profile import ProtectedLabs, idle, validate_labs
@@ -11,24 +12,28 @@ from testing.lockstep import check_lockstep
 from testing.results import finish_run
 
 
-def run_interruption(command, labs, output):
+def run_interruption(command, labs, output, *, stall=False):
     control = output / "relay.json"
     control.write_text("{}")
     command.extend(("--relay-control", str(control)))
-    dropped = restored = False
+    dropped, restored = None, False
 
     def poll():
         nonlocal dropped, restored
         if restored:
             return
-        if not dropped:
+        if dropped is None:
             log = log_path(labs[1])
             if not log.exists() or "LAN_NETWORK LOCKSTEP_DROP_LINK" not in log.read_text(
                 errors="replace"
             ):
                 return
-            dropped = True
-        elif "network_failure=" in probe_text(labs[1]):
+            dropped = time.monotonic()
+        elif (
+            time.monotonic() - dropped >= 1.5
+            if stall
+            else "network_failure=" in probe_text(labs[1])
+        ):
             restored = True
         else:
             return
@@ -39,7 +44,7 @@ def run_interruption(command, labs, output):
 
     result = monitor_engine(command, output / "engine.log", poll)
     if not result and not restored:
-        raise RuntimeError("No real connection loss was observed")
+        raise RuntimeError("No network interruption was completed")
     return result
 
 
@@ -50,10 +55,21 @@ def main():
         parser.add_argument("--" + option, type=Path, required=True)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--latency-ms", type=int, default=0, help="One-way relay delay")
-    parser.add_argument(
+    interruption = parser.add_mutually_exclusive_group()
+    interruption.add_argument(
+        "--stall-link",
+        action="store_true",
+        help="Drop all UDP traffic for 1.5 seconds without closing the guest connection",
+    )
+    interruption.add_argument(
         "--drop-link",
         action="store_true",
         help="Drop all UDP traffic until the guest detects a disconnect",
+    )
+    parser.add_argument(
+        "--replay-mismatch",
+        action="store_true",
+        help="Corrupt one replay digest and require a shared restore from the host's clear room",
     )
     parser.add_argument("--mod", type=Path, action="append", default=[])
     parser.add_argument(
@@ -77,6 +93,9 @@ def main():
         "--record", action="store_true", help="Record one native view per second on both peers"
     )
     args = parser.parse_args()
+    interrupt = args.drop_link or args.stall_link
+    if args.replay_mismatch and (args.soak_frames or args.goodtrip):
+        parser.error("Replay mismatch ends with a shared restore instead of the soak or actions")
     if args.soak_frames and not 900 <= args.soak_frames <= 864000:
         parser.error("The soak requires 900 to 864000 simulation frames")
     output = args.output.resolve()
@@ -90,14 +109,21 @@ def main():
         script = ROOT / "tests/state_lockstep.lua"
         if args.goodtrip:
             args.mod.append(args.goodtrip)
-        if args.drop_link or args.soak_frames or args.check_common_mods or args.goodtrip:
+        if (
+            args.replay_mismatch
+            or interrupt
+            or args.soak_frames
+            or args.check_common_mods
+            or args.goodtrip
+        ):
             body = script.read_text(encoding="utf-8")
             if args.goodtrip:
                 fixture = ROOT / "tests/state_lockstep_actions.lua"
                 body = fixture.read_text(encoding="utf-8") + "\n" + body
             script = output / "lockstep.lua"
             script.write_text(
-                f"local _IsaacLanTestDropLink = {literal(args.drop_link)}\n"
+                f"local _IsaacLanReplayMismatch = {literal(args.replay_mismatch)}\n"
+                f"local _IsaacLanTestDropLink = {literal(interrupt)}\n"
                 f"local _IsaacLanCheckCommonMods = {literal(args.check_common_mods)}\n"
                 f"local _IsaacLanSoakFrames = {args.soak_frames}\n" + body,
                 encoding="utf-8",
@@ -115,14 +141,16 @@ def main():
             "--menu-port",
             str(args.port),
             "--latency-ms",
-            str(max(1, args.latency_ms) if args.drop_link else args.latency_ms),
+            str(max(1, args.latency_ms) if interrupt else args.latency_ms),
             "--scenario-timeout",
             str(
-                (150 if args.drop_link else 90)
+                (150 if interrupt or args.replay_mismatch else 90)
                 + args.soak_frames // 10
                 + (90 if args.goodtrip else 0)
             ),
         )
+        if args.replay_mismatch:
+            command.append("--expect-replay-mismatch")
         if args.record:
             command.extend(("--native-record-both", "--frame-ms", "1000"))
         for mod in args.mod:
@@ -131,13 +159,19 @@ def main():
             command.append("--heap-check")
         report["command"] = command
         result = (
-            run_interruption(command, labs, output)
-            if args.drop_link
+            run_interruption(command, labs, output, stall=args.stall_link)
+            if interrupt
             else run_engine(command).returncode
         )
         report["passed"] = result == 0
         check_lockstep(
-            output, report, drop_link=args.drop_link, expected_runs=3, actions=bool(args.goodtrip)
+            output,
+            report,
+            drop_link=args.drop_link,
+            replay=True,
+            actions=bool(args.goodtrip),
+            mismatch=args.replay_mismatch,
+            stall=args.stall_link,
         )
     finally:
         finish_run(guard, report, output)

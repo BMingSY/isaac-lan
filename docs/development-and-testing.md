@@ -44,7 +44,7 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 两个游戏后端的常规构建都支持状态同步和[同房帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。标准安装包同时包含两种模式。自动化场景由房主通过 `--lockstep` 选择帧同步，客机保留默认配置。
 
-离线用例 `net.lockstep` 检查模式协商、输入顺序、不同往返延迟下的队列上限和失同步终止，`net.lockstep-recovery` 检查三人等待、身份和 Mod 校验、原席重连及输入重置，`bridge.lockstep-digest` 检查摘要字段、实体顺序和弹幕随机序列隔离。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后连续重连两次，核对原座位、楼层、金币和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。
+离线用例 `net.lockstep` 检查模式协商、输入顺序、不同往返延迟下的队列上限和单端分歧隔离，`net.lockstep-recovery` 检查缺帧处理、三人局持续推进、身份和 Mod 校验、原席追帧及共同读档，`bridge.lockstep-digest` 检查摘要字段、实体顺序和弹幕随机序列隔离。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。夹具验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后先保留客机模拟重连，再让客机回到菜单重新加入。核对两端帧摘要、重新接管时间、席位、楼层、金币、钥匙和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。`--stall-link` 则只中断 1.5 秒，验证连接仍在时自动追帧。使用 `--replay-mismatch` 在重新加入后的第 30 帧改动客机金币，检查房主清房后共同读档，恢复后核对两端的资源和摘要。
 
 使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、队友回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。
 

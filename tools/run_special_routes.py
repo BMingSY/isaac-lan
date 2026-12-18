@@ -418,8 +418,8 @@ def main():
         if args.lockstep:
             expected_runs = None
             if set(cases) <= {"greed", "greedier", "knife", "hornfel"}:
-                # Hornfel checks the native fight on both sides of a rejoin.
-                expected_runs = len(cases) + int("hornfel" in cases)
+                # Hornfel reconnects without restarting either simulation.
+                expected_runs = len(cases)
             check_lockstep(output, report, expected_runs=expected_runs)
     finally:
         finish_run(protected, report, output)

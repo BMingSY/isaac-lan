@@ -781,7 +781,11 @@ end
 local chatSession = false
 function _IsaacLanFrame()
     local previousPhase = status.phase
-    status = native.net_poll(_IsaacLanFingerprint)
+    local clear = status.lockstep
+        and status.hosting == 1
+        and lifecycle.ready()
+        and game:GetRoom():IsClear()
+    status = native.net_poll(_IsaacLanFingerprint, clear)
     if status.steamCreated then
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     end

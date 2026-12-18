@@ -171,6 +171,11 @@ def main():
     parser.add_argument(
         "--lockstep", action="store_true", help="Request same-room lockstep on the host only"
     )
+    parser.add_argument(
+        "--expect-replay-mismatch",
+        action="store_true",
+        help="Allow the lockstep recovery fixture's single injected replay fault on client tick 30",
+    )
     parser.add_argument("--completion", required=True, help="Required per-peer completion evidence")
     parser.add_argument(
         "--scenario-timeout",
@@ -1138,8 +1143,14 @@ def main():
                 for line in log.splitlines()
                 if "LAN_NETWORK FAILED" in line or "Error in" in line or "Caught exception" in line
             ]
-            for lab in labs:
+            for role, lab in zip(roles, labs):
                 native = probe_text(lab).rsplit("bootstrap=PASS", 1)[-1]
+                injected = (
+                    args.expect_replay_mismatch
+                    and role == "client"
+                    and "lockstep_replay=START from=0" in native
+                    and native.count("Lockstep desync") == 1
+                )
                 errors.extend(
                     line
                     for line in native.splitlines()
@@ -1148,7 +1159,13 @@ def main():
                     or "integration_error=_IsaacLanRoomEntered" in line
                     or (
                         args.lockstep
-                        and ("Lockstep desync" in line or "Game bridge callback failed" in line)
+                        and (
+                            "Game bridge callback failed" in line
+                            or (
+                                "Lockstep desync" in line
+                                and not (injected and "Lockstep desync tick=30 " in line)
+                            )
+                        )
                     )
                 )
             if errors:

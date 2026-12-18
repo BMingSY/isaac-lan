@@ -374,11 +374,49 @@ void lockstep() {
     require(guest.error().find("第 2 帧") != std::string::npos, "Missing divergence tick");
     until([&] {
         host.poll();
-        return host.phase() == Phase::failed;
+        return host.connectedMask() == 1;
     });
-    require(!guest.reconnect(), "Digest mismatch allowed reconnect");
+    require(host.phase() == Phase::running && !guest.resumeLockstep() && guest.reconnect(),
+            "Desync should isolate and rebuild only the divergent peer");
 }
+void replayWindow() {
+    LockstepHistory small(512);
+    for (unsigned tick = 0; tick < 10; ++tick) {
+        small.append(tick, Writer(Message::lockstepFrame, 128));
+        small.complete(tick, tick + 1);
+    }
+    require(!small.available(0, 10) && small.available(9, 10) && small.available(10, 10) &&
+                !small.available(11, 10) && small.digest(9) == 10,
+            "History eviction lost the live suffix or accepted an incomplete baseline");
+    ReplayCursor expired;
+    expired.sent = 1;
+    expired.acknowledge(1, 1, small);
+    require(expired.fallback, "Evicted digest was accepted");
+
+    LockstepHistory history;
+    ReplayCursor cursor;
+    constexpr auto end = ReplayCursor::window + ReplayCursor::reportPeriod;
+    for (unsigned tick = 0; tick < end; ++tick) {
+        history.append(tick, Writer(Message::lockstepFrame));
+        history.complete(tick, tick == end - 1 || tick == 0 ? 123 : 0);
+        if (cursor.canSend(tick + 1))
+            ++cursor.sent;
+    }
+    require(cursor.sent == ReplayCursor::window && !cursor.caughtUp(cursor.sent),
+            "A slow guest exceeded replay credit or took control without a digest");
+    cursor.acknowledge(1, 123, history);
+    require(!cursor.caughtUp(cursor.sent), "An old digest allowed control");
+    cursor.acknowledge(ReplayCursor::reportPeriod, 0, history);
+    while (cursor.canSend(end))
+        ++cursor.sent;
+    require(cursor.sent == end && !cursor.caughtUp(end), "An empty digest allowed control");
+    cursor.acknowledge(end, 123, history);
+    require(cursor.caughtUp(end) && !cursor.caughtUp(end + 1),
+            "Handoff ignored untransmitted frames");
+}
+
 void lockstepRecovery() {
+    replayWindow();
     TestSession host(modList(true)), survivor;
     auto returning = std::make_unique<TestSession>();
     require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
@@ -401,62 +439,91 @@ void lockstepRecovery() {
     Start settings;
     settings.seed = "YV039KQF";
     settings.characters = {0, 1, 2};
+    settings.snapshot.assign(12000, 3);
     require(host.start(settings), "Lockstep start failed");
     const auto identity = returning->identity();
-    for (unsigned pass = 0; pass < 3; ++pass) {
-        until([&] {
-            poll();
-            return host.phase() == Phase::running && survivor.phase() == Phase::running &&
-                   returning->phase() == Phase::running;
-        });
-        require(returning->slot() == 1 && survivor.slot() == 2, "Changed original seats");
-        for (auto* peer : {&host, &survivor, returning.get()}) {
-            require(peer->lockstep() && peer->runId() == host.runId() &&
-                        peer->settings().characters == settings.characters &&
-                        peer->settings().firstTick == 0 &&
-                        peer->settings().snapshot == settings.snapshot,
-                    "Did not start from the same checkpoint");
-            require(peer->ready() && !peer->take(), "Replayed an old frame");
-            InputFrame input;
-            input.values[0] = pass + peer->slot();
-            require(peer->submit(0, input), "Input window did not reset");
-        }
+    using Clock = std::chrono::steady_clock;
+    Lockstep timing;
+    const auto start = Clock::now();
+    InputFrame bomb;
+    bomb.triggered = 1;
+    timing.submit(0, 0, {0, {}, {}});
+    require(!timing.assemble(2, 0, 3, start), "No jitter allowance");
+    require(!timing.assemble(2, 0, 3, start + std::chrono::milliseconds(90)), "Early cutoff");
+    const auto neutral = timing.assemble(2, 0, 3, start + std::chrono::milliseconds(150));
+    require(neutral && neutral->inputs[1] == InputFrame{} && !timing.submit(1, 1, {0, bomb, {}}),
+            "Late bomb replaced confirmed input");
+    timing.submit(0, 1, {1, {}, {}});
+    require(timing.assemble(2, 1, 3, start + std::chrono::milliseconds(180)) &&
+                timing.shouldPark(1, start + std::chrono::seconds(2)),
+            "Continuous lag stalled the other player");
+    const auto loaded = start + std::chrono::seconds(3);
+    require(!timing.shouldPark(1, loaded, false) &&
+                !timing.shouldPark(1, loaded + std::chrono::milliseconds(50)),
+            "Loading counted as a disconnected seat");
+    require(timing.submit(1, 2, {3, bomb, {}}), "Timely input was not accepted after lag");
+    timing.submit(0, 2, {2, {}, {}});
+    const auto skipped = timing.assemble(2, 2, 3, loaded);
+    timing.submit(0, 3, {3, {}, {}});
+    const auto timely = timing.assemble(2, 3, 3, loaded);
+    require(skipped && skipped->inputs[1] == InputFrame{} && timely && timely->inputs[1] == bomb &&
+                !timing.shouldPark(1, loaded + std::chrono::seconds(2)),
+            "Closing an input gap duplicated a button edge or left the player parked");
+
+    until([&] {
+        poll();
+        return survivor.phase() == Phase::running && returning->phase() == Phase::running;
+    });
+    for (auto* peer : {&host, &survivor, returning.get()})
+        require(peer->ready(), "Not ready");
+    std::vector<Frame> frames;
+    auto complete = [&](Session& peer, const Frame& frame, bool corrupt = false) {
+        require(frame == frames.at(frame.tick), "Playback changed frame, command or presence");
+        peer.completed(frame.tick, corrupt ? 777 : (frame.tick % 10 == 0 ? frame.tick + 1 : 0));
+    };
+    auto advance = [&](bool connected) {
+        const auto tick = static_cast<std::uint32_t>(frames.size());
+        require(host.submit(tick, {}) && survivor.submit(tick, {}), "Healthy player stalled");
+        if (connected && returning->inputDue())
+            require(returning->submit(returning->inputTick(), bomb), "Live input failed");
         std::optional<Frame> frame;
         until([&] {
             poll();
             frame = host.take();
             return frame.has_value();
         });
-        require(frame->tick == 0 && frame->connected == 7 &&
-                    frame->inputs[1].values[0] == pass + 1 && frame->action.empty(),
-                "Missing seat or stale input/action");
+        require(frame->tick == tick && (frame->connected & 5) == 5, "Lost a healthy player");
+        frames.push_back(*frame);
+        complete(host, *frame);
         for (auto* guest : {&survivor, returning.get()}) {
-            std::optional<Frame> received;
+            if (!connected && guest == returning.get())
+                continue;
             until([&] {
                 poll();
-                received = guest->take();
-                return received.has_value();
+                frame = guest->take();
+                return frame.has_value();
             });
-            require(*frame == *received, "Different first frames");
-            guest->completed(0, 42);
+            complete(*guest, *frame);
         }
-        host.completed(0, 42);
-        if (pass == 2)
-            break;
-        const auto run = host.runId();
-        require(host.scheduleAction("stale") && host.submit(1, {}) && survivor.submit(1, {}),
-                "Cannot queue input and action before loss");
+    };
+    advance(true);
+    const auto run = host.runId();
+    for (unsigned pass = 0; pass < 3; ++pass) {
         returning->close();
         until([&] {
             poll();
-            require(!host.take(), "Advanced without the full roster");
-            return host.phase() == Phase::waiting && survivor.phase() == Phase::waiting;
+            return host.connectedMask() == 5;
         });
-        require(!host.saveLockstepCheckpoint(settings.metadata()), "Accepted empty checkpoint");
-        settings.snapshot.assign(12000, pass + 1);
-        require(host.saveLockstepCheckpoint(settings) && !host.saveLockstepCheckpoint(settings),
-                "Did not freeze a single checkpoint");
-        host.lockstepAtMenu();
+        require(host.scheduleAction("recorded") && survivor.command(Command::pause),
+                "Could not queue controls during loss");
+        for (unsigned i = 0; i < 68; ++i) {
+            advance(false);
+            require(frames.back().connected == 5 && frames.back().inputs[1] == InputFrame{},
+                    "Absent seat was active");
+        }
+        require(host.runId() == run && host.phase() == Phase::running &&
+                    survivor.phase() == Phase::running,
+                "Drop interrupted survivors");
         if (!pass) {
             for (const auto& id : {newPlayerIdentity(), identity}) {
                 TestSession rejected(modList(false));
@@ -468,14 +535,13 @@ void lockstepRecovery() {
                     rejected.poll();
                     return rejected.phase() == Phase::failed;
                 });
-                require(host.phase() == Phase::waiting, "Rejected connection broke the barrier");
+                require(host.phase() == Phase::running, "Rejected connection broke host");
                 if (id == identity)
                     checkModList(rejected);
                 else
-                    require(!rejected.modFailure(),
-                            "Unknown identity received the room's Mod list");
+                    require(!rejected.modFailure(), "Unknown player received the Mod list");
             }
-            require(returning->reconnect(), "Cannot reconnect");
+            require(returning->resumeLockstep(), "Cannot keep live simulator");
         } else {
             returning = std::make_unique<TestSession>();
             require(
@@ -484,19 +550,68 @@ void lockstepRecovery() {
         }
         until([&] {
             poll();
-            return returning->phase() == Phase::waiting;
+            return returning->phase() == Phase::running && returning->replaying();
         });
-        returning->lockstepAtMenu();
-        for (unsigned i = 0; i < 10; ++i) {
-            poll();
-            require(host.phase() == Phase::waiting, "Resumed before all peers reached the menu");
-        }
-        survivor.lockstepAtMenu();
+        require(returning->slot() == 1 && returning->runId() == run &&
+                    returning->settings().characters == settings.characters &&
+                    !returning->inputDue(),
+                "Wrong replay identity or premature control");
+        if (pass)
+            require(returning->settings().snapshot == settings.snapshot && returning->ready(),
+                    "Missing original baseline");
+        unsigned replayed = 0;
         until([&] {
             poll();
-            return host.runId() != run;
+            while (auto frame = returning->take()) {
+                require(frame->tick == replayed + (pass ? 0 : 1), "Replay cursor changed");
+                ++replayed;
+                complete(*returning, *frame, pass == 2 && frame->tick == 10);
+            }
+            return pass == 2 ? returning->phase() == Phase::waiting
+                             : !returning->replaying() &&
+                                   returning->verifiedTick() == host.verifiedTick();
         });
+        if (pass == 2)
+            break;
+        for (unsigned i = 0; i < 16; ++i)
+            advance(true);
+        require(frames.back().connected == 7 && frames.back().inputs[1] == bomb &&
+                    host.runId() == run,
+                "Did not restore control at the agreed tick");
     }
+    // A repeatable mismatch may only start a common reload at a safe point.
+    require(!host.needsLockstepRestore(), "Restore began before the exit completed");
+    returning->lockstepAtMenu();
+    until([&] {
+        poll();
+        return host.needsLockstepRestore();
+    });
+    advance(false);
+    host.restoreLockstep();
+    until([&] {
+        poll();
+        return survivor.phase() == Phase::waiting;
+    });
+    require(!host.saveLockstepCheckpoint(settings.metadata()), "Accepted empty checkpoint");
+    settings.snapshot.assign(12000, 7);
+    require(host.saveLockstepCheckpoint(settings) && !host.saveLockstepCheckpoint(settings),
+            "Did not freeze a single checkpoint");
+    host.lockstepAtMenu();
+    for (unsigned i = 0; i < 10; ++i) {
+        poll();
+        require(host.phase() == Phase::waiting, "Resumed before all peers reached the menu");
+    }
+    survivor.lockstepAtMenu();
+    until([&] {
+        poll();
+        return host.runId() != run && survivor.phase() == Phase::running &&
+               returning->phase() == Phase::running;
+    });
+    for (auto* peer : {&host, &survivor, returning.get()})
+        require(peer->settings().snapshot == settings.snapshot && peer->ready(),
+                "Shared recovery lost its archive");
+    frames.clear();
+    advance(true);
     // Stop polling the host until a guest's next input is waiting in its receive queue.
     require(survivor.submit(1, {}), "Cannot queue guest input before save and exit");
     const auto bytes = Lockstep::input(host.runId(), {1, {}, {}}).bytes.size();

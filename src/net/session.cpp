@@ -488,7 +488,7 @@ struct Session::Impl {
         writeCharacters(w, std::span(value.characters).first(playerCount));
         w.progress(value.progress);
         w.string(integrationRun);
-        w.u32(integrationEpoch);
+        w.u32(lockstep ? lockstep->history.startEpoch : integrationEpoch);
         w.u32(value.firstTick);
         w.u8(value.connected);
         w.u32(size);
@@ -501,7 +501,9 @@ struct Session::Impl {
         Writer release(Message::cinematic);
         release.u32(*cinematicEpoch);
         release.u8(2);
-        broadcast(release);
+        for (unsigned i = 1; i < playerCount; ++i)
+            if (peers[i] && (!lockstep || (activeMask & (1u << i))))
+                peers[i]->sendMessage(release);
         cinematicEpoch.reset();
         progress = Clock::now();
         for (auto& p : peers)
@@ -509,6 +511,8 @@ struct Session::Impl {
                 p->inputAt = Clock::now();
     }
     void remove(unsigned slot) {
+        if (lockstep)
+            lockstep->clearSeat(slot);
         activeMask &= ~(1u << slot);
         latest[slot] = {};
         inputRooms[slot].reset();
@@ -569,28 +573,10 @@ struct Session::Impl {
     void recoverLockstep() {
         if (!lockstep || ending)
             return;
-        if (state == Phase::running && activeMask != (1u << playerCount) - 1) {
-            // Stop accepting steps as soon as a seat disappears. Never ask a
-            // remaining participant to exit midway through a native load.
-            if (!localReady || cinematicEpoch ||
-                std::ranges::any_of(peers, [](const auto& p) { return p && !p->ready; }))
-                return;
-            state = Phase::waiting;
-            localReady = false;
-            for (auto& p : peers)
-                if (p) {
-                    p->ready = p->waiting = false;
-                    p->loadingAt.reset();
-                }
-            broadcast(lockstepWait());
-            if (logger)
-                logger("lockstep_recovery=WAITING");
-            return;
-        }
         if (state != Phase::waiting || !localReady || !lockstep->checkpoint)
             return;
         for (unsigned i = 1; i < playerCount; ++i)
-            if (!peers[i] || !peers[i]->waiting)
+            if (peers[i] && !peers[i]->waiting)
                 return;
         // A native save is not an exact in-memory simulation snapshot. Every
         // participant, including the host, must resume the same archive.
@@ -598,12 +584,127 @@ struct Session::Impl {
         resetRun();
         for (auto& p : peers)
             if (p) {
-                p->waiting = p->loaded = p->checkpointQueued = false;
+                p->rejoining = p->waiting = p->loaded = p->checkpointQueued = false;
                 p->pipe->checkpointSent.store(0);
             }
         startRun(newPlayerIdentity(), std::move(saved));
+        for (unsigned i = 1; i < playerCount; ++i)
+            if (!peers[i])
+                activeMask &= ~(1u << i);
         if (logger)
             logger("lockstep_recovery=RESTORING");
+    }
+    void deferReplay(unsigned slot) {
+        auto& p = *peers[slot];
+        auto& replay = lockstep->replay[slot];
+        if (p.waiting || (replay && replay->fallback && !p.ready))
+            return;
+        replay.emplace().fallback = true;
+        p.rejoining = true;
+        p.ready = false;
+        p.loadingAt = Clock::now();
+        p.sendMessage(lockstepWait());
+        if (logger)
+            logger("lockstep_replay=WAIT_CLEAR slot=" + std::to_string(slot));
+    }
+    void beginReplay(unsigned slot, std::uint32_t cursor, bool resume) {
+        auto& p = *peers[slot];
+        activeMask &= ~(1u << slot);
+        commands[slot] = Command::none;
+        lockstep->clearSeat(slot);
+        if (!lockstep->history.available(cursor, nextConsume)) {
+            deferReplay(slot);
+            return;
+        }
+        p.rejoining = true;
+        lockstep->replay[slot].emplace(cursor);
+        Writer replay(Message::lockstepReplay);
+        replay.string(integrationRun);
+        writeCharacters(replay, std::span(startSettings.characters).first(playerCount));
+        replay.u32(cursor);
+        replay.u8(resume);
+        p.sendMessage(replay);
+        if (!p.ready) {
+            p.loadingAt = Clock::now();
+            if (!resume) {
+                if (startSettings.snapshot.empty())
+                    p.sendMessage(startMessage(Message::start, startSettings));
+                else
+                    p.preparingCheckpoint = prepareCheckpoint(bulkWorker(), startSettings);
+            }
+        }
+        if (logger)
+            logger("lockstep_replay=BEGIN slot=" + std::to_string(slot) +
+                   " from=" + std::to_string(cursor) + " next=" + std::to_string(nextConsume));
+    }
+    void pumpReplay(unsigned slot) {
+        auto& p = *peers[slot];
+        auto& replay = lockstep->replay[slot];
+        if (!p.ready || !replay || replay->fallback || ending || state != Phase::running)
+            return;
+        if (!lockstep->history.available(replay->sent, nextConsume)) {
+            deferReplay(slot);
+            return;
+        }
+        // Only a completed half step can supply a trustworthy digest.
+        while (replay->canSend(committed) && p.queuedBytes() < maxSocketQueueBytes / 2) {
+            p.sendMessage(lockstep->history.at(replay->sent));
+            ++replay->sent;
+        }
+        if (cinematicEpoch || !replay->caughtUp(nextConsume))
+            return;
+        const auto verifiedTick = replay->verified - 1;
+        Writer live(Message::lockstepLive);
+        live.string(integrationRun);
+        const auto tick = lockstep->admit(slot, nextConsume);
+        live.u32(tick);
+        p.sendMessage(live);
+        p.rejoining = false;
+        if (logger)
+            logger("lockstep_replay=LIVE slot=" + std::to_string(slot) +
+                   " verified=" + std::to_string(verifiedTick) + " tick=" + std::to_string(tick));
+    }
+    void replayProgress(unsigned slot, Reader& r) {
+        auto& p = *peers[slot];
+        const auto run = r.string();
+        const auto cursor = r.u32();
+        const auto proof = r.u64();
+        r.finish();
+        auto& replay = lockstep->replay[slot];
+        if (state != Phase::running || ending || run != integrationRun || !replay ||
+            replay->fallback || !p.ready || cursor <= replay->consumed)
+            return;
+        p.inputAt = Clock::now();
+        replay->acknowledge(cursor, proof, lockstep->history);
+        if (replay->fallback)
+            deferReplay(slot);
+    }
+    void receiveReplay(Reader& r) {
+        const auto run = r.string();
+        decltype(startSettings.characters) characters{};
+        const auto count = readCharacters(r, characters);
+        const auto cursor = r.u32();
+        const auto resume = r.u8();
+        r.finish();
+        if (!validPlayerIdentity(run) || localSlot >= count ||
+            (resume ? (resume != 1 || state != Phase::running || run != integrationRun ||
+                       count != playerCount || characters != startSettings.characters ||
+                       cursor != nextConsume + lockstep->buffered())
+                    : (state != Phase::lobby || cursor)))
+            throw std::runtime_error("Invalid replay origin");
+        playerCount = count;
+        startSettings.characters = characters;
+        integrationRun = run;
+        lockstep->replaying = true;
+        if (lockstep->resuming) {
+            lockstep->resuming = false;
+            Writer ready(Message::ready);
+            ready.string(run);
+            ready.u32(startSettings.firstTick);
+            peers[0]->sendMessage(ready);
+        }
+        if (logger)
+            logger("lockstep_replay=START from=" + std::to_string(cursor));
     }
     void requireMods(const Peer& peer) const {
         if (lockstep && (mods.empty() || peer.mods != mods))
@@ -670,8 +771,9 @@ struct Session::Impl {
             if (bytes.empty() || (state != Phase::lobby && state != Phase::running &&
                                   !(chat && state == Phase::waiting)))
                 return;
-            if (!chat && hosting && state == Phase::running &&
-                (!p.ready || p.waiting || p.rejoining))
+            if (hosting && state == Phase::running && (!chat || lockstep) &&
+                (!p.ready || p.waiting || p.rejoining ||
+                 (lockstep && !(activeMask & (1u << slot)))))
                 return;
             (chat                         ? communication
              : type == Message::lifecycle ? lifecycle
@@ -741,10 +843,23 @@ struct Session::Impl {
             }
             if (!p.accepted)
                 throw std::runtime_error("Handshake required");
-            if (lockstep && type == Message::lockstepAtMenu && state == Phase::waiting) {
+            if (lockstep && type == Message::lockstepProgress) {
+                replayProgress(slot, r);
+                return;
+            }
+            if (lockstep && type == Message::lockstepMismatch) {
+                if (r.string() == integrationRun && state == Phase::running && !ending &&
+                    lockstep->replay[slot] && p.ready)
+                    deferReplay(slot);
+                return;
+            }
+            if (lockstep && type == Message::lockstepAtMenu &&
+                (state == Phase::waiting || (state == Phase::running && lockstep->replay[slot] &&
+                                             lockstep->replay[slot]->fallback))) {
                 if (r.string() != integrationRun)
                     throw std::runtime_error("Stale lockstep recovery");
                 p.waiting = true;
+                p.loadingAt.reset();
                 return;
             }
             if (type == Message::returnLobby) {
@@ -830,7 +945,7 @@ struct Session::Impl {
                     p.beginStage(*p.floorAfterLoad);
                     p.floorAfterLoad.reset();
                 }
-                if (p.rejoining) {
+                if (p.rejoining && !lockstep) {
                     activeMask |= 1u << slot;
                     p.rejoining = false;
                     p.waiting = false;
@@ -845,10 +960,13 @@ struct Session::Impl {
                 if (run != integrationRun || ending || state == Phase::finishing ||
                     state == Phase::returning || state == Phase::waiting)
                     return;
-                if (!p.ready || state != Phase::running || !(activeMask & (1u << slot)))
+                if (p.rejoining)
+                    return;
+                if (!p.ready || state != Phase::running ||
+                    (!(activeMask & (1u << slot)) && !lockstep->admitted(slot)))
                     throw std::runtime_error("Unexpected lockstep input");
-                lockstep->submit(slot, nextConsume, sample);
-                p.inputAt = Clock::now();
+                if (lockstep->submit(slot, nextConsume, sample))
+                    p.inputAt = Clock::now();
                 return;
             }
             if (!lockstep && (type == Message::input || type == Message::inputEdges) &&
@@ -899,7 +1017,7 @@ struct Session::Impl {
                 if (!c || c > static_cast<unsigned>(Command::leave) ||
                     c == static_cast<unsigned>(Command::saveExit))
                     throw std::runtime_error("Unauthorized shared command");
-                if (p.ready && state == Phase::running)
+                if (p.ready && state == Phase::running && (activeMask & (1u << slot)))
                     commands[slot] = static_cast<Command>(c);
                 return;
             }
@@ -945,25 +1063,49 @@ struct Session::Impl {
         }
         if ((type == Message::welcome || type == Message::lockstepWelcome) &&
             state == Phase::connecting) {
-            localSlot = r.u8();
+            const auto assigned = r.u8();
+            const bool resume = lockstep && lockstep->resuming;
+            if (resume && (type != Message::lockstepWelcome || assigned != localSlot))
+                throw std::runtime_error("Lockstep resume changed seat");
+            localSlot = assigned;
             if (type == Message::lockstepWelcome) {
                 if (mods.empty() || mods != r.string()) {
                     modFailure.emplace();
                     throw ModRejected{};
                 }
-                lockstep.emplace();
+                if (!resume)
+                    lockstep.emplace();
             }
             if (!localSlot || localSlot >= maxPlayers)
                 throw std::runtime_error("Invalid assigned slot");
             p.accepted = true;
             p.pipe->answerPing.store(true);
-            state = Phase::lobby;
+            state = resume ? Phase::running : Phase::lobby;
             return;
         }
         if (!p.accepted)
             throw std::runtime_error("Handshake required");
+        if (lockstep && type == Message::lockstepReplay) {
+            receiveReplay(r);
+            return;
+        }
+        if (lockstep && type == Message::lockstepLive && state == Phase::running &&
+            lockstep->replaying) {
+            if (r.string() != integrationRun)
+                throw std::runtime_error("Stale lockstep handoff");
+            nextInput = r.u32();
+            r.finish();
+            if (nextInput < nextConsume + lockstep->buffered() ||
+                nextInput - nextConsume > ReplayCursor::window + Lockstep::checkPeriod)
+                throw std::runtime_error("Invalid lockstep handoff");
+            lockstep->replaying = false;
+            lockstep->canResume = true;
+            if (logger)
+                logger("lockstep_replay=LIVE tick=" + std::to_string(nextInput));
+            return;
+        }
         if (lockstep && type == Message::lockstepFrame && state == Phase::running && localReady) {
-            lockstep->receive(r, integrationRun, playerCount, nextConsume, nextInput);
+            lockstep->receive(r, integrationRun, playerCount, nextConsume);
             progress = Clock::now();
             return;
         }
@@ -1066,6 +1208,9 @@ struct Session::Impl {
             if (envelope.players != playerCount)
                 throw std::runtime_error("Start roster does not match the lobby");
             auto value = std::move(envelope.settings);
+            if (lockstep && lockstep->replaying && state == Phase::lobby &&
+                (envelope.run != integrationRun || value.characters != startSettings.characters))
+                throw std::runtime_error("Replay start changed roster");
             if (lockstep && state == Phase::waiting &&
                 (!localReady || !envelope.size || envelope.run == integrationRun ||
                  value.characters != startSettings.characters))
@@ -1253,16 +1398,27 @@ struct Session::Impl {
             std::optional<unsigned> slot;
             std::optional<LobbyAccess> returnedAccess;
             bool rejected = false;
+            std::optional<std::uint32_t> resume;
             try {
                 if (Clock::now() - p.connectedAt > std::chrono::seconds(10))
                     throw std::runtime_error("Handshake timed out");
                 p.receive([&](Reader& r) {
-                    if (slot || r.u8() != static_cast<unsigned>(Message::hello) ||
+                    const auto type = static_cast<Message>(r.u8());
+                    if (slot ||
+                        (type != Message::hello &&
+                         !(lockstep && type == Message::lockstepResume)) ||
                         r.u16() != protocolVersion || r.string() != fingerprint)
                         throw std::runtime_error("Game, extension or protocol mismatch");
                     const auto id = r.string();
                     p.mods = r.string();
                     const auto declaredAccess = r.access();
+                    if (type == Message::lockstepResume) {
+                        if (r.string() != integrationRun || state != Phase::running)
+                            throw std::runtime_error("Stale lockstep resume");
+                        resume = r.u32();
+                        if (*resume > nextConsume)
+                            throw std::runtime_error("Invalid lockstep cursor");
+                    }
                     r.finish();
                     const auto found =
                         std::find(identities.begin() + 1, identities.begin() + playerCount, id);
@@ -1293,7 +1449,10 @@ struct Session::Impl {
                 q.accepted = true;
                 sendWelcome(q, *slot);
                 if (lockstep) {
-                    q.sendMessage(lockstepWait());
+                    if (state == Phase::waiting)
+                        q.sendMessage(lockstepWait());
+                    else
+                        beginReplay(*slot, resume.value_or(0), resume.has_value());
                 } else {
                     q.waiting = true;
                     Writer wait(Message::waitFloor);
@@ -1424,6 +1583,30 @@ bool Session::reconnect() {
     impl->choices = choices;
     return join(ip, port, fingerprint, identity, mods, access, std::move(route));
 }
+bool Session::resumeLockstep() {
+    if (!lockstep() || !impl->lockstep->canResume || !impl->localReady || impl->hosting ||
+        impl->ending || impl->cinematicEpoch || !impl->verified ||
+        impl->committed != impl->nextConsume || !reconnect())
+        return false;
+    // Keep the live simulator, never queued controls or unconsumed frames.
+    const auto& old = *retiring.back();
+    impl->lockstep.emplace();
+    impl->lockstep->resuming = impl->lockstep->replaying = true;
+    impl->lockstep->canResume = false;
+    impl->lockstep->complete(old.lockstep->lastDigest());
+    impl->startSettings = old.startSettings.metadata();
+    impl->integrationRun = old.integrationRun;
+    impl->integrationEpoch = old.integrationEpoch;
+    impl->activeMask = old.activeMask;
+    impl->playerCount = old.playerCount;
+    impl->localSlot = old.localSlot;
+    impl->localReady = impl->initialStarted = true;
+    impl->verified = old.verified;
+    impl->committed = impl->nextConsume = old.nextConsume;
+    if (impl->logger)
+        impl->logger("lockstep_replay=RESUME next=" + std::to_string(impl->nextConsume));
+    return true;
+}
 bool Session::beginStage(const Stage& value) {
     if ((!impl->hosting && !lockstep()) || impl->state != Phase::running || impl->ending)
         return false;
@@ -1483,7 +1666,10 @@ bool Session::cinematicReady() {
     if (impl->cinematicReadyMask & bit)
         return true;
     impl->cinematicReadyMask |= bit;
-    if (impl->hosting)
+    if (lockstep() && !impl->hosting && (replaying() || !(impl->activeMask & bit))) {
+        // Historical movies and seats not yet activated have no barrier to answer.
+        impl->cinematicEpoch.reset();
+    } else if (impl->hosting)
         impl->finishCinematic();
     else {
         Writer ready(Message::cinematic);
@@ -1602,8 +1788,9 @@ void Session::poll() {
                 throw std::runtime_error("LAN accept failed");
             if (auto accepted = impl->listener->accepted.pop()) {
                 auto peer = std::make_unique<Peer>(impl->io, std::move(*accepted));
-                if (impl->state == (lockstep() ? Phase::waiting : Phase::running) &&
-                    impl->incoming.size() < maxPlayers - 1)
+                if ((impl->state == Phase::running ||
+                     (lockstep() && impl->state == Phase::waiting)) &&
+                    !impl->ending && impl->incoming.size() < maxPlayers - 1)
                     impl->incoming.push_back(std::move(peer));
                 else {
                     unsigned slot = 1;
@@ -1632,12 +1819,17 @@ void Session::poll() {
                 return;
             }
             impl->connecting = false;
-            Writer hello(Message::hello);
+            const bool resume = lockstep() && impl->lockstep->resuming;
+            Writer hello(resume ? Message::lockstepResume : Message::hello);
             hello.u16(protocolVersion);
             hello.string(impl->fingerprint);
             hello.string(impl->identity);
             hello.string(impl->mods);
             hello.access(impl->localAccess);
+            if (resume) {
+                hello.string(impl->integrationRun);
+                hello.u32(impl->nextConsume);
+            }
             p.sendMessage(hello);
         }
         for (unsigned i = 0; i < maxPlayers; ++i)
@@ -1689,6 +1881,8 @@ void Session::poll() {
                                          " full_wire=" + std::to_string(trace->full) +
                                          " delta=" + std::to_string(trace->delta) +
                                          " base=" + std::to_string(trace->base));
+                    if (impl->hosting && lockstep() && p.rejoining)
+                        impl->pumpReplay(i);
                     if (impl->hosting && !p.ready && p.loadingAt &&
                         Clock::now() - *p.loadingAt > std::chrono::seconds(60))
                         throw ConnectionLost("Player loading timed out");
@@ -1699,9 +1893,7 @@ void Session::poll() {
                         throw ConnectionLost("Player connection timed out");
                 } catch (const std::exception& e) {
                     const bool lostSeat = lockstep() && dynamic_cast<const ConnectionLost*>(&e);
-                    if (!impl->hosting ||
-                        (lockstep() && !lostSeat && impl->state == Phase::running &&
-                         !impl->ending && p.accepted))
+                    if (!impl->hosting)
                         throw;
                     if (impl->logger)
                         impl->logger("network_peer_removed slot=" + std::to_string(i) +
@@ -1871,8 +2063,11 @@ bool Session::restart(const Start& settings) {
         return false;
     // A checkpoint loader still owns its previous run transaction. Wait for
     // that boundary rather than interrupting a partially transferred archive.
-    for (const auto& peer : impl->peers)
-        if (peer && peer->accepted && (!peer->ready || peer->waiting || peer->rejoining))
+    for (unsigned slot = 1; slot < impl->playerCount; ++slot)
+        if (const auto& peer = impl->peers[slot];
+            peer && peer->accepted &&
+            (!peer->ready || peer->waiting || peer->rejoining ||
+             (lockstep() && !(impl->activeMask & (1u << slot)))))
             return false;
     for (unsigned slot = 0; slot < impl->playerCount; ++slot)
         if ((impl->activeMask & (1u << slot)) &&
@@ -1884,9 +2079,11 @@ bool Session::restart(const Start& settings) {
     impl->integrationRun = newPlayerIdentity();
     impl->setStartSettings(settings);
     impl->startSettings.firstTick = 0;
-    impl->startSettings.connected = impl->activeMask;
-    const auto message = impl->startMessage(Message::restart, impl->startSettings);
+    impl->startSettings.connected = lockstep() ? (1u << impl->playerCount) - 1 : impl->activeMask;
     impl->resetRun();
+    if (lockstep())
+        impl->lockstep->history.startEpoch = impl->integrationEpoch;
+    const auto message = impl->startMessage(Message::restart, impl->startSettings);
     for (unsigned slot = 1; slot < impl->playerCount; ++slot)
         if ((impl->activeMask & (1u << slot)) && impl->peers[slot])
             impl->peers[slot]->sendMessage(message);
@@ -1947,7 +2144,7 @@ bool Session::checkpoint(const Start& settings, std::uint32_t tick) {
     return true;
 }
 bool Session::checkpointNeeded() const {
-    if (!impl->hosting || impl->state != Phase::running)
+    if (lockstep() || !impl->hosting || impl->state != Phase::running)
         return false;
     return std::any_of(impl->peers.begin(), impl->peers.end(),
                        [](const auto& p) { return p && p->accepted && p->waiting; });
@@ -2074,9 +2271,52 @@ void Session::lockstepAtMenu() {
     }
     impl->localReady = true;
 }
+bool Session::replaying() const {
+    return lockstep() && impl->lockstep->replaying &&
+           (impl->state == Phase::running || impl->state == Phase::connecting ||
+            impl->state == Phase::lobby || impl->state == Phase::loading);
+}
+bool Session::catchUpDue() const {
+    return lockstep() && !impl->hosting && impl->state == Phase::running && !impl->cinematicEpoch &&
+           !impl->ending && !impl->lockstep->blocked && impl->lockstep->buffered() > 0;
+}
+std::uint32_t Session::inputTick() const {
+    return impl->nextInput;
+}
+bool Session::needsLockstepRestore() const {
+    if (!lockstep() || !impl->hosting || impl->state != Phase::running || !impl->localReady ||
+        impl->ending || impl->cinematicEpoch)
+        return false;
+    bool requested = false;
+    for (unsigned slot = 1; slot < impl->playerCount; ++slot) {
+        const auto& p = impl->peers[slot];
+        if (p && p->waiting)
+            requested = true;
+        else if (p && (!p->ready || p->rejoining))
+            return false;
+    }
+    return requested;
+}
+void Session::restoreLockstep() {
+    if (!needsLockstepRestore())
+        return;
+    impl->state = Phase::waiting;
+    impl->localReady = false;
+    const auto wait = impl->lockstepWait();
+    for (auto& p : impl->peers)
+        if (p && !p->waiting) {
+            p->ready = false;
+            p->loadingAt = Clock::now();
+            p->sendMessage(wait);
+        }
+    if (impl->logger)
+        impl->logger("lockstep_recovery=WAITING");
+}
 bool Session::inputDue() const {
-    return !lockstep() || Lockstep::canSubmit(impl->nextInput, impl->nextConsume,
-                                              impl->hosting ? 0 : networkLatency(impl->localSlot));
+    return !lockstep() ||
+           (!replaying() &&
+            Lockstep::canSubmit(impl->nextInput, impl->nextConsume,
+                                impl->hosting ? 0 : networkLatency(impl->localSlot)));
 }
 bool Session::submit(std::uint32_t sequence, const InputFrame& input,
                      std::optional<InputRoom> room) {
@@ -2106,9 +2346,9 @@ bool Session::scheduleAction(std::string_view action) {
     return impl->hosting && lockstep() && impl->state == Phase::running && !impl->ending &&
            impl->lockstep->schedule(action);
 }
-std::optional<Frame> Session::take() {
+std::optional<Frame> Session::take(bool stable) {
     if ((!impl->hosting && !lockstep()) || impl->state != Phase::running || impl->cinematicEpoch ||
-        !impl->localReady || !impl->nextInput)
+        !impl->localReady || (!impl->nextInput && (impl->hosting || !lockstep())))
         return {};
     // A host exit must be consumable while a guest is still loading.
     // The runtime already has its native roster when localReady is true.
@@ -2122,25 +2362,63 @@ std::optional<Frame> Session::take() {
                 p->inputAt = Clock::now();
     }
     if (lockstep()) {
-        if (impl->activeMask != (1u << impl->playerCount) - 1 || impl->ending)
+        auto& sync = *impl->lockstep;
+        if (impl->ending)
             return {};
         std::optional<Frame> frame;
-        try {
-            frame = impl->hosting ? impl->lockstep->assemble(impl->playerCount, impl->nextConsume)
-                                  : impl->lockstep->take(impl->nextConsume);
-        } catch (const Lockstep::Desync& mismatch) {
-            if (impl->logger)
-                impl->logger(mismatch.what());
-            impl->fail("帧同步校验失败，请保留日志（第 " + std::to_string(impl->nextConsume - 1) +
-                       " 帧）");
-            return {};
-        }
-        if (!frame)
-            return {};
         if (impl->hosting) {
+            const auto now = Clock::now();
+            for (unsigned i = 1; i < impl->playerCount; ++i) {
+                if (!impl->peers[i] || !(impl->activeMask & (1u << i)) ||
+                    !sync.shouldPark(i, now, stable))
+                    continue;
+                try {
+                    impl->beginReplay(i, impl->nextConsume, true);
+                } catch (const std::exception&) {
+                    impl->remove(i);
+                }
+            }
+            frame = sync.assemble(impl->playerCount, impl->nextConsume, impl->activeMask, now);
+            if (!frame)
+                return {};
             frame->commands = impl->commands;
             impl->commands = {};
-            impl->broadcast(impl->lockstep->encode(impl->integrationRun, *frame));
+            impl->activeMask = frame->connected;
+            const auto& packet =
+                sync.history.append(frame->tick, sync.encode(impl->integrationRun, *frame));
+            for (unsigned i = 1; i < impl->playerCount; ++i)
+                if (auto& p = impl->peers[i]; p && p->ready && !p->rejoining) {
+                    try {
+                        p->sendMessage(packet);
+                    } catch (const std::exception&) {
+                        impl->remove(i);
+                    }
+                }
+        } else {
+            try {
+                frame = sync.take(impl->nextConsume);
+            } catch (const Lockstep::Desync& mismatch) {
+                if (impl->logger)
+                    impl->logger(mismatch.what());
+                sync.canResume = false;
+                if (sync.replaying) {
+                    sync.blocked = true;
+                    Writer fault(Message::lockstepMismatch);
+                    fault.string(impl->integrationRun);
+                    impl->peers[0]->sendMessage(fault);
+                } else
+                    impl->fail("帧同步校验失败，请保留日志（第 " +
+                                   std::to_string(impl->nextConsume - 1) + " 帧）",
+                               true);
+                return {};
+            }
+            if (!frame)
+                return {};
+            // The host may have closed this input slot with neutral controls.
+            // Never re-label a stale button press as input for a later frame.
+            if (!sync.replaying && impl->nextInput <= frame->tick)
+                impl->nextInput = frame->tick + Lockstep::lead(networkLatency(impl->localSlot));
+            impl->activeMask = frame->connected;
         }
         ++impl->nextConsume;
         impl->progress = Clock::now();
@@ -2255,8 +2533,19 @@ void Session::applied(std::uint32_t tick) {
     impl->peers[0]->sendMessage(w);
 }
 void Session::completed(std::uint32_t tick, std::uint64_t digest) {
-    if (lockstep())
+    if (lockstep()) {
         impl->lockstep->complete(digest);
+        if (impl->hosting)
+            impl->lockstep->history.complete(tick, digest);
+        else if (replaying() && impl->state == Phase::running && !impl->lockstep->blocked &&
+                 (digest || (tick + 1) % ReplayCursor::reportPeriod == 0)) {
+            Writer ack(Message::lockstepProgress);
+            ack.string(impl->integrationRun);
+            ack.u32(tick + 1);
+            ack.u64(digest);
+            impl->peers[0]->sendMessage(ack);
+        }
+    }
     if (impl->hosting || lockstep()) {
         impl->committed = tick + 1;
         impl->verified = tick;

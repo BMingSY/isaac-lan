@@ -38,6 +38,12 @@ class Session {
               const std::string& identity = {}, const std::string& mods = {},
               const LobbyAccess& access = {}, std::shared_ptr<DatagramRoute> route = {});
     bool reconnect();
+    bool resumeLockstep();
+    bool replaying() const;
+    bool catchUpDue() const;
+    std::uint32_t inputTick() const;
+    bool needsLockstepRestore() const;
+    void restoreLockstep();
     const std::shared_ptr<DatagramRoute>& route() const;
     std::span<const std::string> accountSeats() const;
     PlayerRoster playerRoster() const;
@@ -89,7 +95,7 @@ class Session {
     bool inputDue() const;
     // State mode coalesces remote samples. Lockstep consumes one per seat in order.
     bool scheduleAction(std::string_view action);
-    std::optional<Frame> take();
+    std::optional<Frame> take(bool stable = true);
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;

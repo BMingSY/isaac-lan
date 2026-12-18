@@ -153,7 +153,11 @@ local function observeNative()
         return
     end
     local positions = native.rooms_positions()
-    assert(positions["0"].index == positions["1"].index, "Hornfel split the party")
+    if native.rooms_connected() == 3 then
+        assert(positions["0"].index == positions["1"].index, "Hornfel split the party")
+    else
+        assert(positions["0"] and not positions["1"], "Absent player still in arena")
+    end
     local entities = Isaac.GetRoomEntities()
     local carts = {}
     for _, e in ipairs(entities) do
@@ -184,15 +188,7 @@ end
 local gate = native.net_gate
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
     runs = runs + 1
-    if lockstep and runs > 1 then
-        assert(
-            runs == 2 and phase == "combat" and mountedCoverageReady(),
-            "Unexpected Hornfel rejoin"
-        )
-        assert(Game():GetLevel():GetStage() == 3, "Lost the Mines on rejoin")
-        rejoined, phase, at = true, "returned", 0
-        report("REJOIN_READY " .. coverageSummary())
-    end
+    assert(not lockstep or runs == 1, "Hornfel reconnect restarted the simulation")
     return gate(
         function()
             return testInput.neutral
