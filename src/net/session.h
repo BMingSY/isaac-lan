@@ -2,6 +2,7 @@
 #include "net/protocol.h"
 #include "net/compatibility.h"
 #include "net/player_roster.h"
+#include "core/mod_manifest.h"
 #include <memory>
 #include <optional>
 
@@ -25,7 +26,8 @@ class Session {
   public:
     using Observer = void (*)(std::string_view, double);
     explicit Session(std::string version, void (*logger)(const std::string&) = nullptr,
-                     Observer observer = nullptr, bool debugLogs = false);
+                     Observer observer = nullptr, bool debugLogs = false,
+                     ModManifest manifest = {});
     ~Session();
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;
@@ -123,6 +125,7 @@ class Session {
     unsigned connectedMask() const;
     bool isHost() const;
     ModStatus modStatus() const;
+    const std::optional<ModDifference>& modFailure() const;
     const std::string& error() const;
     const std::optional<CompatibilityFailure>& compatibilityFailure() const;
     const Start& settings() const;

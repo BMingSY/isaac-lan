@@ -43,7 +43,7 @@ constexpr int registry = -1001000;
 using LuaFunction = int(__cdecl*)(lua_State*);
 isaac::lua::API lua{};
 lan::steam::Rooms steamRooms;
-std::string steamMods;
+std::string steamMods, steamRegistrations;
 SyncMode hostMode = SyncMode::state;
 std::unique_ptr<lan::Session> session;
 compat::challenges::ExternalCatalog challengeCatalog;
@@ -958,11 +958,13 @@ void update(const backend::Call& original) {
         fail(std::string("Game update failed: ") + error.what());
     }
 }
-void newSession(const char* fingerprint) {
+void newSession(const char* fingerprint, const std::string& registrations) {
     lobbyRoomOptions = 0;
-    session = std::make_unique<lan::Session>(ISAAC_LAN_VERSION, logger,
-                                             diagnostics::enabled() ? diagnostics::sample : nullptr,
-                                             logging::enabled(logging::Level::debug));
+    auto manifest = frontend::modManifest();
+    manifest.registrations = registrations;
+    session = std::make_unique<lan::Session>(
+        ISAAC_LAN_VERSION, logger, diagnostics::enabled() ? diagnostics::sample : nullptr,
+        logging::enabled(logging::Level::debug), std::move(manifest));
     sessionFingerprint = lan::runtimeFingerprint(fingerprint, luaVersion);
 }
 bool reconnectGuest();
@@ -1006,6 +1008,7 @@ int steamAction(lua_State* L) {
             ok = steamRooms.browse();
         else {
             steamMods = lua.checkString(L, 3, nullptr);
+            steamRegistrations = lua.checkString(L, 4, nullptr);
             if (action == "rejoin") {
                 ok = steamRooms.rejoin();
                 guestRecovery = ok;
@@ -1058,7 +1061,7 @@ int host(lua_State* L) {
         lua.pushBoolean(L, false);
         return 1;
     }
-    newSession(fingerprint);
+    newSession(fingerprint, lua.checkString(L, 4, nullptr));
     try {
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
         lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
@@ -1078,7 +1081,7 @@ int join(lua_State* L) {
         lua.pushBoolean(L, false);
         return 1;
     }
-    newSession(fingerprint);
+    newSession(fingerprint, lua.checkString(L, 5, nullptr));
     try {
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
         lua.pushBoolean(L, session->join(ip, static_cast<std::uint16_t>(port), sessionFingerprint,
@@ -1110,7 +1113,7 @@ int poll(lua_State* L) {
         logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
     if (steamRooms.active() && !session) {
-        newSession(fingerprint);
+        newSession(fingerprint, steamRegistrations);
         const auto& route = steamRooms.route();
         steamCreated = steamRooms.hosting();
         if (steamRooms.joiningRun())
@@ -1265,6 +1268,29 @@ int poll(lua_State* L) {
     integer("scene", backend::scene());
     lua.pushString(L, session && !reconnecting ? session->error().c_str() : "");
     lua.setField(L, -2, "error");
+    if (phase == lan::Phase::failed && session->modFailure()) {
+        const auto& failure = *session->modFailure();
+        using Kind = ModDifference::Kind;
+        lua.createTable(L, 0, 4);
+        lua.pushString(L, failure.kind == Kind::files          ? "files"
+                          : failure.kind == Kind::order        ? "order"
+                          : failure.kind == Kind::registration ? "registration"
+                                                               : "unchecked");
+        lua.setField(L, -2, "reason");
+        const auto names = [&](const char* key, const std::vector<std::string>& values) {
+            lua.createTable(L, values.size(), 0);
+            int index = 0;
+            for (const auto& value : values) {
+                lua.pushString(L, value.c_str());
+                lua.rawSetI(L, -2, ++index);
+            }
+            lua.setField(L, -2, key);
+        };
+        names("missing", failure.missing);
+        names("extra", failure.extra);
+        names("changed", failure.changed);
+        lua.setField(L, -2, "modError");
+    }
     if (session && session->phase() == lan::Phase::failed && session->compatibilityFailure()) {
         const auto& failure = *session->compatibilityFailure();
         lua.createTable(L, 0, 3);

@@ -1,4 +1,5 @@
 #include "net/compatibility.h"
+#include "net/mod_mismatch.h"
 #include "test_support.h"
 using namespace isaac::lan;
 namespace {
@@ -56,6 +57,78 @@ void runtimes() {
                     ->issue == CompatibilityIssue::fingerprint,
             "Equal Lua versions bypassed the build comparison");
 }
+void modDiagnostics() {
+    using Kind = isaac::ModDifference::Kind;
+    const auto hash = [](char c) { return std::string(64, c); };
+    isaac::ModManifest host{hash('a'),
+                            hash('b'),
+                            {
+                                {hash('1'), "10", "old name"},
+                                {hash('2'), "", "local"},
+                                {hash('3'), "30", "same title"},
+                                {hash('4'), "", "identical copy"},
+                                {hash('4'), "", "identical copy"},
+                            }};
+    isaac::ModManifest guest{hash('c'),
+                             hash('d'),
+                             {
+                                 {hash('5'), "10", "new name"},
+                                 {hash('6'), "", "local"},
+                                 {hash('7'), "70", "same title"},
+                                 {hash('4'), "", "renamed folder"},
+                             }};
+    const auto delta = compareMods(host, guest);
+    using Names = std::vector<std::string>;
+    require(
+        delta.kind == Kind::files && delta.missing == Names{"identical copy", "same title (#30)"} &&
+            delta.extra == Names{"same title (#70)"} && delta.changed == Names{"local", "new name"},
+        "Duplicate, renamed or distinct Workshop packages misclassified");
+    require(compareMods(host, {}).kind == Kind::unchecked, "Unknown files presented as order");
+    guest = host;
+    guest.registrations = hash('a');
+    require(compareMods(host, guest).kind == Kind::registration,
+            "Different script registrations presented as order");
+    guest.registrations = host.registrations;
+    require(compareMods(host, guest).kind == Kind::order, "Order-only rejection not identified");
+    guest.registrations.clear();
+    require(compareMods(host, guest).kind == Kind::unchecked,
+            "Missing registration digest ignored");
+    host.packages.resize(100, {hash('8'), std::string(20, '3'), std::string(160, 'X')});
+    guest.files = hash('e');
+    std::vector<std::vector<std::uint8_t>> packets;
+    ModMismatch::send(host, [&](const auto& w) {
+        require(validMessageSize(w.bytes), "Oversize rejection");
+        packets.push_back(w.bytes);
+    });
+    require(packets.size() > 1, "Did not exercise multiple reliable messages");
+    const auto consume = [&](ModMismatch& reader, const auto& bytes) {
+        Reader r(bytes);
+        require(r.u8() == static_cast<unsigned>(Message::modMismatch), "Wrong rejection type");
+        return reader.read(r, guest);
+    };
+    ModMismatch reader;
+    for (const auto& bytes : packets) {
+        const auto result = consume(reader, bytes);
+        if (&bytes == &packets.back())
+            require(result && result->missing.size() == 95, "Incomplete large Mod list");
+        else
+            require(!result, "Partial Mod report exposed");
+    }
+    ModMismatch late;
+    rejects([&] { consume(late, packets.back()); }, "Out-of-order packet accepted");
+    ModMismatch repeated;
+    consume(repeated, packets.front());
+    rejects([&] { consume(repeated, packets.front()); }, "Duplicate packet accepted");
+    for (const auto invalid : {'\0', '\n', static_cast<char>(0xff)}) {
+        ModMismatch bad;
+        auto bytes = packets.front();
+        bytes.back() = invalid;
+        rejects([&] { consume(bad, bytes); }, "Invalid remote label accepted");
+    }
+    ModMismatch shortPacket;
+    packets.front().pop_back();
+    rejects([&] { consume(shortPacket, packets.front()); }, "Truncated list accepted");
+}
 void malformed() {
     const auto packet = compatibilityPacket({"0.6.0", "dll-fingerprint"});
     for (std::size_t size = 0; size < packet.size(); ++size)
@@ -90,5 +163,8 @@ void malformed() {
 } // namespace
 int main(int argc, char** argv) {
     return runTests(argc, argv,
-                    {{"contract", contract}, {"runtimes", runtimes}, {"malformed", malformed}});
+                    {{"contract", contract},
+                     {"runtimes", runtimes},
+                     {"malformed", malformed},
+                     {"mod-diagnostics", modDiagnostics}});
 }

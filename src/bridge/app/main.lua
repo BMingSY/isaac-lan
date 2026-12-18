@@ -543,7 +543,10 @@ local function modFingerprint()
     end
     local result = native.configuration_hash(table.concat(parts))
     log("MOD_FINGERPRINT " .. (result ~= "" and result or "unknown"))
-    return result
+    -- This second digest only explains a rejection. Keep the original
+    -- registration order in the fingerprint used for admission.
+    table.sort(parts)
+    return result, native.configuration_hash(table.concat(parts))
 end
 function _IsaacLanLockstepDigest()
     return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities)
@@ -706,7 +709,7 @@ function _IsaacLanCommand(action, value)
         assert(native.net_join(ip, port, _IsaacLanFingerprint, modFingerprint()))
     elseif action:sub(1, 6) == "steam_" then
         local operation = action:sub(7)
-        local mods = ""
+        local mods, registrations = "", ""
         if
             operation == "create"
             or operation == "join"
@@ -718,9 +721,9 @@ function _IsaacLanCommand(action, value)
             chat.reset()
             chatUI.reset()
             assert(native.input_virtual())
-            mods = modFingerprint()
+            mods, registrations = modFingerprint()
         end
-        assert(native.net_steam(operation, value or "", mods))
+        assert(native.net_steam(operation, value or "", mods, registrations))
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
     elseif action == "room_options" then

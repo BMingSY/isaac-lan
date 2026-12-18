@@ -736,6 +736,51 @@ assert(
     not labels["无法加入：未能核对房主版本"],
     "Retry retained the previous mismatch"
 )
+do
+    status.phase = 4
+    status.modError = {
+        reason = "files",
+        missing = { "GoodTrip", "中文 Mod" },
+        extra = { "Planetarium Chance" },
+        changed = { "EID" },
+    }
+    draw()
+    local title = "与房主的 Mod 不一致"
+    assert(labels[title] and labels["缺少：GoodTrip、中文 Mod"])
+    assert(labels["多余：Planetarium Chance"] and labels["版本或文件不同：EID"])
+    assert(labelPositions[title].x > labelPositions["返回"].x + 140)
+    assert(labelPositions["版本或文件不同：EID"].y < 260)
+    local long = string.rep("测", 51)
+    status.modError.missing = { long, string.rep("A", 22), string.rep("B", 22), "GoodTrip" }
+    draw()
+    assert(labels[title] and labels["1/2"] and labels["缺少：" .. string.rep("测", 26)])
+    assert(not labels["版本或文件不同：EID"])
+    draw(39)
+    assert(labels["2/2"] and labels["版本或文件不同：EID"])
+    draw(37)
+    assert(labels["1/2"])
+    draw(0, true, 286, 213, true)
+    assert(labels["2/2"])
+    status.modError = { reason = "order" }
+    draw()
+    assert(labels["Mod 文件相同，但加载顺序不同"] and not labels[title])
+    assert(
+        labels["请全队重启游戏后重试"] and labels["若仍失败，一起停用可疑 Mod"]
+    )
+    status.modError = { reason = "registration" }
+    draw()
+    assert(
+        labels["Mod 文件相同，但注册的 Mod 不同"]
+            and not labels["Mod 文件相同，但加载顺序不同"]
+    )
+    status.modError = { reason = "unchecked" }
+    draw()
+    assert(labels["无法核对 Mod，请检查文件并重启游戏"])
+    status.phase = 1
+    draw()
+    assert(not labels["无法核对 Mod，请检查文件并重启游戏"])
+    status.modError = nil
+end
 status.phase, status.hosting, status.players = 0, 1, 2
 
 -- An unrestricted challenge keeps ordinary character cycling on both peers.
@@ -1610,6 +1655,15 @@ do
         }
         draw()
         assert(labels["Cannot join: Isaac LAN versions differ"] and labels["Host: 2.3 / You: 1.2"])
+        status.compatibilityError = nil
+        status.modError = { reason = "files", missing = { "GoodTrip" }, extra = { "A", "B" } }
+        draw()
+        assert(
+            labels["Mods differ from the host"]
+                and labels["Missing: GoodTrip"]
+                and labels["Extra: A, B"]
+        )
+        status.modError = nil
     else
         assert(labels["局域网联机"] and labels["创建房间"] and not labels["Create Room"])
     end

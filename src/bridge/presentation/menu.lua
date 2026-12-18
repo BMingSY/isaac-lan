@@ -285,6 +285,7 @@ function _IsaacLanMenuRender(
         ui.page, ui.selection, ui.listScroll = "lan", 1, nil
     end
     if phase ~= ui.lastPhase then
+        ui.modErrorPage = nil
         if phase == Phase.running and ui.lastPhase == Phase.lobby then
             visible = false
         end
@@ -730,7 +731,44 @@ function _IsaacLanMenuRender(
             10
         )
     end
-    if compatibilityLines then
+    if
+        phase == Phase.failed
+        and status.modError
+        and not modes
+        and (not status.saveError or status.saveError == "")
+        and ui.errorText == ""
+    then
+        -- A failed connection has no character cards. Keep the list clear
+        -- of the paper and the connection fields, including on Steam retries.
+        local x, width, perPage = 224, 236, 6
+        local title, lines = model.modError(
+            status.modError,
+            width,
+            smallTextWidth,
+            _IsaacLanModules["presentation/chat_layout"].wrap
+        )
+        text(title, x, 75, 12, red, width)
+        local pages = math.max(1, math.ceil(#lines / perPage))
+        local page = math.min(ui.modErrorPage or 1, pages)
+        if pages > 1 then
+            if not ui.editing then
+                if key == Key.left or (clicked and hit(x - 4, 209, 21, 16)) then
+                    page = page - 1
+                elseif key == Key.right or (clicked and hit(x + 56, 209, 21, 16)) then
+                    page = page + 1
+                end
+            end
+            ui.modErrorPage = (page - 1) % pages + 1
+            page = ui.modErrorPage
+            text("<", x, 211, 10, ink)
+            centered(page .. "/" .. pages, x + 36, 211, 10, ink, 40)
+            text(">", x + 61, 211, 10, ink)
+        end
+        local first = (page - 1) * perPage + 1
+        for i = first, math.min(#lines, first + perPage - 1) do
+            text(lines[i], x, 102 + (i - first) * 17, 10, red, width)
+        end
+    elseif compatibilityLines then
         for i, line in ipairs(compatibilityLines) do
             centered(line, 240, 212 + i * 12, 10, red, 430)
         end

@@ -18,7 +18,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 72;
+constexpr std::uint16_t protocolVersion = 73;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;
@@ -69,7 +69,8 @@ enum class Message : std::uint8_t {
     lockstepInput,
     lockstepFrame,
     lockstepWait,
-    lockstepAtMenu
+    lockstepAtMenu,
+    modMismatch
 };
 inline bool validMessageSize(std::span<const std::uint8_t> bytes) {
     return !bytes.empty() &&

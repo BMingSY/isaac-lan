@@ -751,6 +751,7 @@ if(BUILD_TESTING)
         delta-floor-boundary
         lockstep
         lockstep-recovery
+        mod-mismatch
         inputs-2
         render-inputs
         input-backpressure

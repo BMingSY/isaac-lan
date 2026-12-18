@@ -35,6 +35,50 @@ return function(Phase, Command, endpoint, characters, text)
         return different ~= 0 and text("%s 的 Mod 与房主不同", names)
             or text("无法核对 %s 的 Mod", names)
     end
+    local function modError(failure, width, measure, wrap)
+        local rows = {}
+        local function add(line)
+            if not line then
+                return
+            end
+            if measure(line) <= width then
+                rows[#rows + 1] = line
+            else
+                for _, part in ipairs(wrap(line, width, measure)) do
+                    rows[#rows + 1] = part
+                end
+            end
+        end
+        if failure.reason == "order" or failure.reason == "registration" then
+            local title = failure.reason == "order" and "Mod 文件相同，但加载顺序不同"
+                or "Mod 文件相同，但注册的 Mod 不同"
+            return text(title),
+                {
+                    text("请全队重启游戏后重试"),
+                    text("若仍失败，一起停用可疑 Mod"),
+                }
+        end
+        local function group(label, names)
+            local line
+            for _, name in ipairs(names or {}) do
+                local nextLine = line and (line .. text("、") .. name)
+                if nextLine and measure(nextLine) <= width then
+                    line = nextLine
+                else
+                    add(line)
+                    line = text(label, name)
+                end
+            end
+            add(line)
+        end
+        group("缺少：%s", failure.missing)
+        group("多余：%s", failure.extra)
+        group("版本或文件不同：%s", failure.changed)
+        if #rows == 0 then
+            return text("无法核对 Mod，请检查文件并重启游戏"), rows
+        end
+        return text("与房主的 Mod 不一致"), rows
+    end
     local function compatibilityError(status)
         local failure = status.compatibilityError
         if status.phase ~= Phase.failed or not failure then
@@ -616,6 +660,7 @@ return function(Phase, Command, endpoint, characters, text)
         idle = idle,
         back = back,
         compatibilityError = compatibilityError,
+        modError = modError,
         modAdvisory = modAdvisory,
     }
 end

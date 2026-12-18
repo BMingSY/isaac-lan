@@ -66,7 +66,8 @@ bool officialRequested = false;
 std::optional<main_rows::Position> mainPaper;
 enum class MainMenuPointer { none, hover, confirm };
 MainMenuPointer mainPointer = MainMenuPointer::none;
-std::string error, fingerprint, modFingerprint;
+std::string error, fingerprint;
+ModManifest loadedMods;
 int count = 0, draining = 0;
 bool prepared = false;
 std::optional<LobbyMenu> lobbyRequested;
@@ -325,13 +326,13 @@ void __attribute__((fastcall)) gameMenuUpdate(void* menu, void*) {
 int configurationHash(lua_State* L) {
     std::size_t size = 0;
     const auto data = lua.toString(L, 1, &size);
-    if (!data || size > 16 * 1024 * 1024 || modFingerprint.empty()) {
+    if (!data || size > 16 * 1024 * 1024 || loadedMods.files.empty()) {
         lua.pushString(L, "");
         return 1;
     }
     try {
         app::ContentHash hash;
-        hash.text(modFingerprint);
+        hash.text(loadedMods.files);
         hash.add(data, size);
         lua.pushString(L, hash.finish().c_str());
     } catch (const std::exception&) {
@@ -409,27 +410,13 @@ int modInfo(lua_State* L) {
         auto& cache = modSourceCache;
         auto found = cache.find(root);
         if (found == cache.end()) {
-            std::ifstream metadata(root / L"metadata.xml", std::ios::binary);
-            std::string xml((std::istreambuf_iterator<char>(metadata)), {});
-            if (xml.size() > 512 * 1024)
+            auto metadata = app::readModMetadata(root);
+            if (!metadata)
                 return 0;
-            auto tag = [&](const char* key) {
-                const std::string open = std::string("<") + key + ">",
-                                  close = std::string("</") + key + ">";
-                auto a = xml.find(open),
-                     b = a == std::string::npos ? a : xml.find(close, a + open.size());
-                if (b == std::string::npos)
-                    return std::string{};
-                const auto value = xml.substr(a + open.size(), b - a - open.size());
-                const auto first = value.find_first_not_of(" \t\r\n");
-                return first == std::string::npos
-                           ? std::string{}
-                           : value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
-            };
             const auto path = root.generic_u8string();
             found = cache
-                        .emplace(root, ModSource{{tag("id"),
-                                                  tag("version"),
+                        .emplace(root, ModSource{{std::move(metadata->id),
+                                                  std::move(metadata->version),
                                                   {},
                                                   std::string(path.begin(), path.end())}})
                         .first;
@@ -480,7 +467,7 @@ void manifest() {
     auto value = app::buildManifest(std::filesystem::path(executable).parent_path(),
                                     build::version(), logger, engine::modulePath(&fingerprint));
     fingerprint = std::move(value.fingerprint);
-    modFingerprint = std::move(value.mods);
+    loadedMods = std::move(value.mods);
 }
 bool invoke(int nargs, int results) {
     if (lua.pcall(state, nargs, results, 0, 0, nullptr) == 0)
@@ -942,6 +929,9 @@ void __attribute__((fastcall)) init(void* engine, void*, bool debug) {
     }
 }
 } // namespace
+const ModManifest& modManifest() {
+    return loadedMods;
+}
 void prepareView() {
     engine::native_minimap::prepareView();
 }

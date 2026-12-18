@@ -1,5 +1,6 @@
 #include "net/session.h"
 #include "net/lockstep.h"
+#include "net/mod_mismatch.h"
 #include "net/latency.h"
 #include "net/side_channel.h"
 #include "net/messages.h"
@@ -30,7 +31,10 @@ std::string newPlayerIdentity() {
 }
 namespace {
 using Clock = std::chrono::steady_clock;
-}
+struct ModRejected : std::runtime_error {
+    ModRejected() : std::runtime_error("帧同步 Mod 校验失败") {}
+};
+} // namespace
 struct Session::Impl {
     Observer observer = nullptr;
     bool debugLogs = false;
@@ -57,6 +61,9 @@ struct Session::Impl {
     static constexpr auto joinTimeout = std::chrono::seconds(10);
     static constexpr auto addressTimeout = std::chrono::seconds(2);
     ModStatus modAdvisory;
+    ModManifest manifest;
+    ModMismatch mismatch;
+    std::optional<ModDifference> modFailure;
     std::optional<Lockstep> lockstep;
     bool lobbyDirty = false, choicesRequired = false;
     std::array<std::string, maxPlayers> identities;
@@ -598,19 +605,37 @@ struct Session::Impl {
         if (logger)
             logger("lockstep_recovery=RESTORING");
     }
+    void requireMods(const Peer& peer) const {
+        if (lockstep && (mods.empty() || peer.mods != mods))
+            throw ModRejected{};
+    }
+    void reject(Peer& peer, const std::exception& error) const {
+        try {
+            if (dynamic_cast<const ModRejected*>(&error)) {
+                ModMismatch::send(manifest, [&](const Writer& w) { peer.sendMessage(w); });
+            } else {
+                Writer w(Message::error);
+                w.string(std::string(error.what()).substr(0, 240));
+                peer.sendMessage(w);
+            }
+            peer.flush();
+        } catch (...) {
+            // The peer may already be gone. Never fail the other seats.
+        }
+    }
     void acceptHello(unsigned slot, Reader& r) {
         if (r.u16() != protocolVersion || r.string() != fingerprint)
             throw std::runtime_error("Game, extension or protocol mismatch");
         const auto id = r.string();
         auto& p = *peers[slot];
         p.mods = r.string();
-        if (lockstep && (mods.empty() || p.mods != mods))
-            throw std::runtime_error("帧同步需要完全相同的 Mod 和加载顺序");
         const auto declaredAccess = r.access();
+        r.finish();
         if (!validPlayerIdentity(id) ||
             (p.pipe->remoteAccount && accountIdentity(p.pipe->remoteAccount) != id) ||
             std::find(identities.begin(), identities.end(), id) != identities.end())
             throw std::runtime_error("Invalid or duplicate player identity");
+        requireMods(p);
         identities[slot] = id;
         access[slot] = declaredAccess;
         p.accepted = true;
@@ -625,6 +650,17 @@ struct Session::Impl {
     void message(unsigned slot, Reader& r) {
         const auto type = static_cast<Message>(r.u8());
         auto& p = *peers[slot];
+        if (type == Message::modMismatch || mismatch.started()) {
+            if (hosting || state != Phase::connecting || p.accepted || type != Message::modMismatch)
+                throw std::runtime_error("Unexpected Mod rejection");
+            modFailure = mismatch.read(r, manifest);
+            if (modFailure) {
+                if (mods.empty())
+                    modFailure.emplace();
+                throw ModRejected{};
+            }
+            return;
+        }
         if ((type == Message::integration || type == Message::communication ||
              type == Message::lifecycle) &&
             p.accepted) {
@@ -911,8 +947,10 @@ struct Session::Impl {
             state == Phase::connecting) {
             localSlot = r.u8();
             if (type == Message::lockstepWelcome) {
-                if (mods.empty() || mods != r.string())
-                    throw std::runtime_error("帧同步需要完全相同的 Mod 和加载顺序");
+                if (mods.empty() || mods != r.string()) {
+                    modFailure.emplace();
+                    throw ModRejected{};
+                }
                 lockstep.emplace();
             }
             if (!localSlot || localSlot >= maxPlayers)
@@ -1224,9 +1262,8 @@ struct Session::Impl {
                         throw std::runtime_error("Game, extension or protocol mismatch");
                     const auto id = r.string();
                     p.mods = r.string();
-                    if (lockstep && (mods.empty() || p.mods != mods))
-                        throw std::runtime_error("帧同步需要完全相同的 Mod 和加载顺序");
                     const auto declaredAccess = r.access();
+                    r.finish();
                     const auto found =
                         std::find(identities.begin() + 1, identities.begin() + playerCount, id);
                     if (!validPlayerIdentity(id) ||
@@ -1236,6 +1273,7 @@ struct Session::Impl {
                     const auto i = static_cast<unsigned>(found - identities.begin());
                     if (peers[i] || (activeMask & (1u << i)))
                         throw std::runtime_error("Player already connected");
+                    requireMods(p);
                     if (!declaredAccess.allowsRules(runRules, true) ||
                         !declaredAccess.allowsCharacter(startSettings.characters[i], true))
                         throw std::runtime_error("Saved seat is unavailable for the local profile");
@@ -1245,13 +1283,7 @@ struct Session::Impl {
             } catch (const std::exception& e) {
                 if (logger)
                     logger("network_rejoin_rejected reason=" + std::string(e.what()));
-                try {
-                    Writer w(Message::error);
-                    w.string(std::string(e.what()).substr(0, 240));
-                    p.sendMessage(w);
-                    p.flush();
-                } catch (...) {
-                }
+                reject(p, e);
                 rejected = true;
             }
             if (slot && !rejected) {
@@ -1279,8 +1311,10 @@ struct Session::Impl {
     }
 };
 Session::Session(std::string version, void (*logger)(const std::string&), Observer observer,
-                 bool debugLogs)
-    : impl(std::make_unique<Impl>(std::move(version), logger, observer, debugLogs)) {}
+                 bool debugLogs, ModManifest manifest)
+    : impl(std::make_unique<Impl>(std::move(version), logger, observer, debugLogs)) {
+    impl->manifest = std::move(manifest);
+}
 Session::~Session() = default;
 bool Session::host(std::uint16_t port, const std::string& fingerprint, const std::string& mods,
                    const LobbyAccess& access, std::shared_ptr<DatagramRoute> route,
@@ -1386,6 +1420,7 @@ bool Session::reconnect() {
     impl->shutdown();
     retiring.push_back(std::move(impl));
     impl = std::make_unique<Impl>(version, logger, observer, debug);
+    impl->manifest = std::move(retiring.back()->manifest);
     impl->choices = choices;
     return join(ip, port, fingerprint, identity, mods, access, std::move(route));
 }
@@ -1671,15 +1706,8 @@ void Session::poll() {
                     if (impl->logger)
                         impl->logger("network_peer_removed slot=" + std::to_string(i) +
                                      " reason=" + e.what());
-                    if (!lostSeat) {
-                        try {
-                            Writer w(Message::error);
-                            w.string(std::string(e.what()).substr(0, 240));
-                            p.sendMessage(w);
-                            p.flush();
-                        } catch (...) {
-                        }
-                    }
+                    if (!lostSeat)
+                        impl->reject(p, e);
                     impl->remove(i);
                 }
             }
@@ -2276,6 +2304,9 @@ bool Session::isHost() const {
 }
 ModStatus Session::modStatus() const {
     return impl->modAdvisory;
+}
+const std::optional<ModDifference>& Session::modFailure() const {
+    return impl->modFailure;
 }
 const std::string& Session::error() const {
     return impl->failure;

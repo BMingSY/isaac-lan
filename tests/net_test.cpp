@@ -29,7 +29,26 @@ constexpr auto testVersion = "0.6.0";
 constexpr std::uint16_t legacyProtocolVersion = 45;
 struct TestSession : Session {
     explicit TestSession(std::string version = testVersion) : Session(std::move(version)) {}
+    explicit TestSession(isaac::ModManifest manifest)
+        : Session(testVersion, nullptr, nullptr, false, std::move(manifest)) {}
 };
+isaac::ModManifest modList(bool host) {
+    auto digest = [](char value) { return std::string(64, value); };
+    isaac::ModManifest manifest{digest(host ? 'a' : 'b'), digest('c'), {}};
+    for (unsigned i = 0; i < 100; ++i)
+        manifest.packages.push_back({digest('1'), {}, "Shared " + std::to_string(i)});
+    manifest.packages.push_back({digest(host ? '2' : '3'), "123", "道具提示"});
+    manifest.packages.push_back({digest(host ? '4' : '5'), {}, host ? "GoodTrip" : "Map Radar"});
+    return manifest;
+}
+void checkModList(const Session& client) {
+    const auto& failure = client.modFailure();
+    using Names = std::vector<std::string>;
+    require(failure && failure->kind == isaac::ModDifference::Kind::files &&
+                failure->missing == Names{"GoodTrip"} && failure->extra == Names{"Map Radar"} &&
+                failure->changed == Names{"道具提示"},
+            "Missing, extra or changed Mod lost in transit");
+}
 LobbyAccess testAccess() {
     LobbyAccess access{{0, 1, 2, 3, 7, 23}, {{1001, 3}}, {0, 1, 2, 3, 7, 23}};
     for (const auto& definition : isaac::compat::challenges::definitions)
@@ -208,6 +227,55 @@ void greedSettings() {
                 "Greed rejoin lost its mode or current-floor checkpoint");
     }
 }
+void modMismatch() {
+    for (bool account : {false, true}) {
+        constexpr std::uint64_t owner = 0x110000100000010, member = owner + 1;
+        auto bus = std::make_shared<AccountDatagrams::Network>();
+        const auto route = [&](auto id) {
+            return account ? std::make_shared<AccountDatagrams>(bus, owner, id, id) : nullptr;
+        };
+        TestSession host(modList(true)), guest(modList(false));
+        require(host.host(0, "build", "host", testAccess(), route(owner), {},
+                          isaac::SyncMode::lockstep),
+                "Cannot host Mod diagnostics");
+        require(
+            guest.join("127.0.0.1", host.port(), "build", {}, "guest", testAccess(), route(member)),
+            "Cannot connect mismatched client");
+        const auto reject = [&](TestSession& peer) {
+            until([&] {
+                host.poll();
+                peer.poll();
+                return peer.phase() == Phase::failed;
+            });
+            require(host.phase() == Phase::lobby && host.players() == 1 && !host.modFailure(),
+                    "Mod report affected the room");
+        };
+        reject(guest);
+        checkModList(guest);
+        require(guest.reconnect() && !guest.modFailure(), "Retry retained a stale Mod list");
+        reject(guest);
+        checkModList(guest);
+        if (!account) {
+            auto manifest = modList(true);
+            TestSession reordered(manifest);
+            require(
+                reordered.join("127.0.0.1", host.port(), "build", {}, "reordered", testAccess()),
+                "Cannot connect reordered client");
+            reject(reordered);
+            require(reordered.modFailure() &&
+                        reordered.modFailure()->kind == isaac::ModDifference::Kind::order,
+                    "Order-only mismatch lost in transit");
+            manifest.registrations = std::string(64, 'd');
+            TestSession different(manifest);
+            require(different.join("127.0.0.1", host.port(), "build", {}, "changed", testAccess()),
+                    "Cannot connect with different registrations");
+            reject(different);
+            require(different.modFailure() &&
+                        different.modFailure()->kind == isaac::ModDifference::Kind::registration,
+                    "Missing registration incorrectly reported as order");
+        }
+    }
+}
 void lockstep() {
     TestSession host, guest, rejected;
     const auto open =
@@ -227,6 +295,9 @@ void lockstep() {
         return rejected.phase() == Phase::failed;
     });
     require(host.phase() == Phase::lobby && host.players() == 1, "Mod mismatch consumed a seat");
+    require(rejected.modFailure() &&
+                rejected.modFailure()->kind == isaac::ModDifference::Kind::unchecked,
+            "Unreadable Mod list was reported as a known mismatch");
     require(guest.join("127.0.0.1", host.port(), "build", {}, "same", testAccess()), "Join failed");
     const auto poll = [&] {
         host.poll();
@@ -308,7 +379,7 @@ void lockstep() {
     require(!guest.reconnect(), "Digest mismatch allowed reconnect");
 }
 void lockstepRecovery() {
-    TestSession host, survivor;
+    TestSession host(modList(true)), survivor;
     auto returning = std::make_unique<TestSession>();
     require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
             "Cannot host lockstep");
@@ -388,16 +459,21 @@ void lockstepRecovery() {
         host.lockstepAtMenu();
         if (!pass) {
             for (const auto& id : {newPlayerIdentity(), identity}) {
-                TestSession rejected;
-                require(rejected.join("127.0.0.1", host.port(), "build", id,
-                                      id == identity ? "different" : "same", testAccess()),
-                        "Rejection test connection failed");
+                TestSession rejected(modList(false));
+                require(
+                    rejected.join("127.0.0.1", host.port(), "build", id, "different", testAccess()),
+                    "Rejection test connection failed");
                 until([&] {
                     poll();
                     rejected.poll();
                     return rejected.phase() == Phase::failed;
                 });
                 require(host.phase() == Phase::waiting, "Rejected connection broke the barrier");
+                if (id == identity)
+                    checkModList(rejected);
+                else
+                    require(!rejected.modFailure(),
+                            "Unknown identity received the room's Mod list");
             }
             require(returning->reconnect(), "Cannot reconnect");
         } else {
@@ -4207,6 +4283,7 @@ int main(int argc, char** argv) {
         argc, argv,
         {{"lockstep", lockstep},
          {"lockstep-recovery", lockstepRecovery},
+         {"mod-mismatch", modMismatch},
          {"codec", codec},
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},
