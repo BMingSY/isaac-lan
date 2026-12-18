@@ -9,9 +9,11 @@ def _matched(host, client):
     return common > 0 and host[:common] == client[:common] and abs(len(host) - len(client)) <= 1
 
 
-def check_lockstep(output, report, *, drop_link=False, expected_runs=None, actions=False):
+def check_lockstep(
+    output, report, *, drop_link=False, expected_runs=None, actions=False, roles=("host", "client")
+):
     peers, runs = {}, {}
-    for role in ("host", "client"):
+    for role in roles:
         path = output / "engine" / role / "probe.log"
         log = path.read_text(errors="replace") if path.exists() else ""
         sessions = log.split("sync_mode=lockstep")
@@ -32,13 +34,18 @@ def check_lockstep(output, report, *, drop_link=False, expected_runs=None, actio
             "failed": failures != expected
             or "sync_mode=state" in log
             or "Lockstep desync" in log
+            or "reason=Unexpected lockstep input" in log
             or (expected_runs is not None and len(runs[role]) != expected_runs),
         }
-    host, client = runs["host"], runs["client"]
+    host = runs["host"]
     match = (
         bool(host)
-        and len(host) == len(client)
-        and all(_matched(a, b) for a, b in zip(host, client))
+        and len(runs) > 1
+        and all(
+            len(host) == len(peer) and all(_matched(a, b) for a, b in zip(host, peer))
+            for role, peer in runs.items()
+            if role != "host"
+        )
     )
     report["lockstep"] = {"peers": peers, "matched": match}
     if actions:

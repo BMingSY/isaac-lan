@@ -216,6 +216,7 @@ def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case
         ("mismatch", False),
         ("failure", False),
         ("missing_tail", False),
+        ("late_input", False),
     ],
 )
 def test_lockstep_native_evidence(tmp_path, change, expected):
@@ -231,6 +232,7 @@ def test_lockstep_native_evidence(tmp_path, change, expected):
         "mismatch": host.replace("digest=102", "digest=104"),
         "failure": host + "network_failure=Peer disconnected",
         "missing_tail": run + run,
+        "late_input": host + "network_peer_removed slot=1 reason=Unexpected lockstep input",
     }.get(change)
     for role, text in (("host", host), ("client", client)):
         if text:

@@ -805,8 +805,9 @@ struct Session::Impl {
                 const auto run = r.string();
                 const auto sample = readInput(r);
                 r.finish();
-                if (run != integrationRun || ending || state == Phase::returning ||
-                    state == Phase::waiting)
+                // Guests can send ahead until they receive the host's finish message.
+                if (run != integrationRun || ending || state == Phase::finishing ||
+                    state == Phase::returning || state == Phase::waiting)
                     return;
                 if (!p.ready || state != Phase::running || !(activeMask & (1u << slot)))
                     throw std::runtime_error("Unexpected lockstep input");

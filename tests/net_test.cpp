@@ -421,6 +421,17 @@ void lockstepRecovery() {
             return host.runId() != run;
         });
     }
+    // Stop polling the host until a guest's next input is waiting in its receive queue.
+    require(survivor.submit(1, {}), "Cannot queue guest input before save and exit");
+    const auto bytes = Lockstep::input(host.runId(), {1, {}, {}}).bytes.size();
+    until([&] { return host.resources().receiveCapacity >= bytes; });
+    const auto roster = host.connectedMask();
+    host.finish();
+    until([&] {
+        host.poll();
+        require(host.connectedMask() == roster, "Late input removed a guest during save and exit");
+        return host.phase() == Phase::closed;
+    });
 }
 void codec() {
     Writer strings(Message::world);
