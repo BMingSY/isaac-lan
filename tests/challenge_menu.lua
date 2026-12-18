@@ -841,9 +841,9 @@ do
         end
         error("Missing menu row " .. label)
     end
-    assert(findRow("挑战：雷霆") and findRow("房间规则：无").enabled)
+    assert(findRow("挑战：雷霆") and findRow("状态同步 · 规则：无").enabled)
     list[tostring(localSlot)].roomOptionsLocked = true
-    assert(not findRow("房间规则：无").enabled)
+    assert(not findRow("状态同步 · 规则：无").enabled)
     lobby.hosting, lobby.slot, lobby.challenge = 0, 1, -1
     assert(not findRow("缺少房主所选挑战或版本不兼容").enabled)
 end
@@ -1062,13 +1062,30 @@ _IsaacLanMenuOpen(true)
 draw()
 assert(#renderedMarks == 2 and renderedMarks[1][1] == 0 and renderedMarks[2][1] == 2)
 assert(
-    labels["房间规则：无"] and not labels["[ ] 队友伤害"] and labels["载入上次规则"]
+    labels["状态同步 · 规则：无"]
+        and not labels["[ ] 队友伤害"]
+        and labels["载入上次规则"]
 )
 do
     local count = #commands
     status.savedPlayers = 3
     for _ = 1, 6 do
         draw(40)
+    end
+    for _, reason in ipairs({
+        "请切换到帧同步后续玩",
+        "请切换到状态同步后续玩",
+    }) do
+        status.savedModeError = reason
+        draw()
+        assert(
+            labels["继续上次联机"] and not labels["载入上次规则"] and not labels[reason]
+        )
+        draw(13)
+        assert(labels[reason] and #commands == count)
+        status.savedModeError = nil
+        draw()
+        assert(not labels[reason] and labels["载入上次规则"])
     end
     local warning = "上次联机需要 3 名玩家"
     assert(not labels[warning])
@@ -1113,7 +1130,7 @@ assert(status.roomOptions == 1 and status.ready0 == 0 and status.ready1 == 0)
 assert(labels["[x] 队友伤害"] and labels["已启用 1 项"] and labels["返回"])
 draw(27)
 draw()
-assert(labels["房间规则：友伤"] and labels["继续上次联机"])
+assert(labels["状态同步 · 规则：友伤"] and labels["继续上次联机"])
 draw(13) -- Back restored the rules entry, rather than the character row.
 draw()
 assert(labels["房间规则"])
@@ -1134,7 +1151,7 @@ draw()
 assert(labels["已启用 0 项 · 只读"] and labels["[ ] 队友伤害"])
 draw(27)
 draw()
-assert(labels["房间规则：无"])
+assert(labels["状态同步 · 规则：无"])
 draw(13)
 draw()
 assert(labels["已启用 0 项 · 只读"], "Guest Back did not restore the rules entry")
@@ -1180,7 +1197,7 @@ status.phase, status.hosting, status.slot, status.savedPlayers = 2, 1, 0, 0
 status.roomOptions = 1 | (1 << 2) | (1 << 10)
 _IsaacLanMenuOpen(true)
 draw()
-assert(labels["房间规则：友伤 +2"] and not labels["[x] 队友伤害"])
+assert(labels["状态同步 · 规则：友伤 +2"] and not labels["[x] 队友伤害"])
 for _ = 1, 4 do
     draw(40)
 end
@@ -1216,7 +1233,7 @@ visibleRules()
 assert(labels["7-12 / 12"] and labels["[ ] 规则 11"])
 draw(13) -- Back stays accessible after the final rule.
 draw()
-assert(labels["房间规则：友伤 +3"])
+assert(labels["状态同步 · 规则：友伤 +3"])
 draw(13)
 draw()
 assert(labels["1-6 / 12"], "Reopening rules retained an unrelated scroll offset")
@@ -1235,7 +1252,7 @@ draw()
 assert(labels["[x] 规则 1"] and labels["[x] 队友伤害"])
 draw(0, true, 70, 217, true) -- Fixed Back also works with the mouse.
 draw()
-assert(labels["房间规则：友伤 +4"])
+assert(labels["状态同步 · 规则：友伤 +4"])
 -- A challenge adds a guest status row; Back still selects the actual rules entry.
 status.hosting, status.slot, status.challenge = 0, 1, 1001
 _IsaacLanMenuOpen(true)
@@ -1284,11 +1301,11 @@ for _, host in ipairs({ 0, 1 }) do
     status.hosting, status.slot = host, 1 - host
     _IsaacLanMenuOpen(true)
     draw()
-    local point = assert(labelPositions["房间规则：友伤"])
+    local point = assert(labelPositions["状态同步 · 规则：友伤"])
     draw(0, true, point.x + 5, point.y + 2, true)
     draw(13)
     draw()
-    assert(labels["房间规则：友伤"] and not labels["已启用 1 项 · 只读"])
+    assert(labels["状态同步 · 规则：友伤"] and not labels["已启用 1 项 · 只读"])
     local ui = { page = "lan", difficulty = 0, seed = "" }
     local lockedRows = model.rows(ui, status, { 0 }, _IsaacLan.net_challenges(), {
         character = tostring,
@@ -1298,7 +1315,7 @@ for _, host in ipairs({ 0, 1 }) do
         end,
     })
     for _, row in ipairs(lockedRows) do
-        if row.label == "房间规则：友伤" then
+        if row.label == "状态同步 · 规则：友伤" then
             assert(not row.enabled)
             row.action()
             assert(ui.page == "lan", "Locked room rules opened their editor")
@@ -1307,7 +1324,7 @@ for _, host in ipairs({ 0, 1 }) do
 end
 status.challenge, status.hosting, status.slot = 0, 1, 0
 draw()
-local point = assert(labelPositions["房间规则：友伤"])
+local point = assert(labelPositions["状态同步 · 规则：友伤"])
 draw(0, true, point.x + 5, point.y + 2, true)
 draw()
 assert(labels["已启用 1 项"] and not labels["已启用 1 项 · 只读"])
@@ -1451,7 +1468,7 @@ status.phase, status.hosting, status.slot, status.challenge = 2, 1, 0, 0
 status.roomOptions, status.savedPlayers, status.ready0, status.ready1 = 7, 0, 1, 1
 _IsaacLanMenuOpen(true)
 draw()
-clickLabel("房间规则：友伤 +2")
+clickLabel("状态同步 · 规则：友伤 +2")
 clickLabel("自动传送：关闭 >")
 assert(labels["自动传送"] and labels["已选 0 类"] and labels["1-6 / 9"])
 assert(status.ready0 == 1 and status.ready1 == 1, "Opening the type list cleared readiness")
@@ -1574,7 +1591,7 @@ do
                 and labels["Seed: Random"]
                 and labels["Open Slot"]
         )
-        assert(labels["Rules: None"] and labels["Choosing"] and labels["Ready"])
+        assert(labels["State sync · Rules: None"] and labels["Choosing"] and labels["Ready"])
         for _ = 1, 4 do
             draw(40)
         end
@@ -1640,7 +1657,9 @@ do
     draw(40)
     draw(13)
     draw()
-    local known, missing = assert(labelPositions["1/4  50ms"]), assert(labelPositions["2/4  --ms"])
+    local known, missing =
+        assert(labelPositions["状态同步  1/4  50ms"]),
+        assert(labelPositions["状态同步  2/4  --ms"])
     assert(known.x == missing.x and known.y < missing.y and labelPositions.Caves)
     local prefix
     for label, at in pairs(labelPositions) do

@@ -906,7 +906,7 @@ struct Session::Impl {
             }
             throw std::runtime_error("Unexpected client message");
         }
-        if ((type == Message::welcome || (lockstepAvailable && type == Message::lockstepWelcome)) &&
+        if ((type == Message::welcome || type == Message::lockstepWelcome) &&
             state == Phase::connecting) {
             localSlot = r.u8();
             if (type == Message::lockstepWelcome) {
@@ -1289,8 +1289,8 @@ bool Session::host(std::uint16_t port, const std::string& fingerprint, const std
         return false;
     try {
         if (mode == SyncMode::lockstep) {
-            if (!lockstepAvailable || mods.empty())
-                throw std::runtime_error("无法核对帧同步构建或 Mod");
+            if (mods.empty())
+                throw std::runtime_error("无法核对帧同步 Mod");
             impl->lockstep.emplace();
         }
         impl->route = std::move(route);

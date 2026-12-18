@@ -24,19 +24,40 @@ int main() {
         archive.settings.characters = {0, 1, 0, 0};
         archive.locations = {{0, 84, 10.f, 20.f}, {0, 85, 20.f, 30.f}};
         archive.game = {1, 2, 3};
-        const auto legacy = archive.encode();
+        const auto checkpoint = archive.encode();
         store.write(archive);
-        require(!store.read()->roster && store.read()->encode() == legacy,
-                "Legacy archive differs");
+        require(!store.read()->roster && store.read()->encode() == checkpoint,
+                "Checkpoint changed on disk");
         archive.roster = isaac::lan::PlayerRoster{isaac::lan::IdentitySource::localFile,
                                                   {std::string(32, 'a'), std::string(32, 'b')}};
         store.write(archive);
-        require(store.read()->roster == archive.roster && store.read()->encode() == legacy,
+        require(store.read()->roster == archive.roster && store.read()->encode() == checkpoint,
                 "The host must retain identities without sending them in checkpoints");
+        // Frozen output of the save/10 writer for the same two players and native bytes.
+        // Continuing the run must not modify this file until the host saves again.
+        const std::vector<std::uint8_t> oldSave = {
+            10, 0,   16,  73,  115, 97,  97, 99, 76,  65, 78, 47, 115, 97,  118, 101, 47, 49, 48,
+            0,  4,   116, 101, 115, 116, 0,  8,  89,  86, 48, 51, 57,  75,  81,  70,  0,  0,  0,
+            0,  0,   255, 255, 255, 0,   0,  0,  0,   0,  0,  0,  0,   0,   0,   0,   0,  0,  0,
+            0,  0,   0,   2,   0,   0,   0,  1,  0,   0,  0,  0,  0,   2,   0,   0,   0,  0,  0,
+            0,  0,   84,  65,  32,  0,   0,  65, 160, 0,  0,  0,  0,   0,   0,   0,   0,  0,  85,
+            65, 160, 0,   0,   65,  240, 0,  0,  1,   0,  32, 97, 97,  97,  97,  97,  97, 97, 97,
+            97, 97,  97,  97,  97,  97,  97, 97, 97,  97, 97, 97, 97,  97,  97,  97,  97, 97, 97,
+            97, 97,  97,  97,  97,  0,   32, 98, 98,  98, 98, 98, 98,  98,  98,  98,  98, 98, 98,
+            98, 98,  98,  98,  98,  98,  98, 98, 98,  98, 98, 98, 98,  98,  98,  98,  98, 98, 98,
+            98, 0,   0,   0,   3,   1,   2,  3,  179, 15, 82, 83, 132, 179, 243, 139,
+        };
+        store.writeBytes(oldSave);
         const auto saved = store.read();
+        require(saved && saved->mode == isaac::SyncMode::state && saved->roster == archive.roster &&
+                    saved->encode() == checkpoint,
+                "Unmarked saves must continue in state sync with the original party");
         const auto upgraded = isaac::lan::Archive::decode(saved->encodeCheckpoint("updated-build"));
-        require(upgraded.fingerprint == "updated-build" && upgraded.game == saved->game &&
-                    !upgraded.roster &&
+        std::ifstream original(path, std::ios::binary);
+        const std::vector<std::uint8_t> unchanged(std::istreambuf_iterator<char>(original), {});
+        original.close();
+        require(unchanged == oldSave && upgraded.fingerprint == "updated-build" &&
+                    upgraded.game == saved->game && !upgraded.roster &&
                     store.read()->encodeForStorage() == archive.encodeForStorage(),
                 "Continuing after an update must only retag the outgoing checkpoint");
         auto invalid = archive;
@@ -67,11 +88,17 @@ int main() {
         store.write(archive);
         require(store.read()->game == archive.game, "Existing archive was not replaced");
         const auto floor = path.parent_path() / "session.floor.bin";
+        archive.mode = isaac::SyncMode::lockstep;
         archive.game = {6, 7};
         store.writeFloor(archive.encodeForStorage());
         require(store.read()->game == archive.game && store.read()->roster == archive.roster &&
                     std::filesystem::exists(path),
                 "Floor checkpoint did not take precedence over the manual save");
+        const auto resumed = isaac::lan::Archive::decode(store.read()->encodeCheckpoint("rejoin"));
+        require(store.read()->mode == isaac::SyncMode::lockstep &&
+                    resumed.mode == store.read()->mode && !resumed.roster &&
+                    resumed.game == archive.game,
+                "Rejoin dropped the new floor's mode or disclosed seat identities");
         std::filesystem::create_directory(floor.string() + ".tmp");
         auto next = archive;
         next.game = {8};
@@ -85,11 +112,13 @@ int main() {
                 "Failed floor write lost the last floor");
         std::filesystem::remove(floor.string() + ".tmp");
         std::ofstream(floor, std::ios::binary | std::ios::trunc) << "broken floor";
-        require(store.read()->game == std::vector<std::uint8_t>({4, 5}),
+        require(store.read()->mode == isaac::SyncMode::state &&
+                    store.read()->game == std::vector<std::uint8_t>({4, 5}),
                 "Damaged floor shadowed the manual save");
         store.writeFloor(archive.encode());
         store.write(next);
-        require(store.read()->game == next.game && !std::filesystem::exists(floor),
+        require(store.read()->mode == isaac::SyncMode::lockstep &&
+                    store.read()->game == next.game && !std::filesystem::exists(floor),
                 "Manual save did not supersede the floor checkpoint");
         // Interrupt the second rename of an explicit save. Continue should
         // already see its new contents and a later retry should finish it.

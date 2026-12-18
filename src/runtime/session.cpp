@@ -189,8 +189,7 @@ std::filesystem::path archivePath() {
     GetModuleFileNameW(nullptr, executable, std::size(executable));
     const auto slot = backend::saveSlot();
     return std::filesystem::path(executable).parent_path() / L"isaac-lan" /
-           ((hostMode == SyncMode::lockstep ? L"lockstep-session-" : L"session-") +
-            std::to_wstring(slot) + L".bin");
+           (L"session-" + std::to_wstring(slot) + L".bin");
 }
 void writeArchive(const std::filesystem::path& path, const std::vector<std::uint8_t>& value) {
     const auto bytes = SessionStore(path).writeBytes(value);
@@ -1217,8 +1216,6 @@ int poll(lua_State* L) {
     integer("phase", static_cast<int>(phase));
     integer("slot", session ? session->slot() : 0);
     integer("hosting", session && session->isHost());
-    lua.pushBoolean(L, lockstepAvailable);
-    lua.setField(L, -2, "lockstepAvailable");
     lua.pushBoolean(L, session && session->lockstep());
     lua.setField(L, -2, "lockstep");
     lua.pushBoolean(L, guestRecovery);
@@ -1754,6 +1751,9 @@ int progressValues(lua_State* L) {
     lua.pushInteger(L, value.counters[counter]);
     return 2;
 }
+SyncMode sessionMode() {
+    return session->lockstep() ? SyncMode::lockstep : SyncMode::state;
+}
 int startEngine(lua_State* L) {
     if (!session || !validRules(session->settings().rules)) {
         lua.pushBoolean(L, false);
@@ -1777,7 +1777,8 @@ int startEngine(lua_State* L) {
     if (!settings.snapshot.empty()) {
         try {
             saves.resumingArchive = lan::Archive::decode(settings.snapshot);
-            if (saves.resumingArchive->fingerprint != sessionFingerprint ||
+            if (saves.resumingArchive->mode != sessionMode() ||
+                saves.resumingArchive->fingerprint != sessionFingerprint ||
                 saves.resumingArchive->locations.size() != session->players() ||
                 saves.resumingArchive->settings.seed != settings.seed ||
                 saves.resumingArchive->settings.rules != settings.rules ||
@@ -2005,8 +2006,18 @@ int progressState(lua_State* L) {
     }
     return 1;
 }
+const char* resumeModeError(const lan::Archive& saved) {
+    if (!session || saved.mode == sessionMode())
+        return nullptr;
+    return saved.mode == SyncMode::lockstep ? "require_lockstep" : "require_state";
+}
 int resumeSession(lua_State* L) {
     const auto saved = readArchive();
+    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
+        lua.pushBoolean(L, false);
+        lua.pushString(L, error);
+        return 2;
+    }
     if (!saved || !save::supportsFormat(saved->game)) {
         lua.pushBoolean(L, false);
         lua.pushString(L, saved ? "game_format" : "archive");
@@ -2071,10 +2082,15 @@ int savedInfo(lua_State* L) {
     const auto saved = readArchive();
     lua.pushInteger(L, saved ? saved->locations.size() : 0);
     lua.pushInteger(L, saved ? saved->settings.rules.options : 0);
+    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
+        lua.pushString(L, error);
+        return 3;
+    }
     return 2;
 }
 lan::Archive captureArchiveMetadata() {
     lan::Archive archive;
+    archive.mode = sessionMode();
     archive.fingerprint = sessionFingerprint;
     archive.settings = session->settings().metadata();
     archive.settings.progress = readProgress();

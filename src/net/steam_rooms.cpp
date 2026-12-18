@@ -136,8 +136,7 @@ bool Rooms::start(Op type, Call call) {
     return true;
 }
 bool Rooms::create(SyncMode mode) {
-    if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid() ||
-        (mode == SyncMode::lockstep && !lockstepAvailable))
+    if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid())
         return false;
     hostMode = mode;
     return start(Op::create, api.create(api.match, privateLobby, maxPlayers));

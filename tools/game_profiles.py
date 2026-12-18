@@ -186,9 +186,8 @@ def installer_payload(package, backend):
     return directory, payload
 
 
-def release_name(tag, *, experimental_lockstep=False):
-    variant = "-lockstep-experimental" if experimental_lockstep else ""
-    return f"Isaac-LAN-{tag}{variant}-windows-x86"
+def release_name(tag):
+    return f"Isaac-LAN-{tag}-windows-x86"
 
 
 def profile_directory(lab):

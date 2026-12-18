@@ -321,7 +321,7 @@ DWORD initialize() {
     if (!isaac::logging::initialize(logDirectory, &logFailure))
         return fail(StartupCode::logInitialization, logFailure.path.wstring(), logFailure.error);
     log("startup_extension=" + utf8(isaac::engine::modulePath(&initialized).wstring()));
-    if (installed && !isolated && !isaac::lockstepAvailable) {
+    if (installed && !isolated) {
         isaac::updates::startupNotice() = isaac::updates::Notice([directory] {
             const auto update = isaac::updates::pending(
                 directory, isaac::updates::workshopSource(directory), ISAAC_LAN_VERSION,

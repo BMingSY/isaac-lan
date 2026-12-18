@@ -27,10 +27,8 @@ void defaults() {
 void validation() {
     using isaac::configuration::parse;
     const auto lockstep = parse("[network]\nsync_mode = lockstep");
-    require(lockstep.warnings.empty() == isaac::lockstepAvailable &&
-                (lockstep.settings.syncMode == isaac::SyncMode::lockstep) ==
-                    isaac::lockstepAvailable,
-            "Build gating did not match configured mode");
+    require(lockstep.warnings.empty() && lockstep.settings.syncMode == isaac::SyncMode::lockstep,
+            "Lockstep was not selectable in the default build");
     const auto unknown = parse("[network]\nsync_mode = guessed");
     require(!unknown.warnings.empty() && unknown.settings.syncMode == isaac::SyncMode::state,
             "Unknown mode must preserve the default");
@@ -149,6 +147,8 @@ void preservation() {
     const std::string upgraded(std::istreambuf_iterator<char>(file), {});
     require(upgraded.starts_with(custom) && upgraded.find("input_hz = 60") != std::string::npos,
             "Migration replaced user values/comments or omitted new defaults");
+    require(upgraded.find("sync_mode = state") != std::string::npos,
+            "Existing configuration did not acquire the default synchronization mode");
     require(upgraded.find("others_opacity = 100") != std::string::npos,
             "Existing configuration did not acquire the other-player opacity setting");
     require(upgraded.find("movement_prediction = true") != std::string::npos,

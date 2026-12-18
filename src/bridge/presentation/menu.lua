@@ -562,8 +562,9 @@ function _IsaacLanMenuRender(
         end
         local color = item.color or (item.enabled and ink or faded)
         if item.roomSummary then
-            local summaryWidth = smallTextWidth(item.roomSummary)
-            text(item.roomSummary, labelX + maxWidth - summaryWidth, y, 10, color)
+            -- Keep enough space for the room name even in longer translations.
+            local summaryWidth = math.min(smallTextWidth(item.roomSummary), maxWidth * 0.6)
+            text(item.roomSummary, labelX + maxWidth - summaryWidth, y, 10, color, summaryWidth)
             local name = utf8.len(item.roomName) and item.roomName or "?"
             text(fitText(name, maxWidth - summaryWidth - 5, smallTextWidth), labelX, y, 10, color)
         else

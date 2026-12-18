@@ -420,30 +420,6 @@ class PackagingTests(unittest.TestCase):
                 zipped.read(archive.stem + "/FAQ.md"), (ROOT / "docs/faq.md").read_bytes()
             )
 
-    def test_experimental_package_requires_consistent_builds_and_explicit_opt_in(self):
-        output = self.root / "dist"
-        for build_dir in self.builds:
-            with (build_dir / "CMakeCache.txt").open("a") as cache:
-                cache.write("ISAAC_LAN_ENABLE_LOCKSTEP:BOOL=ON\n")
-            with self.assertRaisesRegex(ValueError, "ISAAC_LAN_ENABLE_LOCKSTEP"):
-                release(self.builds, output, self.tag)
-            if build_dir == self.builds[0]:
-                with self.assertRaisesRegex(ValueError, "ISAAC_LAN_ENABLE_LOCKSTEP"):
-                    release(self.builds, output, self.tag, experimental_lockstep=True)
-        result = release(self.builds, output, self.tag, experimental_lockstep=True)
-        archive = Path(result["archive"])
-        self.assertIn("-lockstep-experimental-", archive.name)
-        with self.assertRaisesRegex(ValueError, "Unexpected release"):
-            check(archive, self.tag)
-        with mock_patch("check_release.check_payload", return_value={}):
-            check(archive, self.tag, experimental_lockstep=True)
-        with ZipFile(archive) as zipped:
-            guide = zipped.read(archive.stem + "/LOCKSTEP.md")
-            self.assertIn(b"sync_mode = lockstep", guide)
-            self.assertEqual(
-                zipped.read(archive.stem + "/winmm.dll"), (self.build / "winmm.dll").read_bytes()
-            )
-
     def test_faq_describes_every_script_in_the_installer(self):
         archive = self.archive()
         root = archive.stem + "/"

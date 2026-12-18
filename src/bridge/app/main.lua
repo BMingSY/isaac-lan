@@ -367,7 +367,7 @@ local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
 local status, tick = {}, 0
 local lifecycle
 local continuedRun = false
-local savedPlayers, savedOptions = 0, 0
+local savedPlayers, savedOptions, savedModeError = 0, 0, nil
 local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
 local function log(s)
     Isaac.DebugString("ISAAC_LAN " .. s)
@@ -673,6 +673,8 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     end
 end)
 local resumeErrors = {
+    require_lockstep = "请切换到帧同步后续玩",
+    require_state = "请切换到状态同步后续玩",
     game_format = "当前游戏版本无法读取这份联机存档",
     archive = "无法读取联机存档",
     host = "请由上次的房主创建房间",
@@ -691,7 +693,7 @@ function _IsaacLanCommand(action, value)
         assert(native.input_virtual())
         assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     elseif action == "join" then
         bot.reset()
         playerOpacity.reset()
@@ -748,7 +750,7 @@ function _IsaacLanCommand(action, value)
         )
     elseif action == "retry_save" then
         assert(native.net_retry_save(), "联机存档保存失败")
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     elseif action == "resume" then
         local ok, reason = native.net_resume()
         assert(ok, resumeErrors[reason] or "暂时无法续玩，请重试")
@@ -781,7 +783,7 @@ function _IsaacLanFrame()
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     end
     if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
-        savedPlayers, savedOptions = native.net_saved_info()
+        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     end
     if
         status.phase == Phase.lobby
@@ -815,6 +817,7 @@ function _IsaacLanFrame()
     end
     status.prepared = lifecycle.ready()
     chatUI.step(status)
+    status.savedModeError = resumeErrors[savedModeError]
     status.savedPlayers = savedPlayers
     status.savedOptions = savedOptions
     if lifecycle.ready() then

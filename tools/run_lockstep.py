@@ -1,4 +1,4 @@
-"""Run the experimental input mode in two protected native instances."""
+"""Run same-room lockstep in two protected native instances."""
 
 import argparse
 import json

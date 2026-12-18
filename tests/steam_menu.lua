@@ -40,19 +40,16 @@ assert(action == "steam_create")
 byLabel()["公开房间"].action()
 assert(action == "steam_browse" and ui.page == "steamList")
 menu = byLabel()
-assert(menu["Other  1/8  --ms"].roomSummary == "1/8  --ms")
-assert(menu["Room  7/8  50ms"].roomName == "Room")
-status.lockstepAvailable = true
-assert(byLabel()["Room  状态同步  7/8  50ms"].roomName == "Room")
+assert(menu["Other  状态同步  1/8  --ms"].roomSummary == "状态同步  1/8  --ms")
+assert(menu["Room  状态同步  7/8  50ms"].roomName == "Room")
 room.lockstep = true
 assert(byLabel()["Room  帧同步  7/8  50ms"].roomName == "Room")
 room.lockstep = false
-status.lockstepAvailable = false
 ui.selection = 2
 other.pingMs = 0
 rooms = { other, room }
 local sorted = model.rows(ui, status, {}, {}, deps)
-assert(sorted[2].label == "Other  1/8  0ms" and ui.selection == 3)
+assert(sorted[2].label == "Other  状态同步  1/8  0ms" and ui.selection == 3)
 sorted[ui.selection].action()
 assert(action == "steam_join" and value == room.id)
 rooms = { other }
@@ -61,7 +58,7 @@ ui.selection = 3
 rooms = { other, room }
 assert(byLabel()["返回"] and ui.selection == 4)
 status.steamBusy = true
-assert(not byLabel()["Room  7/8  50ms"].enabled)
+assert(not byLabel()["Room  状态同步  7/8  50ms"].enabled)
 byLabel()["返回"].action()
 assert(action == "steam_cancel" and ui.page == "steam")
 ui.page, status.phase, status.hosting, status.transport = "steamOptions", phase.lobby, 1, "steam"

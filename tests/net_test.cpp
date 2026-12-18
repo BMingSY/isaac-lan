@@ -212,10 +212,6 @@ void lockstep() {
     TestSession host, guest, rejected;
     const auto open =
         host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep);
-    if (!isaac::lockstepAvailable) {
-        require(!open, "State-only package opened a lockstep room");
-        return;
-    }
     require(open && host.lockstep(), "Lockstep unavailable");
     require(!Lockstep::canSubmit(3, 0, -1) && Lockstep::canSubmit(3, 0, 60) &&
                 Lockstep::canSubmit(6, 0, 150) && !Lockstep::canSubmit(7, 0, 150),
@@ -312,8 +308,6 @@ void lockstep() {
     require(!guest.reconnect(), "Digest mismatch allowed reconnect");
 }
 void lockstepRecovery() {
-    if (!isaac::lockstepAvailable)
-        return;
     TestSession host, survivor;
     auto returning = std::make_unique<TestSession>();
     require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),

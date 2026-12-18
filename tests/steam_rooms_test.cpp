@@ -525,10 +525,7 @@ void lockstepLobby() {
     auto poll = [&](bool lobby) { rooms.poll({"version", "fingerprint"}, lobby, {}, nullptr); };
     platform.ready = true;
     poll(true);
-    const auto created = rooms.create(isaac::SyncMode::lockstep);
-    require(created == isaac::lockstepAvailable, "Wrong Steam build capabilities");
-    if (!created)
-        return;
+    require(rooms.create(isaac::SyncMode::lockstep), "Could not create Steam lockstep lobby");
     poll(true);
     require(platform.data[roomId]["il_sync"] == "lockstep", "Missing Steam synchronization mode");
     const std::array seats{accountIdentity(friendId)};

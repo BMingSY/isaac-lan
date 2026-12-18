@@ -1679,8 +1679,9 @@ void archiveRoundTrip() {
                 value.settings.progress->earned.achievements[47] = seats;
                 value.settings.progress->earned.counters[104] = seats;
             }
+            value.mode = players % 2 ? isaac::SyncMode::lockstep : isaac::SyncMode::state;
             const auto decoded = Archive::decode(value.encode());
-            require(decoded.fingerprint == value.fingerprint &&
+            require(decoded.mode == value.mode && decoded.fingerprint == value.fingerprint &&
                         decoded.settings.seed == value.settings.seed &&
                         decoded.settings.difficulty == value.settings.difficulty &&
                         decoded.settings.characters == value.settings.characters &&
@@ -2018,7 +2019,16 @@ void archiveIntegrity() {
     checksum.u64(snapshotHash(corrupt));
     rejects([&] { Archive::decode(checksum.bytes); }, "Invalid saved message type accepted");
     corrupt = bytes;
-    corrupt[17] = '?';
+    Writer header(Message::snapshot);
+    header.string(Archive::currentFormat);
+    const auto modeOffset = header.bytes.size();
+    corrupt[modeOffset] = 0xff;
+    corrupt.resize(corrupt.size() - 8);
+    checksum.bytes = corrupt;
+    checksum.u64(snapshotHash(corrupt));
+    rejects([&] { Archive::decode(checksum.bytes); }, "Unknown saved sync mode accepted");
+    corrupt = bytes;
+    corrupt[modeOffset - 1] = '?';
     corrupt.resize(corrupt.size() - 8);
     checksum.bytes = corrupt;
     checksum.u64(snapshotHash(corrupt));

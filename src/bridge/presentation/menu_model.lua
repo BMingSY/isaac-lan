@@ -153,8 +153,7 @@ return function(Phase, Command, endpoint, characters, text)
             local index = #rows + 1
             row(
                 status.lockstep and text("帧同步（同房）")
-                    or status.lockstepAvailable and text("状态同步 · 规则：%s", summary)
-                    or text("房间规则：%s", summary),
+                    or text("状态同步 · 规则：%s", summary),
                 function()
                     if not rulesLocked then
                         ui.page, ui.selection, ui.listScroll, ui.ruleReturn = "rules", 1, 1, index
@@ -278,11 +277,7 @@ return function(Phase, Command, endpoint, characters, text)
             for _, room in ipairs(rooms) do
                 local ping = room.pingMs and tostring(room.pingMs) or "--"
                 local summary = string.format("%d/%d  %sms", room.players, room.limit, ping)
-                if room.lockstep or status.lockstepAvailable then
-                    summary = text(room.lockstep and "帧同步" or "状态同步")
-                        .. "  "
-                        .. summary
-                end
+                summary = text(room.lockstep and "帧同步" or "状态同步") .. "  " .. summary
                 row(room.name .. "  " .. summary, function()
                     command("steam_join", room.id)
                 end, not status.steamBusy)
@@ -530,7 +525,10 @@ return function(Phase, Command, endpoint, characters, text)
                     allReady
                 )
                 if not challenge and (status.savedPlayers or 0) >= 2 then
-                    if (status.savedOptions or 0) ~= (status.roomOptions or 0) then
+                    if status.savedModeError then
+                        row(text("继续上次联机"), function() end, false)
+                        rows[#rows].disabledReason = text(status.savedModeError)
+                    elseif (status.savedOptions or 0) ~= (status.roomOptions or 0) then
                         row(text("载入上次规则"), function()
                             command("room_options", tostring(status.savedOptions or 0))
                         end, count == status.savedPlayers)
@@ -544,7 +542,7 @@ return function(Phase, Command, endpoint, characters, text)
                         end, allReady and count == status.savedPlayers)
                         rows[#rows].resume = true
                     end
-                    if count ~= status.savedPlayers then
+                    if not status.savedModeError and count ~= status.savedPlayers then
                         rows[#rows].disabledReason =
                             text("上次联机需要 %d 名玩家", status.savedPlayers)
                     end
