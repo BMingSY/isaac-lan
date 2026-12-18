@@ -85,6 +85,11 @@ void playIntro(void* transition, unsigned first, unsigned second) {
         at<int>(game, bindings.layout.game.roomIndex);
     at<int>(target, bindings.layout.transition.dimension) =
         at<int>(game, bindings.layout.game.dimension);
+    // LAN door entry bypasses RoomTransition::Start. Its idle animation can
+    // still be a previous rewind, which Update would replay on the intro actor.
+    constexpr int walkAnimation = 0;
+    if (at<int>(target, bindings.layout.transition.state) == 0)
+        at<int>(target, bindings.layout.transition.animation) = walkAnimation;
     bindings.prepareActor(image, game, target);
     originalIntro(transition, first, second);
 }

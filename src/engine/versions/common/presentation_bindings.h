@@ -16,7 +16,7 @@ struct Bindings {
             unsigned stage, stageType, roomIndex, dimension, transition, pauseMenu, playerManager;
         } game;
         struct Transition {
-            unsigned state, index, dimension;
+            unsigned state, index, dimension, animation;
         } transition;
         struct Room {
             unsigned firstBoss, secondBoss, enemies, delayedEnemies, descriptor;

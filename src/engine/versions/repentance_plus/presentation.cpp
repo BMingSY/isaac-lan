@@ -62,7 +62,7 @@ const Bindings bindings{
       layout::game::dimension, layout::game::roomTransition, layout::game::pauseMenu,
       layout::game::playerManager},
      {layout::roomTransition::state, layout::roomTransition::index,
-      layout::roomTransition::dimension},
+      layout::roomTransition::dimension, layout::roomTransition::animation},
      {layout::room::firstBoss, layout::room::secondBoss, layout::room::enemies,
       layout::room::delayedEnemies, layout::room::descriptor},
      {layout::roomDescriptor::data, layout::roomDescriptor::flags},
