@@ -314,7 +314,7 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 [共享演出组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/presentation.cpp) 通过 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/presentation.cpp) 处理原生入场和本机视图。`StartBossIntro` RVA `0x437c10` 以 ECX 接收 `Game+0x1b83c` 的转场对象，两个栈参数是 Boss ID，清栈 8 字节。`Update` 为 `0x43a2b0`，无栈参数；模式 2／3 对应入场与退出，`+0x238` 是完整 Boss ID，不能按 bool 读取。
 
-本机回放将转场 `+0x14/+0x18` 设置为当前房间／维度，`Game+0x1bb74` 指向当前名单首位角色；该版本由游戏在角色移除时清空此引用。事件保留既有 32 字节网络字节序、房间／楼层身份、序号去重和 90 帧有效期，队列上限 32 条。背景房间不占用主机画面；等待确认只暂停所属房间，断线或超时释放等待。原生推进在房间模拟前执行一次，模拟期间的临时模式在正常或异常退出时恢复，不覆盖更新后的转场或已释放的 Game。
+本机回放将转场 `+0x14/+0x18` 设置为当前房间／维度。仅当转场模式 `+0` 为 0 时，将 `+0x1c` 的动画类型设为普通步行（0）。进行中的转场保留原生动画类型。`Game+0x1bb74` 指向当前名单首位角色；该版本由游戏在角色移除时清空此引用。事件保留既有 32 字节网络字节序、房间／楼层身份、序号去重和 90 帧有效期，队列上限 32 条。背景房间不占用主机画面；等待确认只暂停所属房间，断线或超时释放等待。原生推进在房间模拟前执行一次，模拟期间的临时模式在正常或异常退出时恢复，不覆盖更新后的转场或已释放的 Game。
 
 客机完成确认后，主机在事件原房间借用对应角色名单，调用 `PlayerManager::SetControlsEnabled` RVA `0x5d69f0`：thiscall receiver 为 `Game+0x1baa8`，栈参数 true，清栈 4 字节。结束状态及 `Game+0x26628 >= 2` 的原生保护阻止恢复。房间 Boss 缓存为 `+0x1bb0/+0x1bb4`，敌人数为 `+0x12c8/+0x12cc`；特殊房间检查沿用原生描述符。
 
