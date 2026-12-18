@@ -11,6 +11,9 @@ local function actor(kind, seed)
         SubType = 0,
         InitSeed = seed,
         HitPoints = 2,
+        Exists = function(self)
+            return not self.removed
+        end,
         Position = { X = 10, Y = 12 },
         Velocity = { X = -1, Y = 1 },
     }
@@ -59,6 +62,12 @@ end
 local baseline = probe(player, tear, enemy)
 assert(probe(enemy, effect, tear) == baseline)
 assert(probe(enemy, tear, tear) ~= baseline)
+-- Room lists can retain a removed actor until the local intro finishes.
+local departing = actor(10, 43)
+departing.HitPoints = 0
+assert(probe(enemy, tear, departing) ~= baseline)
+departing.removed = true
+assert(probe(enemy, tear, departing) == baseline)
 tear.InitSeed = 4
 assert(probe(enemy, tear) ~= baseline)
 tear.InitSeed = 0xffffffff
