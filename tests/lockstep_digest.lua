@@ -38,13 +38,23 @@ player.GetPlayerType, player.GetHearts, player.GetSoulHearts = zero, zero, zero
 player.GetNumCoins, player.GetNumKeys, player.GetNumBombs = zero, zero, zero
 player.GetCollectibleCount, player.GetActiveItem = zero, zero
 local enemy, tear, effect = actor(10, 42), actor(2, 0xffffffff), actor(EntityType.ENTITY_EFFECT, 3)
+local sameRoom = {
+    max_players = 2,
+    rooms_positions = function()
+        return { ["0"] = { dimension = 0, index = current } }
+    end,
+    rooms_with_player = function(_, callback)
+        callback()
+        return true
+    end,
+}
 local function probe(...)
     local entities = { ... }
     return digest(game, function()
         return player
     end, function()
         return entities
-    end)
+    end, sameRoom)
 end
 local baseline = probe(player, tear, enemy)
 assert(probe(enemy, effect, tear) == baseline)
@@ -60,6 +70,54 @@ assert(probe(enemy, tear) ~= baseline)
 player.Position.X = 10
 current = 85
 assert(probe(enemy, tear) ~= baseline)
+
+-- The camera, table order and duplicate seats must not choose the room to hash.
+local home = { dimension = 0, index = 84 }
+local away = { dimension = 1, index = 84 }
+local positions = { ["7"] = away, ["0"] = home, ["3"] = home }
+local rooms = { [home] = { tear }, [away] = { enemy } }
+local selected, visits
+local native = {
+    max_players = 8,
+    rooms_positions = function()
+        return positions
+    end,
+    rooms_with_player = function(slot, callback)
+        visits[#visits + 1] = slot
+        selected = positions[tostring(slot)]
+        current = selected.index
+        callback()
+        return true
+    end,
+}
+local function split()
+    visits = {}
+    return digest(game, function()
+        return player
+    end, function()
+        return rooms[selected]
+    end, native)
+end
+local both = split()
+assert(#visits == 2 and visits[1] == 0 and visits[2] == 7)
+positions = { ["0"] = home, ["3"] = home, ["7"] = away }
+current = 99
+assert(split() == both)
+enemy.HitPoints = 1
+assert(split() ~= both)
+enemy.HitPoints = 2
+away.dimension = 2
+assert(split() ~= both)
+away.dimension = 1
+positions["3"] = away
+assert(split() ~= both)
+positions["7"] = home
+positions["3"] = home
+assert(split() ~= both and #visits == 1)
+native.rooms_with_player = function()
+    return false
+end
+assert(not pcall(split))
 
 -- Independent combat streams. Consumption by a different kind or in the
 -- previous frame must not change the first laser in the next frame.

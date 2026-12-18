@@ -94,7 +94,10 @@ return function(root)
             self.dead = true
         end
         function e:TakeDamage(amount, flags, source)
-            assert(world.info.authority == 1 and self.room == room, "damage outside authority room")
+            assert(
+                (world.info.authority == 1 or world.info.lockstep == 1) and self.room == room,
+                "damage outside simulated room"
+            )
             assert(
                 (flags & ~(4 | (1 << 24) | NO_MODIFIERS)) == 0,
                 "native player defenses were bypassed"

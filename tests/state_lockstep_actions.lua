@@ -110,11 +110,11 @@ local function actionScenario(host, report)
             assert(position.index == other, "Host GoodTrip failed")
             report("LOCKSTEP_GOODTRIP host arrived")
             previousEpoch = _IsaacLan.api_info().worldEpoch
-            submit(false, "/c rewind")
+            submit(true, "/c rewind")
         elseif t == 605 then
             assert(
                 position.index == origin and _IsaacLan.api_info().worldEpoch > previousEpoch,
-                "Wrong team rewind"
+                "Wrong initiator rewind"
             )
             report("LOCKSTEP_REWIND arrived")
             submit(false, "/tp boss")
@@ -142,7 +142,7 @@ local function actionScenario(host, report)
             submit(true, "/tp boss")
         elseif t == 1025 then
             assert(room:GetType() == RoomType.ROOM_BOSS, "Post-stage room change failed")
-            submit(false, "/c rewind")
+            submit(true, "/c rewind")
         elseif t == 1155 then
             assert(
                 level:GetStage() == LevelStage.STAGE2_1

@@ -293,10 +293,7 @@ void remember(unsigned slot, int door, const std::vector<rooms::SavedLocation>& 
     for (unsigned i = 0; i < bindings.buffer.counterCount; ++i)
         checkpoint.counters[i] =
             at<unsigned>(buffer, bindings.buffer.counters + i * sizeof(unsigned));
-    if (runtime::lockstep())
-        targets.rememberParty(std::move(checkpoint));
-    else
-        targets.remember(slot, std::move(checkpoint));
+    targets.remember(slot, std::move(checkpoint));
 }
 bool request(unsigned slot) {
     return targets.request(slot);

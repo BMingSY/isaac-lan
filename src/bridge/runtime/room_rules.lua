@@ -1,5 +1,4 @@
--- Authority lifecycle for optional rule effects. Network state carries options
--- and ordinary gameplay state; pending rule effects never run remotely.
+-- Room rules run once per simulation. State replicas only display their effects.
 return function(deps)
     local native, allocation, charge = deps.native, deps.allocation, deps.charge
     local gather = deps.gather
@@ -16,7 +15,7 @@ return function(deps)
     end
     local function current()
         local info = native.api_info()
-        if info.active ~= 1 or info.authority ~= 1 or info.ready ~= 1 then
+        if info.active ~= 1 or (info.authority ~= 1 and info.lockstep ~= 1) or info.ready ~= 1 then
             reset()
             return
         end

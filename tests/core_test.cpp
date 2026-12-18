@@ -286,16 +286,10 @@ void compatibilityTargets() {
     targets.reset();
     require(!targets.take() && !targets.request(0) && !targets.request(1),
             "A new run retained old pending/checkpoint state");
-    targets.rememberParty(400);
-    require(targets.request(1) && !targets.request(0) && targets.take() == 1 &&
+    targets.remember(1, 400);
+    require(!targets.request(0) && targets.request(1) && targets.take() == 1 &&
                 targets.at(1) == 400,
-            "Team checkpoint did not preserve the requesting controller");
-    targets.rememberParty(500);
-    require(targets.request(0) && targets.at(0) == 500 && targets.at(1) == 500 &&
-                !targets.request(4),
-            "The party retained different room histories");
-    targets.reset();
-    require(!targets.take() && !targets.request(1), "A new run retained a team checkpoint");
+            "A teammate's departure created a rewind target for another controller");
 }
 void deathCertificateArrival() {
     using isaac::compat::items::deathCertificateArrival;

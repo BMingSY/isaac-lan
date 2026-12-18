@@ -1,4 +1,4 @@
--- Confirmed pedestal acquisitions are rolled once on the authority.
+-- State sync rolls on the host. Lockstep peers use the same private stream.
 -- Challenge and optional room rules supply their own luck policy.
 return function(deps)
     local pending = {}
@@ -48,16 +48,31 @@ return function(deps)
         end
         return result
     end
-    local function roll(seats, luck)
+    local rng, rollTick
+    local frameMultiplier, shiftIndex = 0x9e3779b9, 35
+    local function draw(sides)
+        return rng:RandomInt(sides) + 1
+    end
+    local function roll(seats, luck, info)
+        local random
+        if info and info.lockstep == 1 then
+            if rollTick ~= info.tick then
+                rng = rng or deps.rng()
+                local seed = (deps.seed() ~ (info.tick * frameMultiplier)) & 0xffffffff
+                rng:SetSeed(math.max(1, seed), shiftIndex)
+                rollTick = info.tick
+            end
+            random = draw
+        end
         for _, seat in ipairs(seats) do
             seat.luck = luck and seat.player.Luck or 0
-            seat.roll = assert(deps.chat.roll(seat.slot, DICE_SIDES), "Loot dice failed")
+            seat.roll = assert(deps.chat.roll(seat.slot, DICE_SIDES, random), "Loot dice failed")
             seat.total = seat.roll + seat.luck
         end
         -- Shuffle before a stable score ordering: every tied seat has the same
         -- chance, and the highest/lowest remain distinct when all scores tie.
         for i = #seats, 2, -1 do
-            local j = deps.random(i)
+            local j = (random or deps.random)(i)
             seats[i], seats[j] = seats[j], seats[i]
         end
         for i = 2, #seats do
@@ -111,7 +126,7 @@ return function(deps)
             else
                 local name = itemName(item.id)
                 output(item.owner, label(item.owner) .. " 拾取到了野生的 " .. name .. "！")
-                local winner = roll(seats, luck)
+                local winner = roll(seats, luck, info)
                 give(
                     winner,
                     item,
@@ -140,7 +155,7 @@ return function(deps)
         output = output,
         itemName = itemName,
         reset = function()
-            pending = {}
+            pending, rng, rollTick = {}, nil, nil
         end,
         step = acquired,
         collect = function(owner, actorSeed, id, charge, touched, data, pool)

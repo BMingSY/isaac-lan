@@ -1,6 +1,6 @@
 # 网络与状态同步
 
-房主建房时默认使用状态同步，也可通过配置选择[同房帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。客机跟随房主。
+房主建房时默认使用状态同步，也可通过配置选择[帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。客机跟随房主。
 
 状态同步中，房主运行权威玩法，客机提交输入并恢复房主发布的状态。网络层只处理消息和字节，不识别道具、Boss 或游戏对象；状态采集与应用由桥接同步层负责。
 

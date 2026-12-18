@@ -767,3 +767,13 @@ for _, peer in ipairs(peers) do
     peer.chat.step(1, "invalid")
 end
 assert(#executions == baseline + 6, "Stale or malformed frame was applied")
+
+-- A synchronized loot die is computed by all peers, with one party message.
+local beforePackets, beforeRolls = #packets, rolls
+for _, peer in ipairs(peers) do
+    assert(peer.chat.roll(1, 100, function()
+        return 37
+    end) == 37)
+end
+assert(#packets == beforePackets + 2 and rolls == beforeRolls)
+assert(guest.roll(1, 100) == nil, "Guest initiated a private chat die")

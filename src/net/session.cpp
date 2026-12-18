@@ -365,7 +365,7 @@ struct Session::Impl {
         broadcast(w);
     }
     bool rulesAvailable(const RunRules& rules, bool continuing = false) const {
-        if ((lockstep && rules != RunRules{}) || !localAccess.allowsRules(rules, continuing))
+        if ((lockstep && rules.id) || !localAccess.allowsRules(rules, continuing))
             return false;
         if (hosting) {
             for (unsigned i = 1; i < maxPlayers; ++i)
@@ -1157,7 +1157,7 @@ struct Session::Impl {
             localSlot = r.u8();
             rulesRevision = r.u32();
             runRules = readRules(r);
-            if (lockstep && runRules != RunRules{})
+            if (lockstep && runRules.id)
                 throw std::runtime_error("Unexpected lockstep rules");
             if (playerCount < 2 || playerCount > maxPlayers || !localSlot ||
                 localSlot >= playerCount)
@@ -1226,8 +1226,8 @@ struct Session::Impl {
                 value.connected >= (1u << playerCount) ||
                 snapshotSize > maxSnapshotSize + StateCompression::headerSize)
                 throw std::runtime_error("Invalid start state");
-            if ((lockstep && (value.rules != RunRules{} ||
-                              value.connected != (1u << playerCount) - 1 || value.firstTick)) ||
+            if ((lockstep && (value.rules.id || value.connected != (1u << playerCount) - 1 ||
+                              value.firstTick)) ||
                 !localAccess.allowsRules(value.rules, snapshotSize != 0) ||
                 !localAccess.allowsCharacter(value.characters[localSlot], snapshotSize != 0) ||
                 (value.rules.character != 65535 &&

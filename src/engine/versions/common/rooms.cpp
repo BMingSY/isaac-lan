@@ -1314,8 +1314,7 @@ bool queue(Address player, int index, int dimension, int door, bool teleport = f
     if (!runtime::allowRoomEntry(slotOf(player), it->second->key.dimension, it->second->key.index,
                                  key.dimension, key.index, teleport))
         return false;
-    if ((runtime::lockstep() && !pending.empty()) ||
-        std::any_of(pending.begin(), pending.end(),
+    if (std::any_of(pending.begin(), pending.end(),
                     [player](const auto& r) { return r.player == player; }))
         return true;
     if (!teleport && door >= 0 && door < 8 && key.dimension == it->second->key.dimension) {
@@ -3199,8 +3198,7 @@ struct RoomTransfer {
     std::optional<Vec2> landing;
 
     explicit RoomTransfer(const Request& value)
-        : request(value), from(findRoom(value.player)),
-          actors(runtime::lockstep() && from ? occupants(*from) : controlledActors(value.player)) {}
+        : request(value), from(findRoom(value.player)), actors(controlledActors(value.player)) {}
 
     void changeRoom() {
         auto enter = [&] {
@@ -3209,9 +3207,12 @@ struct RoomTransfer {
         };
         // Native initialization also rolls the initial pathfinding delay of
         // enemies. Departure effects can consume different numbers beforehand.
-        if (runtime::lockstep())
+        if (runtime::lockstep()) {
+            // ChangeRoom uses the transition actor for spawn placement. A
+            // local boss intro can leave a different actor on each peer.
+            presentation::prepareTransitionActor();
             runtime::lockstepRoomEntry(enter);
-        else
+        } else
             enter();
     }
 
@@ -3548,12 +3549,7 @@ struct RoomTransfer {
             arrive();
         }
         if (!runtime::replica() && !restoringSavedLocations && from->key != to->key) {
-            if (runtime::lockstep()) {
-                for (auto actor : actors)
-                    previousSeatRoom[slotOf(actor)] = from->key;
-            } else {
-                previousSeatRoom[slotOf(request.player)] = from->key;
-            }
+            previousSeatRoom[slotOf(request.player)] = from->key;
         }
         canonical();
         logger("room_transfer slot=" + std::to_string(slotOf(request.player)) +
@@ -3794,7 +3790,7 @@ void finishFrame() {
             beginTeamTransition();
         return;
     }
-    if (!runtime::replica() && !runtime::lockstep())
+    if (!runtime::replica())
         gatherGenesisParty();
     auto requests = std::move(pending);
     pending.clear();

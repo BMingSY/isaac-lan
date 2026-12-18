@@ -1,4 +1,4 @@
-"""Run same-room lockstep in two protected native instances."""
+"""Run lockstep with automatic gathering or independent exploration in two protected instances."""
 
 import argparse
 import json
@@ -67,6 +67,11 @@ def main():
         help="Drop all UDP traffic until the guest detects a disconnect",
     )
     parser.add_argument(
+        "--explore",
+        action="store_true",
+        help="Split up through doors, regroup and recover separate rooms",
+    )
+    parser.add_argument(
         "--replay-mismatch",
         action="store_true",
         help="Corrupt one replay digest and require a shared restore from the host's clear room",
@@ -93,9 +98,13 @@ def main():
         "--record", action="store_true", help="Record one native view per second on both peers"
     )
     args = parser.parse_args()
+    if args.explore and (args.goodtrip or args.soak_frames):
+        parser.error("GoodTrip and soak scenarios use automatic gathering in all rooms")
     interrupt = args.drop_link or args.stall_link
-    if args.replay_mismatch and (args.soak_frames or args.goodtrip):
-        parser.error("Replay mismatch ends with a shared restore instead of the soak or actions")
+    if args.replay_mismatch and (args.explore or args.soak_frames or args.goodtrip):
+        parser.error(
+            "Replay mismatch ends with a shared restore instead of exploration, soak or actions"
+        )
     if args.soak_frames and not 900 <= args.soak_frames <= 864000:
         parser.error("The soak requires 900 to 864000 simulation frames")
     output = args.output.resolve()
@@ -112,11 +121,15 @@ def main():
         if (
             args.replay_mismatch
             or interrupt
+            or args.explore
             or args.soak_frames
             or args.check_common_mods
             or args.goodtrip
         ):
             body = script.read_text(encoding="utf-8")
+            if args.explore:
+                fixture = ROOT / "tests/state_lockstep_rooms.lua"
+                body = fixture.read_text(encoding="utf-8") + "\n" + body
             if args.goodtrip:
                 fixture = ROOT / "tests/state_lockstep_actions.lua"
                 body = fixture.read_text(encoding="utf-8") + "\n" + body
@@ -133,7 +146,9 @@ def main():
             args.build,
             output / "engine",
             script,
-            "LAN_NETWORK PASS same-room lockstep",
+            "LAN_NETWORK PASS split-room lockstep"
+            if args.explore
+            else "LAN_NETWORK PASS same-room lockstep",
             "--frontend",
             "--menu-start",
             "--automatic",
@@ -145,10 +160,13 @@ def main():
             "--scenario-timeout",
             str(
                 (150 if interrupt or args.replay_mismatch else 90)
+                + (45 if args.explore else 0)
                 + args.soak_frames // 10
                 + (90 if args.goodtrip else 0)
             ),
         )
+        if args.explore:
+            command.append("--virtual-input")
         if args.replay_mismatch:
             command.append("--expect-replay-mismatch")
         if args.record:

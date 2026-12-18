@@ -891,9 +891,8 @@ local function checkTerminalDoor(t, stage, name)
             return true
         end
         assert(position.index == terminalDoor.neighbor, "Cleared Boss pulled the guest back")
-        local expectedRoom = lockstep and terminalDoor.neighbor or terminalDoor.arena
         assert(
-            native.rooms_positions()["0"].index == expectedRoom,
+            native.rooms_positions()["0"].index == terminalDoor.arena,
             "Unexpected host room after leaving Boss"
         )
         local canReturn
@@ -1074,7 +1073,13 @@ local function advance(t)
             report("ARRIVED stage=" .. stage .. " type=" .. kind)
             lastFloor = stage .. ":" .. kind
         elseif exitContact then
-            if lockstep then
+            local positions = native.rooms_positions()
+            if
+                positions["0"]
+                and positions["1"]
+                and positions["0"].index == positions["1"].index
+                and positions["0"].dimension == positions["1"].dimension
+            then
                 -- In the shared room the other actor may be standing on the
                 -- closed trapdoor. Leave space for its native opening animation.
                 actor(0, function(p)

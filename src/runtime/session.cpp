@@ -1707,7 +1707,7 @@ int configureRoomOptions(lua_State* L) {
     if (session && (!definition || !definition->roomOptionsLocked) && value >= 0 &&
         roomOptions::valid(options)) {
         auto rules = session->rules();
-        rules.options = session->lockstep() ? 0 : options;
+        rules.options = options;
         rules.options |= rulesFor(definition).options;
         accepted = session->configureRules(rules);
     }

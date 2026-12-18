@@ -39,7 +39,7 @@ def main():
         help="Run selected routes when diagnosing a failure; default: all six",
     )
     parser.add_argument(
-        "--lockstep", action="store_true", help="Run both native simulations in same-room lockstep"
+        "--lockstep", action="store_true", help="Run both native simulations in lockstep"
     )
     args = parser.parse_args()
     cases = args.route or CASES

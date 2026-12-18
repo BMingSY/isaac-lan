@@ -168,9 +168,7 @@ def main():
     parser.add_argument(
         "--installed-package", type=Path, help="Extracted installer to exercise in installed mode"
     )
-    parser.add_argument(
-        "--lockstep", action="store_true", help="Request same-room lockstep on the host only"
-    )
+    parser.add_argument("--lockstep", action="store_true", help="Request lockstep on the host only")
     parser.add_argument(
         "--expect-replay-mismatch",
         action="store_true",

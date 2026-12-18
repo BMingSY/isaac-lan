@@ -310,17 +310,29 @@ void lockstep() {
         return host.players() == 2 && guest.players() == 2;
     });
     require(guest.lockstep(), "Guest did not adopt host mode");
-    RunRules unsupported;
-    unsupported.options = 1;
-    require(!host.configureRules(unsupported) && !guest.rulesAvailable(unsupported),
-            "Lockstep allowed room options");
+    const RunRules challenge{1001, 3};
+    require(!host.configureRules(challenge) && !guest.rulesAvailable(challenge),
+            "Lockstep enabled challenges");
     Start settings;
     settings.seed = "YV039KQF";
+    settings.rules.options = isaac::roomOptions::lootRoll | isaac::roomOptions::ordinaryRooms;
+    require(host.configureRules(settings.rules) && !guest.configureRules({}),
+            "Room rules did not remain host-controlled");
+    until([&] {
+        poll();
+        return guest.rules() == settings.rules;
+    });
+    require(host.choose({0, true}) && guest.choose({0, true}), "Room rule choices failed");
+    until([&] {
+        poll();
+        return host.choices()[1].ready;
+    });
     require(host.start(settings), "Lockstep start failed");
     until([&] {
         poll();
         return guest.phase() == Phase::running;
     });
+    require(guest.settings().rules == settings.rules, "Start lost the room rules");
     require(host.ready() && guest.ready(), "Not ready");
     require(!host.captureRequested(1) && !host.publish(1, {}), "Published a world in lockstep");
     const std::string action(maxCommunicationSize, '\0');
@@ -328,7 +340,7 @@ void lockstep() {
                 !host.scheduleAction(action + "x") && host.scheduleAction(action) &&
                 !host.scheduleAction("overlap"),
             "Unbounded or unauthorized lockstep action");
-    const InputRoom room{0, 84, 0};
+    const InputRoom room{0, 84, 0}, guestRoom{0, 87, 1};
     for (unsigned i = 0; i < 3; ++i) {
         InputFrame local;
         local.values[0] = i + 1;
@@ -339,7 +351,7 @@ void lockstep() {
     remote.triggered = 1;
     remote.pointer = {true, 17, 2};
     for (unsigned i = 0; i < 3; ++i)
-        require(guest.submit(i, i == 1 ? remote : InputFrame{}, room), "Guest input failed");
+        require(guest.submit(i, i == 1 ? remote : InputFrame{}, guestRoom), "Guest input failed");
     for (unsigned i = 0; i < 3; ++i) {
         std::optional<Frame> a, b;
         until([&] {
@@ -355,6 +367,8 @@ void lockstep() {
             b = guest.take();
             return b.has_value();
         });
+        require(a->inputRooms[0] == room && a->inputRooms[1] == guestRoom,
+                "Changed a seat's input context");
         require(a->action == (i == 0 ? action : "") && *a == *b && !guest.take(),
                 "Frame or action mismatch or replay");
         host.completed(i, 42);

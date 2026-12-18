@@ -103,6 +103,10 @@ local function lootAllocation()
         player = Isaac.GetPlayer,
         config = Isaac.GetItemConfig,
         random = math.random,
+        rng = RNG,
+        seed = function()
+            return Game():GetSeeds():GetStartSeed()
+        end,
         enums = { item = ItemType },
         chat = {
             output = function(...)
@@ -549,7 +553,7 @@ local function modFingerprint()
     return result, native.configuration_hash(table.concat(parts))
 end
 function _IsaacLanLockstepDigest()
-    return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities)
+    return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities, native)
 end
 local shotSeeds
 local function clearShotSeeds()

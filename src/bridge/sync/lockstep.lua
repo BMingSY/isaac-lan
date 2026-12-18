@@ -1,6 +1,6 @@
 -- A gameplay probe at the completed simulation boundary. Exclude addresses,
 -- camera, cosmetics, physical controllers, render time and local HUD state.
-return function(game, player, entities)
+local function roomDigest(game, player, entities)
     local level = game:GetLevel()
     local chunks = {
         string.pack(
@@ -46,4 +46,28 @@ return function(game, player, entities)
     end
     table.sort(actors)
     return table.concat(chunks) .. table.concat(actors)
+end
+
+return function(game, player, entities, native)
+    -- Every peer visits occupied rooms in first-seat order, independent of
+    -- its camera. Include the seat map even when two rooms look identical.
+    local positions, visited, chunks = native.rooms_positions(), {}, {}
+    for slot = 0, native.max_players - 1 do
+        local at = positions[tostring(slot)]
+        if at then
+            local key = string.pack(">i4i4", at.dimension, at.index)
+            local room = ""
+            if not visited[key] then
+                assert(
+                    native.rooms_with_player(slot, function()
+                        room = roomDigest(game, player, entities)
+                    end),
+                    "Missing occupied room for lockstep digest"
+                )
+                visited[key] = true
+            end
+            chunks[#chunks + 1] = string.pack(">I1", slot) .. key .. string.pack(">s4", room)
+        end
+    end
+    return table.concat(chunks)
 end

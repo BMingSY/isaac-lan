@@ -254,10 +254,8 @@ local function advance(t)
         assert(wave == 0 and level:GetStage() == currentStage)
         main, shop =
             level:GetStartingRoomIndex(), assert(find(RoomType.ROOM_SHOP), "Missing Greed shop")
-        if not lockstep then
-            move(0, shop)
-            move(1, main)
-        end
+        move(0, shop)
+        move(1, main)
         actor(1, function()
             local room = game:GetRoom()
             for index = 0, room:GetGridSize() - 1 do
@@ -273,19 +271,11 @@ local function advance(t)
         mark(currentStage == 1 and "first-wave" or "waves", t)
     elseif step == "first-wave" and wave >= 1 and enemies(1, false) > 0 then
         local positions = native.rooms_positions()
-        if lockstep then
-            assert(
-                positions["0"].index == main and positions["1"].index == main,
-                "Greed wave split the team"
-            )
-            report("CHECK native guest button spawned enemies with both players")
-        else
-            assert(
-                positions["0"].index ~= positions["1"].index,
-                "Ordinary Greed wave forced team gathering"
-            )
-            report("CHECK native guest button spawned enemies with host in shop")
-        end
+        assert(
+            positions["0"].index == shop and positions["1"].index == main,
+            "Ordinary Greed wave forced team gathering"
+        )
+        report("CHECK native guest button spawned enemies with host in shop")
         press(t)
         stopWave = wave
         mark("stop", t)
