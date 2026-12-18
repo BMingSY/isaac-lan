@@ -516,7 +516,7 @@ return function(Phase, Command, endpoint, characters, text)
             if host then
                 local function changeMode(delta)
                     local nextMode = ((challenge and CHALLENGE_MODE or ui.difficulty) + delta)
-                        % (status.lockstep and CHALLENGE_MODE or MODE_COUNT)
+                        % MODE_COUNT
                     if nextMode == CHALLENGE_MODE then
                         ui.page, ui.selection, ui.listScroll = "challenges", 1, 1
                     elseif command("challenge", "0") then

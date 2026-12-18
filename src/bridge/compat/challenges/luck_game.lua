@@ -6,9 +6,6 @@ return function(deps)
     local party, scoped, give = allocation.party, allocation.scoped, allocation.give
     local output, label, score, itemName =
         allocation.output, allocation.label, allocation.score, allocation.itemName
-    local function roll(seats)
-        return allocation.roll(seats, true)
-    end
     local function initialize(info)
         for _, seat in ipairs(party(info)) do
             if not initialized[seat.slot] then
@@ -93,12 +90,12 @@ return function(deps)
         if #seats < 2 then
             return
         end
-        local winner, loser = roll(seats)
+        local winner, loser, draw = allocation.roll(seats, true, info)
         local owned = inventory(loser)
         if #owned == 0 then
             return
         end
-        local item = owned[deps.random(#owned)]
+        local item = owned[draw(#owned)]
         scoped(loser, function()
             item.charge, item.data, item.pool =
                 deps.native.items_take_collectible(item.player:GetSprite(), item.id)

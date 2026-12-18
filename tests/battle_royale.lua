@@ -311,6 +311,7 @@ local function spawn(kind, variant, subtype)
     return entity
 end
 local battle = module("compat/challenges/battle_royale")({
+    paused = game.IsPaused,
     rewards = module("compat/challenges/battle_royale_rewards")({
         enums = enums,
         game = function()
@@ -485,9 +486,8 @@ battle.apply(saved)
 assert(battle.view().scores[1] == 2, "Reconnect restores round progress")
 battle.reset()
 assert(battle.view() == nil)
--- Exercise environment damage through the authoritative room scope, including
--- cadence, a room which becomes unsafe, and the five-minute final-room limit.
-info.authority = 1
+-- A lockstep guest also simulates zone damage, its cadence and the time limit.
+info.authority, info.lockstep, info.slot = 0, 1, 1
 for _, player in pairs(players) do
     player.dead, player.ghost = false, false
     player.hearts = 6
@@ -521,6 +521,7 @@ frame = roundStart + rules.survivalFrames - 1
 tick(1)
 assert(players[0].hearts == 2, "Overtime must also pressure the final safe room")
 battle.reset()
+info.authority, info.lockstep, info.slot = 1, nil, 0
 print("battle royale round and adapter tests passed")
 
 -- Expand through native door creation to its fixed point, including lower

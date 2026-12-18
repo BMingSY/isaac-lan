@@ -813,7 +813,7 @@ for _, host in ipairs({ 0, 1 }) do
     page.page = "lan"
     if host == 1 then
         labels["贪婪加强"].action()
-        assert(page.difficulty == 0 and page.page == "lan")
+        assert(page.difficulty == 3 and page.page == "challenges")
     end
 end
 do

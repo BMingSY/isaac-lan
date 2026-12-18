@@ -147,7 +147,7 @@ return function(deps)
             and attacker
             and victim.slot ~= attacker.slot
         then
-            if not enabled(info) or deps.paused() then
+            if not enabled(info) or deps.paused(info) then
                 return false
             end
             local tick = deps.frame()
@@ -340,7 +340,7 @@ return function(deps)
         if not info then
             return
         end
-        if deps.paused() then
+        if deps.paused(info) then
             return
         end
         if not enabled(info) then
@@ -426,14 +426,14 @@ return function(deps)
         beforeUseItem = function(item, player)
             local info = prepare()
             local source = owners[deps.hash(player)]
-            if info and not deps.paused() and source and alive(player) then
+            if info and not deps.paused(info) and source and alive(player) then
                 items.beforeUse(source, item, deps.frame(), deps.entities())
             end
         end,
         useItem = function(item, player)
             local info = prepare()
             local source = owners[deps.hash(player)]
-            if info and not deps.paused() and source and alive(player) then
+            if info and not deps.paused(info) and source and alive(player) then
                 items.use(source, item, deps.frame(), deps.entities(), enabled(info))
             end
         end,

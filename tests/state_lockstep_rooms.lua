@@ -176,11 +176,18 @@ local function splitScenario(host, report, input, native)
                 end, 1))
             end
         end
-        if run > 1 then
+        if run == 2 then
+            -- A parked seat returns beside the host, just as in state sync.
+            -- Split up again before the cold rejoin and the action checks.
+            assert(a.index == saved[1] and b.index == a.index, "Bad return room")
+            report("LOCKSTEP_SPLIT rejoined " .. a.index)
+            assert(native.rooms_move(1, saved[2], 0, -1))
+            return
+        elseif run == 3 then
             if t == 0 then
-                assert(a.index == saved[1] and b.index == saved[2], "Lost split rooms on reload")
+                assert(a.index == saved[1] and b.index == saved[2], "Failed to split after rejoin")
                 report("LOCKSTEP_SPLIT restored " .. a.index .. "/" .. b.index)
-            elseif run == 3 then
+            else
                 afterReconnect(t, a, b)
             end
             return

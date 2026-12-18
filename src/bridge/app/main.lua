@@ -61,6 +61,14 @@ local refreshFlatFileDoors = _IsaacLanModules["compat/items/flat_file"]({
     curseRoom = RoomType.ROOM_CURSE,
     doorSlots = DoorSlot.NUM_DOOR_SLOTS,
 })
+-- Game:IsPaused also reports a local versus screen, even while another
+-- room is simulating. Only the shared pause menu suspends a lockstep tick.
+local function simulationPaused(info)
+    if info.lockstep == 1 then
+        return info.menuPaused == 1
+    end
+    return Game():IsPaused()
+end
 local friendlyFire = _IsaacLanModules["compat/rules/friendly_fire"]({
     policy = _IsaacLanModules["compat/rules/pvp_damage"],
     attacks = _IsaacLanModules["compat/rules/pvp_attacks"],
@@ -74,9 +82,7 @@ local friendlyFire = _IsaacLanModules["compat/rules/friendly_fire"]({
     frame = function()
         return Game():GetFrameCount()
     end,
-    paused = function()
-        return Game():IsPaused()
-    end,
+    paused = simulationPaused,
     contact = _IsaacLanModules["core/contacts"],
     enums = {
         entity = EntityType,
@@ -97,16 +103,18 @@ callback(ModCallbacks.MC_PRE_USE_ITEM, function(_, item, _, player)
     bossRewards.beforeUse()
 end)
 local chat, feedback
+local function frameRandom()
+    return _IsaacLanModules["sync/lockstep_random"](RNG, function()
+        return Game():GetSeeds():GetStartSeed()
+    end)
+end
 local function lootAllocation()
     return _IsaacLanModules["compat/rules/loot_roll"]({
         native = native,
         player = Isaac.GetPlayer,
         config = Isaac.GetItemConfig,
         random = math.random,
-        rng = RNG,
-        seed = function()
-            return Game():GetSeeds():GetStartSeed()
-        end,
+        frameRandom = frameRandom(),
         enums = { item = ItemType },
         chat = {
             output = function(...)
@@ -197,14 +205,20 @@ local battleVisibility = _IsaacLanModules["sync/map_visibility"]({
     fields = _IsaacLanModules["sync/fields"],
     levelFlags = LevelStateFlag,
 })
+local battleStream = frameRandom()
+local function battleRandom(...)
+    local info = native.api_info()
+    return (info.lockstep == 1 and battleStream(info) or math.random)(...)
+end
 local battle = _IsaacLanModules["compat/challenges/battle_royale"]({
     native = native,
+    paused = simulationPaused,
     game = Game,
     player = Isaac.GetPlayer,
     spawn = Isaac.Spawn,
     vector = Vector,
     ref = EntityRef,
-    random = math.random,
+    random = battleRandom,
     rules = battleRules,
     enums = battleEnums,
     visibility = battleVisibility,
@@ -214,20 +228,20 @@ local battle = _IsaacLanModules["compat/challenges/battle_royale"]({
         config = Isaac.GetItemConfig,
         spawn = Isaac.Spawn,
         vector = Vector,
-        random = math.random,
+        random = battleRandom,
         enums = battleEnums,
     }),
     map = _IsaacLanModules["compat/challenges/battle_royale_map"]({
         native = native,
         rules = battleRules,
         enums = battleEnums,
-        random = math.random,
+        random = battleRandom,
         entities = Isaac.GetRoomEntities,
         resources = _IsaacLanModules["compat/challenges/battle_royale_resources"]({
             native = native,
             rules = battleRules,
             enums = battleEnums,
-            random = math.random,
+            random = battleRandom,
         }),
     }),
 })
@@ -267,7 +281,6 @@ challenge = _IsaacLanModules["runtime/challenges"]({
             zero = function()
                 return Vector(0, 0)
             end,
-            random = math.random,
             items = _IsaacLanModules["compat/items/glitched"](native),
             enums = {
                 item = ItemType,
@@ -553,7 +566,10 @@ local function modFingerprint()
     return result, native.configuration_hash(table.concat(parts))
 end
 function _IsaacLanLockstepDigest()
-    return _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities, native)
+    local rooms =
+        _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities, native)
+    local effect = challenge.snapshot()
+    return effect and rooms .. _IsaacLanState.encode(effect) or rooms
 end
 local shotSeeds
 local function clearShotSeeds()

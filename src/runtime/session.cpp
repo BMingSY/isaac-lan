@@ -1407,6 +1407,7 @@ int integrationInfo(lua_State* L) {
                          (session->isHost() || lockstep() || view.authoritative));
     integer("authority", active && session->isHost());
     integer("lockstep", lockstep());
+    integer("menuPaused", active && view.gated && backend::pause() != 0);
     integer("slot", session ? session->slot() : 0);
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
@@ -1585,7 +1586,7 @@ int challengeList(lua_State* L) {
     const auto access = session ? session->localAccess() : personalAccess();
     lua.createTable(L, 0, compat::challenges::definitions.size());
     challengeCatalog.each([&](const auto& def) {
-        if (!supportedChallenge(def))
+        if (!supportedChallenge(def) || (session && session->lockstep() && def.contract))
             return;
         lua.createTable(L, 0, 10);
         auto integer = [&](const char* key, long long value) {
@@ -1651,8 +1652,8 @@ int selectChallenge(lua_State* L) {
     const auto* definition = id >= 0 && id <= 65535 ? challengeCatalog.lookup(id) : nullptr;
     auto rules = rulesFor(definition);
     bool accepted = false;
-    if (session &&
-        (id == 0 || (!session->lockstep() && definition && supportedChallenge(*definition)))) {
+    if (session && (id == 0 || (definition && supportedChallenge(*definition) &&
+                                (!session->lockstep() || !definition->contract)))) {
         const auto* previous = challengeCatalog.lookup(session->rules());
         const auto preferences =
             previous && previous->roomOptionsLocked ? lobbyRoomOptions : session->rules().options;
@@ -1718,9 +1719,11 @@ int finishChallenge(lua_State* L) {
     const auto* definition = session ? challengeCatalog.lookup(session->settings().rules) : nullptr;
     const bool matches =
         lua.getTop(L) == 0 || (definition && definition->id == lua.checkInteger(L, 1));
-    const bool allowed = matches && definition && view.gated && session->isHost() &&
+    // Both simulations consume the trophy collision. Only the host sends
+    // the reliable ending after leaving the native callback.
+    const bool allowed = matches && definition && view.gated && (session->isHost() || lockstep()) &&
                          !view.playingEnding && session->phase() == lan::Phase::running;
-    if (allowed)
+    if (allowed && session->isHost())
         view.pendingChallengeFinish = definition->ending;
     lua.pushBoolean(L, allowed);
     return 1;

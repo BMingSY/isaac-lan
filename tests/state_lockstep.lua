@@ -25,19 +25,19 @@ local mismatch, restored = _IsaacLanReplayMismatch, false
 local phases = native.net_phases()
 local soakFrames = _IsaacLanSoakFrames or 0
 local roomInterval, switches, destination = 450, 0, nil
-local split = splitScenario and splitScenario(host, report, input, native)
+local split
 local options = 0
 for _, rule in ipairs(native.net_room_options()) do
     if rule.key == "autoTeleport" then
         options = options | rule.flag
-        if split then
+        if splitScenario then
             for _, group in ipairs(rule.groups) do
                 if group.key == "ordinary" or group.key == "boss" then
                     options = options & ~group.flag
                 end
             end
         end
-    elseif split then
+    elseif splitScenario then
         options = options | rule.flag
     end
 end
@@ -159,6 +159,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         assert(sawMovement and sawTears and changedFloor and coins, "Missing initial run")
         assert(not host and runs == 2 and joined, "Restarted a healthy simulation")
     end
+    split = splitScenario and splitScenario(host, report, input, native)
     ticks, sawMovement, sawTears, changedFloor = 0, false, false, false
     away, returns, returnedAt, actionStart = nil, 0, nil, nil
     local level = Game():GetLevel()

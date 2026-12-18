@@ -16,11 +16,13 @@ local function roomDigest(game, player, entities)
         local p, v = e.Position, e.Velocity
         return string.pack(">ffff", p.X, p.Y, v.X, v.Y)
     end
+    -- Generated items can be signed IDs or unsigned pedestal subtypes.
+    -- Preserve the same 32 bits in both representations.
     for i = 0, game:GetNumPlayers() - 1 do
         local p = player(i)
         chunks[#chunks + 1] = motion(p)
             .. string.pack(
-                ">i4i4i4i4i4i4i4i4",
+                ">i4i4i4i4i4i4i4I4",
                 p:GetPlayerType(),
                 p:GetHearts(),
                 p:GetSoulHearts(),
@@ -28,17 +30,17 @@ local function roomDigest(game, player, entities)
                 p:GetNumKeys(),
                 p:GetNumBombs(),
                 p:GetCollectibleCount(),
-                p:GetActiveItem()
+                p:GetActiveItem() & 0xffffffff
             )
     end
     local actors = {}
     for _, e in ipairs(entities()) do
         if e.Type ~= EntityType.ENTITY_EFFECT and e.Type ~= EntityType.ENTITY_PLAYER then
             actors[#actors + 1] = string.pack(
-                ">i4i4i4I4f",
+                ">i4i4I4I4f",
                 e.Type,
                 e.Variant,
-                e.SubType,
+                e.SubType & 0xffffffff,
                 e.InitSeed & 0xffffffff,
                 e.HitPoints
             ) .. motion(e)

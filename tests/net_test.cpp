@@ -278,8 +278,10 @@ void modMismatch() {
 }
 void lockstep() {
     TestSession host, guest, rejected;
-    const auto open =
-        host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep);
+    const RunRules external{isaac::externalRuleBase, 1, 0, 0, true, 0, 17};
+    auto access = testAccess();
+    access.rules.push_back({external.id, external.version, external.contract});
+    const auto open = host.host(0, "build", "same", access, {}, {}, isaac::SyncMode::lockstep);
     require(open && host.lockstep(), "Lockstep unavailable");
     require(!Lockstep::canSubmit(3, 0, -1) && Lockstep::canSubmit(3, 0, 60) &&
                 Lockstep::canSubmit(6, 0, 150) && !Lockstep::canSubmit(7, 0, 150),
@@ -298,7 +300,7 @@ void lockstep() {
     require(rejected.modFailure() &&
                 rejected.modFailure()->kind == isaac::ModDifference::Kind::unchecked,
             "Unreadable Mod list was reported as a known mismatch");
-    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", testAccess()), "Join failed");
+    require(guest.join("127.0.0.1", host.port(), "build", {}, "same", access), "Join failed");
     const auto poll = [&] {
         host.poll();
         guest.poll();
@@ -310,10 +312,14 @@ void lockstep() {
         return host.players() == 2 && guest.players() == 2;
     });
     require(guest.lockstep(), "Guest did not adopt host mode");
-    const RunRules challenge{1001, 3};
-    require(!host.configureRules(challenge) && !guest.rulesAvailable(challenge),
-            "Lockstep enabled challenges");
+    require(!host.configureRules(external) && !guest.rulesAvailable(external),
+            "Lockstep accepted an external rule despite being state-only");
+    const RunRules challenge{1002, 1, 65535, 0, true};
+    require(host.configureRules(challenge) && guest.rulesAvailable(challenge),
+            "Lockstep rejected an available challenge");
+    require(!host.configureRules(RunRules{1002, 2}), "Unregistered version accepted");
     Start settings;
+    settings.rules = challenge;
     settings.seed = "YV039KQF";
     settings.rules.options = isaac::roomOptions::lootRoll | isaac::roomOptions::ordinaryRooms;
     require(host.configureRules(settings.rules) && !guest.configureRules({}),
@@ -429,16 +435,16 @@ void replayWindow() {
             "Handoff ignored untransmitted frames");
 }
 
-void lockstepRecovery() {
-    replayWindow();
+void lockstepRecoveryCase(bool transient) {
     TestSession host(modList(true)), survivor;
     auto returning = std::make_unique<TestSession>();
+    bool rejectingReplay = false;
     require(host.host(0, "build", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
             "Cannot host lockstep");
     auto poll = [&] {
         for (auto* peer : {&host, &survivor, returning.get()}) {
             peer->poll();
-            if (peer->phase() == Phase::failed)
+            if (peer->phase() == Phase::failed && !(rejectingReplay && peer == returning.get()))
                 throw std::runtime_error(peer->error());
         }
     };
@@ -453,7 +459,22 @@ void lockstepRecovery() {
     Start settings;
     settings.seed = "YV039KQF";
     settings.characters = {0, 1, 2};
-    settings.snapshot.assign(12000, 3);
+    if (transient) {
+        settings.rules = {1002, 1, 65535, 0, true};
+        require(host.configureRules(settings.rules), "Transient rules rejected");
+        until([&] {
+            poll();
+            return returning->rules() == settings.rules && survivor.rules() == settings.rules;
+        });
+        require(host.choose({0, true}) && returning->choose({1, true}) &&
+                    survivor.choose({2, true}),
+                "Transient character choice failed");
+        until([&] {
+            poll();
+            return host.choices()[1].ready && host.choices()[2].ready;
+        });
+    } else
+        settings.snapshot.assign(12000, 3);
     require(host.start(settings), "Lockstep start failed");
     const auto identity = returning->identity();
     using Clock = std::chrono::steady_clock;
@@ -567,13 +588,16 @@ void lockstepRecovery() {
             return returning->phase() == Phase::running && returning->replaying();
         });
         require(returning->slot() == 1 && returning->runId() == run &&
+                    returning->rules() == settings.rules &&
+                    returning->settings().rules == settings.rules &&
                     returning->settings().characters == settings.characters &&
                     !returning->inputDue(),
-                "Wrong replay identity or premature control");
+                "Wrong replay identity, rules or premature control");
         if (pass)
             require(returning->settings().snapshot == settings.snapshot && returning->ready(),
                     "Missing original baseline");
         unsigned replayed = 0;
+        rejectingReplay = transient && pass == 2;
         until([&] {
             poll();
             while (auto frame = returning->take()) {
@@ -581,7 +605,7 @@ void lockstepRecovery() {
                 ++replayed;
                 complete(*returning, *frame, pass == 2 && frame->tick == 10);
             }
-            return pass == 2 ? returning->phase() == Phase::waiting
+            return pass == 2 ? returning->phase() == (transient ? Phase::failed : Phase::waiting)
                              : !returning->replaying() &&
                                    returning->verifiedTick() == host.verifiedTick();
         });
@@ -592,6 +616,14 @@ void lockstepRecovery() {
         require(frames.back().connected == 7 && frames.back().inputs[1] == bomb &&
                     host.runId() == run,
                 "Did not restore control at the agreed tick");
+    }
+    if (transient) {
+        require(!host.needsLockstepRestore() && host.runId() == run &&
+                    survivor.phase() == Phase::running && host.connectedMask() == 5,
+                "A failed transient replay interrupted the other players");
+        returning->close();
+        advance(false);
+        return;
     }
     // A repeatable mismatch may only start a common reload at a safe point.
     require(!host.needsLockstepRestore(), "Restore began before the exit completed");
@@ -637,6 +669,11 @@ void lockstepRecovery() {
         require(host.connectedMask() == roster, "Late input removed a guest during save and exit");
         return host.phase() == Phase::closed;
     });
+}
+void lockstepRecovery() {
+    replayWindow();
+    lockstepRecoveryCase(false);
+    lockstepRecoveryCase(true);
 }
 void codec() {
     Writer strings(Message::world);

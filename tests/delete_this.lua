@@ -53,4 +53,8 @@ effect.reset()
 seats[1].player.held = false
 effect.initialize(info)
 assert(not seats[1].player.held)
+info.lockstep = 1
+effect.step(info)
+effect.step(info)
+assert(calls[1] == 3 and calls[2] == 1, "Lockstep guest must initialize each seat once")
 print("PASS Challenge 45 authority, independent seats, removal, floor, retry and reset boundaries")

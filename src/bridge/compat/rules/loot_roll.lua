@@ -48,22 +48,8 @@ return function(deps)
         end
         return result
     end
-    local rng, rollTick
-    local frameMultiplier, shiftIndex = 0x9e3779b9, 35
-    local function draw(sides)
-        return rng:RandomInt(sides) + 1
-    end
     local function roll(seats, luck, info)
-        local random
-        if info and info.lockstep == 1 then
-            if rollTick ~= info.tick then
-                rng = rng or deps.rng()
-                local seed = (deps.seed() ~ (info.tick * frameMultiplier)) & 0xffffffff
-                rng:SetSeed(math.max(1, seed), shiftIndex)
-                rollTick = info.tick
-            end
-            random = draw
-        end
+        local random = info and info.lockstep == 1 and deps.frameRandom(info) or nil
         for _, seat in ipairs(seats) do
             seat.luck = luck and seat.player.Luck or 0
             seat.roll = assert(deps.chat.roll(seat.slot, DICE_SIDES, random), "Loot dice failed")
@@ -83,7 +69,7 @@ return function(deps)
             end
             seats[j] = value
         end
-        return seats[#seats], seats[1]
+        return seats[#seats], seats[1], random or deps.random
     end
     local function scoped(seat, fn)
         assert(deps.native.rooms_with_player(seat.slot, fn, 1), "Loot recipient unavailable")
@@ -155,7 +141,7 @@ return function(deps)
         output = output,
         itemName = itemName,
         reset = function()
-            pending, rng, rollTick = {}, nil, nil
+            pending = {}
         end,
         step = acquired,
         collect = function(owner, actorSeed, id, charge, touched, data, pool)

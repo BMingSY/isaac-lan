@@ -71,6 +71,26 @@ player.Position.X = 10
 current = 85
 assert(probe(enemy, tear) ~= baseline)
 
+-- A generated collectible can expose the same 32-bit ID as a positive
+-- pedestal subtype and a negative active item, depending on the API.
+local pedestal = actor(5, 13)
+local active = 0
+player.GetActiveItem = function()
+    return active
+end
+pedestal.SubType = 0xffffffff
+local generated = probe(pedestal)
+pedestal.SubType = -1
+assert(probe(pedestal) == generated)
+pedestal.SubType = 0xfffffffe
+assert(probe(pedestal) ~= generated)
+active = -2
+local held = probe(pedestal)
+active = 0xfffffffe
+assert(probe(pedestal) == held)
+active = 0
+assert(probe(pedestal) ~= held)
+
 -- The camera, table order and duplicate seats must not choose the room to hash.
 local home = { dimension = 0, index = 84 }
 local away = { dimension = 1, index = 84 }
@@ -183,3 +203,36 @@ assert(drawA(laser) ~= first)
 a.clear()
 a.clear()
 assert(drawA(laser) == nil)
+
+-- Challenge draws share a run seed, but each consumer owns its cursor. Joining
+-- midway must reproduce a frame without replaying the previous frame's draws.
+local stream = dofile(root .. "/src/bridge/sync/lockstep_random.lua")
+local function generator()
+    local value
+    return {
+        SetSeed = function(_, seed)
+            assert(seed > 0 and seed <= 0xffffffff)
+            value = seed
+        end,
+        RandomInt = function(_, bound)
+            local result = value % bound
+            value = value + 1
+            return result
+        end,
+    }
+end
+local function seed()
+    return 0
+end
+local loot, battle = stream(generator, seed), stream(generator, seed)
+local info = { tick = 0, runId = 1, worldEpoch = 0 }
+local opening = loot(info)(100)
+assert(loot(info)(100) ~= opening and battle(info)(100) == opening)
+assert(battle(info)(1) == 1 and battle(info)(-7, -7) == -7)
+info.tick = 17
+local nextDraw = battle(info)(100)
+assert(nextDraw == stream(generator, seed)(info)(100) and nextDraw ~= opening)
+info.worldEpoch = 1
+assert(battle(info)(100) == nextDraw)
+info.runId = 2
+assert(battle(info)(100) == nextDraw)

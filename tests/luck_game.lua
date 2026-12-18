@@ -504,6 +504,7 @@ local function lockstepLoot(authority)
             end,
         }
     end
+    deps.frameRandom = dofile(root .. "/src/bridge/sync/lockstep_random.lua")(deps.rng, deps.seed)
     deps.random = function()
         error("Used process-local randomness")
     end

@@ -35,16 +35,19 @@ return function(deps)
         assert(definition.version == info.challengeVersion, "LAN challenge version mismatch")
         return definition, info
     end
+    local function simulates(info)
+        return info.authority == 1 or info.lockstep == 1
+    end
     local function authority()
         local definition, info = current()
-        if definition and info.authority == 1 and info.ready == 1 then
+        if definition and simulates(info) and info.ready == 1 then
             return definition, info
         end
     end
     local function view()
         local definition, info = current()
         local effect = definition and component(definition.id)
-        if effect and effect.initialize and info.ready == 1 and info.authority ~= 1 then
+        if effect and effect.initialize and info.ready == 1 and not simulates(info) then
             effect.initialize(info)
         end
     end
@@ -67,7 +70,7 @@ return function(deps)
         if not player then
             return
         end
-        if info.authority ~= 1 or info.ready ~= 1 then
+        if not simulates(info) or info.ready ~= 1 then
             return true
         end
         local slot = native.player_owner(player) - 1
