@@ -56,7 +56,11 @@ def main():
         (output / "backup.json").write_text(json.dumps(guard.report(), indent=2))
         fixture = ROOT / "tests/state_bandwidth.lua"
         script = output / "bandwidth.lua"
-        options = {"stages": stages, "lockstep": args.lockstep}
+        options = {
+            "stages": stages,
+            "lockstep": args.lockstep,
+            "projectileCount": bandwidth.PROJECTILES,
+        }
         script.write_text(
             "_IsaacLanTest.bandwidth = "
             + literal(options)

@@ -52,19 +52,22 @@ class DatagramRelayTest(unittest.TestCase):
             server.settimeout(1)
             relay = DatagramRelay(0, server.getsockname()[1], 0)
             try:
-                relay.configure({"ipv4_link": True, "upstream_bytes_per_second": 4000}, 0)
+                relay.configure({"ipv4_link": True, "upstream_bytes_per_second": 160}, 0)
+                # Both payloads fit the initial 1500 bytes. With IPv4/UDP headers the
+                # second packet must wait for 36 bytes at 160 bytes/s, or 225 ms.
+                packets = [b"A" * 740, b"B" * 740]
                 start = time.monotonic()
-                # 100 x (2 bytes + 28 bytes of IPv4/UDP) uses the initial 1500 bytes
-                # and another 375 ms of bandwidth. Payload alone would fit.
-                for number in range(100):
-                    client.sendto(number.to_bytes(2, "big"), relay.listener.getsockname())
-                for number in range(100):
-                    self.assertEqual(server.recvfrom(65536)[0], number.to_bytes(2, "big"))
-                self.assertGreaterEqual(time.monotonic() - start, 0.32)
-                self.assertEqual(relay.upstream_bytes, 200)
-                self.assertEqual(relay.dropped, 0)
+                for packet in packets:
+                    client.sendto(packet, relay.listener.getsockname())
+                for packet in packets:
+                    self.assertEqual(server.recvfrom(65536)[0], packet)
+                self.assertGreaterEqual(time.monotonic() - start, 0.20)
             finally:
+                # The receiver can wake up before sendto returns in the relay thread.
                 relay.close()
+            self.assertIsNone(relay.error)
+            self.assertEqual(relay.upstream_bytes, sum(map(len, packets)))
+            self.assertEqual(relay.dropped, 0)
 
     def test_loss_reordering_duplication_and_recovery(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)

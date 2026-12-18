@@ -1,6 +1,6 @@
 -- Keep the workload tied to verified simulation ticks, including under a bandwidth cap.
 local scenario = assert(_IsaacLanTest.bandwidth)
-local projectileCount = 96
+local projectileCount = scenario.projectileCount
 local sampleMs = 500
 local cooldown = 120
 local walkTicks, aimTicks = 12, 20
@@ -38,12 +38,16 @@ local function phase(t)
     end
     return #stages + 1, "end"
 end
+local initialRoom
 local function sample(s)
     local t = s.verified
     if t < 0 then
         return
     end
     tick = t
+    local room = Game():GetLevel():GetCurrentRoomIndex()
+    initialRoom = initialRoom or room
+    assert(t >= ending or room == initialRoom, "Player left the benchmark room")
     local now = native.api_info().nowMs
     t0 = t0 or now
     if lastTick ~= t then
@@ -132,6 +136,31 @@ function _IsaacLanFrame()
     end
     return s
 end
+-- An input arriving a tick late can drift a player through an open doorway.
+-- A split party would make the client observe a different projectile workload.
+local doors = {}
+local function controlDoors(t)
+    if t == 0 then
+        local room = Game():GetRoom()
+        for slot = 0, DoorSlot.NUM_DOOR_SLOTS - 1 do
+            local door = room:GetDoor(slot)
+            if door then
+                doors[slot] = { locked = door:IsLocked(), opened = door:IsOpen() }
+                door:Close(true)
+                door:SetLocked(true)
+            end
+        end
+    elseif t == ending then
+        local room = Game():GetRoom()
+        for slot, prior in pairs(doors) do
+            local door = assert(room:GetDoor(slot))
+            door:SetLocked(prior.locked)
+            if prior.opened then
+                door:Open()
+            end
+        end
+    end
+end
 -- Update the same set of hostile projectiles. Player invulnerability prevents an
 -- early game over from turning a stress window into a low-rate ending screen.
 local shots = {}
@@ -172,6 +201,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if not (host or scenario.lockstep) then
             return
         end
+        controlDoors(t)
         local heads = native.rooms_heads()
         for slot = 0, count - 1 do
             local player = Isaac.GetPlayer(heads[tostring(slot)])

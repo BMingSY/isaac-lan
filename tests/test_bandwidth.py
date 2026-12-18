@@ -66,7 +66,12 @@ def test_client_update_count_is_distinct_from_simulation_progress():
     [peer] = observations(log, steps)
     assert peer["ticks_per_second"] == 30 and peer["updates_per_second"] == 25
     assert peer["skipped_ticks"] == 15 and peer["median_projectiles"] == 96
-    for bad in ("", log.replace("shots=96", "shots=0"), log.replace("tears=3", "tears=0")):
+    for bad in (
+        "",
+        log.replace("shots=96", "shots=0"),
+        log.replace("shots=96", "shots=1"),
+        log.replace("tears=3", "tears=0"),
+    ):
         with pytest.raises(ValueError):
             observations(bad, steps)
 

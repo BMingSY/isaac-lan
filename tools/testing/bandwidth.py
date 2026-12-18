@@ -8,6 +8,9 @@ from datagram_relay import DATAGRAM_HEADER, IPV4_UDP_HEADERS
 from testing.delivery import distribution
 
 TICKS_PER_SECOND = 30
+PROJECTILES = 96
+# Allow natural removals during an update, but reject a different room's incidental bullets.
+MIN_PROJECTILE_FRACTION = 0.9
 BYTES_PER_KBIT = 1000 // 8
 # A new relay profile is polled by the runner and then by the engine.
 # Exclude both polls, queue drainage and the last partial second.
@@ -103,7 +106,7 @@ def observations(text, stages):
             if later["ms"] <= earlier["ms"] or later["tick"] < earlier["tick"]:
                 raise ValueError("Non-monotonic native measurements")
         shots = median(s["shots"] for s in samples)
-        if step["kind"] == "stress" and shots == 0:
+        if step["kind"] == "stress" and shots < PROJECTILES * MIN_PROJECTILE_FRACTION:
             raise ValueError("Projectile workload did not reach this player")
         if step["kind"] != "idle" and not any(s["tears"] for s in samples):
             raise ValueError("Missing player fire")
