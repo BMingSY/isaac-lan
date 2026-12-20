@@ -502,6 +502,38 @@ function New-Object {
         (self.game / "isaac-ng.exe").unlink()
         self.run_installer("Uninstall", game=self.game, interactive=True, inject=cancel)
 
+    def test_picker_ignores_uninstall_key_without_install_location(self):
+        mock = r'''
+$global:expectedGame = $GameDirectory
+$global:expectedMode = $Mode
+function Get-ItemPropertyValue {
+    param($LiteralPath, $Name, $ErrorAction)
+    if ($LiteralPath -eq 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 250900' -and
+        $Name -eq 'InstallLocation') {
+        throw "The property '$Name' cannot be found on this object."
+    }
+    if ($Name -eq 'InstallLocation') { return $global:expectedGame }
+    return $null
+}
+function New-Object {
+    param($TypeName)
+    if ($TypeName -ne 'System.Windows.Forms.OpenFileDialog') { throw "Unexpected dialog: $TypeName" }
+    $dialog = [pscustomobject]@{ Title=''; Filter=''; FileName=''; InitialDirectory=''; CheckFileExists=$true }
+    $dialog | Add-Member ScriptMethod ShowDialog {
+        if ($this.InitialDirectory -ne $global:expectedGame -or $this.FileName -ne 'isaac-ng.exe' -or
+            $this.Filter.Split('|')[-1] -ne 'isaac-ng.exe' -or $this.CheckFileExists -ne ($global:expectedMode -eq 'Install')) {
+            throw "Unexpected suggestion: $($this.InitialDirectory) / $($this.FileName)"
+        }
+        $this.FileName = Join-Path $this.InitialDirectory $this.FileName
+        return 1
+    }
+    $dialog | Add-Member ScriptMethod Dispose {}
+    return $dialog
+}
+'''
+        self.run_installer("Install", game=self.game, interactive=True, inject=mock)
+        self.assertTrue((self.game / "winmm.dll").is_file())
+
     def test_running_game_and_locked_file(self):
         self.run_installer(
             code="GAME_RUNNING",
