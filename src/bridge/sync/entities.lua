@@ -54,18 +54,24 @@ return function(fields)
             for _, v in ipairs(values) do
                 local cached = retained and retained[v[Entity.id]]
                 local e = cached or env.ref(v[Entity.id])
-                if
-                    e
-                    and not cached
-                    and (
-                        not e:Exists()
+                if e then
+                    -- Applying one entity can retire another cached allocation.
+                    -- Price setters and native constructors are allowed to do
+                    -- this, so validate cached references immediately before
+                    -- reuse instead of passing an inactive Sprite to the field
+                    -- adapter on the next row.
+                    local active = e:Exists()
+                    if
+                        not active
                         or e.Type ~= v[Entity.type]
                         or e.Variant ~= v[Entity.variant]
                         or e.SubType ~= v[Entity.subtype]
-                    )
-                then
-                    env.discard(e)
-                    e = nil
+                    then
+                        if active then
+                            env.discard(e)
+                        end
+                        e, cached = nil, nil
+                    end
                 end
                 local registered = e ~= nil
                 if not e then

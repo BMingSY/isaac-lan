@@ -867,9 +867,50 @@ void __attribute__((fastcall)) award(void* room, void*) {
     originalAward(room);
 }
 RoomCall originalReviveAll;
+Room* findRoom(Address player);
 void __attribute__((fastcall)) reviveAll(void* manager, void*) {
     if (runtime::replica() || !runtime::allowChallengeEvent("coop_revive"))
         return;
+    std::vector<Address> ghosts;
+    for (const auto head : participants)
+        if (head && at<bool>(head, layout.player.coopGhost))
+            ghosts.push_back(head);
+    if (ghosts.size() > 1) {
+        // ReviveCoop walks the native player vector and performs room-local
+        // cleanup while it revives each ghost. A complete-team borrow leaves
+        // that cleanup in the boss room, so reviving two ghosts can invalidate
+        // the second room's roster and abort the bridge callback. Run the
+        // original operation once per occupied room with that room's complete
+        // actor set. The native call then sees every ghost in the room exactly
+        // once, including paired bodies.
+        struct Group {
+            Room* room;
+            std::vector<Address> actors;
+        };
+        std::vector<Group> groups;
+        for (const auto head : ghosts) {
+            const auto room = findRoom(head);
+            if (!room) {
+                TeamScope team;
+                originalReviveAll(manager);
+                return;
+            }
+            auto group = std::find_if(groups.begin(), groups.end(), [room](const Group& candidate) {
+                return candidate.room == room;
+            });
+            if (group == groups.end())
+                group = groups.emplace(groups.end(), Group{room, {}});
+            for (const auto actor : controlledActors(head))
+                if (std::find(group->actors.begin(), group->actors.end(), actor) ==
+                    group->actors.end())
+                    group->actors.push_back(actor);
+        }
+        for (const auto& group : groups) {
+            Scope scope(*group.room, group.actors);
+            originalReviveAll(manager);
+        }
+        return;
+    }
     // Boss completion also revives through Room::TriggerBossDeath, outside
     // the award hook. Include online ghosts in other occupied rooms there.
     TeamScope team;

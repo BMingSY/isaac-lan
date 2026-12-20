@@ -64,7 +64,8 @@ return function(root)
         implicitSegments,
         invalidateData,
         factoryLimit,
-        failedSpawn
+        failedSpawn,
+        onApply
     )
         room = selectedRoom
         reconcile(values, {
@@ -119,6 +120,9 @@ return function(root)
                 e.Variant, e.SubType, e.room = v[3], v[4], room
                 e.identifier = v[1]
                 refs[v[1]] = e
+                if onApply then
+                    onApply(e, v)
+                end
             end,
             entities = function()
                 local values = {}

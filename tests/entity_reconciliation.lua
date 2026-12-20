@@ -49,6 +49,27 @@ fixture.apply("0:1", { entity(1, 2, -1), entity(2, 2, -1) }, false, false, 2)
 fixture.apply("0:1", { entity(3, 2, -1), entity(1, 2, -1), entity(2, 2, -1) }, false, false, 2)
 assert(fixture.ref(1) and fixture.ref(2), "Borrowed refs survived a pool eviction")
 assert(fixture.ref(1).Parent == fixture.ref(-1))
+-- Applying one row may retire another cached native allocation. The next row
+-- must recreate that identity before the field adapter sees its Sprite.
+fixture.reset()
+fixture.apply("0:1", { entity(1, 2, -1), entity(2, 2, -1) })
+local retired = fixture.ref(2)
+local previousSpawned = fixture.read()[2]
+fixture.apply(
+    "0:1",
+    { entity(1, 2, -1), entity(2, 2, -1) },
+    false,
+    false,
+    nil,
+    nil,
+    function(_, value)
+        if value[1] == 1 then
+            retired.alive = false
+        end
+    end
+)
+assert(fixture.ref(2) and fixture.ref(2) ~= retired, "Retired cached entity was reused")
+assert(fixture.read()[2] == previousSpawned + 1, "Retired cached entity was not recreated")
 -- View-local refs must not retain entities when another room is installed.
 fixture.apply("0:2", { entity(4, 2, -1) })
 assert(fixture.ref(4).Parent == fixture.ref(-1))
