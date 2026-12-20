@@ -503,7 +503,7 @@ function New-Object {
         self.run_installer("Uninstall", game=self.game, interactive=True, inject=cancel)
 
     def test_picker_ignores_uninstall_key_without_install_location(self):
-        mock = r'''
+        mock = r"""
 $global:expectedGame = $GameDirectory
 $global:expectedMode = $Mode
 function Get-ItemPropertyValue {
@@ -530,7 +530,7 @@ function New-Object {
     $dialog | Add-Member ScriptMethod Dispose {}
     return $dialog
 }
-'''
+"""
         self.run_installer("Install", game=self.game, interactive=True, inject=mock)
         self.assertTrue((self.game / "winmm.dll").is_file())
 
