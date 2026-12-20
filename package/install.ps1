@@ -228,6 +228,16 @@ function FailureMessage($Failure, [string]$Code) {
     }
     return "Isaac LAN [${Code}]: $($Failure.Exception.Message)`nNext step: $($hints[$Code])"
 }
+function OptionalRegistryValue([string]$Path, [string]$Name) {
+    # Steam can leave an uninstall key behind without the requested value.
+    # Registry probing only supplies a dialog suggestion, so a missing key or
+    # value must not prevent the user from selecting isaac-ng.exe manually.
+    try {
+        return Get-ItemPropertyValue -LiteralPath $Path -Name $Name -ErrorAction Stop
+    } catch {
+        return $null
+    }
+}
 function SuggestedGameDirectory {
     $uninstallKeys = @(
         'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Steam App 250900'
@@ -236,11 +246,11 @@ function SuggestedGameDirectory {
     )
     $candidates = @($PSScriptRoot)
     foreach ($key in $uninstallKeys) {
-        $candidates += Get-ItemPropertyValue -LiteralPath $key -Name InstallLocation -ErrorAction SilentlyContinue
+        $candidates += OptionalRegistryValue $key 'InstallLocation'
     }
-    $steamRoot = Get-ItemPropertyValue -LiteralPath 'HKCU:\Software\Valve\Steam' -Name SteamPath -ErrorAction SilentlyContinue
+    $steamRoot = OptionalRegistryValue 'HKCU:\Software\Valve\Steam' 'SteamPath'
     if (!$steamRoot) {
-        $steamRoot = Get-ItemPropertyValue -LiteralPath 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' -Name InstallPath -ErrorAction SilentlyContinue
+        $steamRoot = OptionalRegistryValue 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' 'InstallPath'
     }
     if ($steamRoot -and [IO.Directory]::Exists($steamRoot)) {
         $libraries = @($steamRoot)
