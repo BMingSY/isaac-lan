@@ -357,6 +357,7 @@ inline constexpr unsigned history = 0x1d0c, inventoryOrder = 0x1d20, inventorySl
 inline constexpr unsigned movingBoxBegin = 0x1c9c, movingBoxEnd = 0x1ca0;
 inline constexpr unsigned chargeSprites = 0x6a8, pockets = 0x16c8;
 inline constexpr unsigned bagMaterials = 0x1e44, bagPreview = 0x1e4c;
+inline constexpr unsigned sumptoriumCharge = 0x1e78;
 inline constexpr unsigned poopMana = 0x1e50, poopQueue = 0x1e54;
 inline constexpr std::array<unsigned, 3> syncSprites{0x36c, 0xf48, 0xe34};
 inline constexpr unsigned type = 0x130c;

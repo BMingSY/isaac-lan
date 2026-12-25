@@ -154,9 +154,14 @@ return function(fields)
             for _, v in ipairs(values) do
                 local e = ref(v[Entity.id])
                 if e then
-                    link(e, "Parent", v[Entity.parent])
+                    -- false denotes a locally owned follower link. Zero still clears a link.
+                    if v[Entity.parent] ~= false then
+                        link(e, "Parent", v[Entity.parent])
+                    end
                     link(e, "SpawnerEntity", v[Entity.spawner])
-                    link(e, "Child", v[Entity.child])
+                    if v[Entity.child] ~= false then
+                        link(e, "Child", v[Entity.child])
+                    end
                     link(e, "Target", v[Entity.target])
                     if env.link then
                         env.link(e, v, ref)

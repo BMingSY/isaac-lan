@@ -112,7 +112,7 @@ return function(fields)
             -- Charge bars (4..10) are local UI. An offscreen authority does not render
             -- their Charging/Charged layers; copying those stale layers every frame
             -- erases the replica's own charge display after players separate rooms.
-            -- Native Render derives them from the replicated weapon charge below.
+            -- Native Render uses the replicated weapon and Sumptorium counters below.
             assert(native.actor_pose(p:GetSprite(), actor[Actor.pose]))
         end
         local function walk(p, actor, model, direction, dt, controls)

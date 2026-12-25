@@ -711,4 +711,55 @@ do
     end
     assert(decoration.removed and priceWrites == 3)
 end
+do
+    local fields = dofile(root .. "/src/bridge/sync/fields.lua")
+    local E, familiar = fields.entity, enums.EntityType.ENTITY_FAMILIAR
+    local function follower(index)
+        local f = entity(familiar, 0)
+        f.Index, f.IsFollower = index, true
+        function f:ToFamiliar()
+            return self
+        end
+        return f
+    end
+    local first, second, third = follower(1), follower(2), follower(3)
+    first.Child, second.Parent, second.Child, third.Parent = second, first, third, second
+    first.SpawnerEntity, second.Target = third, first
+    local function snapshot()
+        return codec.decode(codec.encode({
+            component.capture(first, false),
+            component.capture(second, false),
+            component.capture(third, false),
+        }))
+    end
+    local values = snapshot()
+    local a, b, c = values[1][E.id], values[2][E.id], values[3][E.id]
+    local fixture = dofile(root .. "/tests/fixtures/offline_entities.lua")(root)
+    fixture.apply("0:1", values)
+    local head, moon, jelly = fixture.ref(a), fixture.ref(b), fixture.ref(c)
+    assert(not head.Child and not moon.Parent and not moon.Child and not jelly.Parent)
+    assert(head.SpawnerEntity == jelly and moon.Target == head)
+    -- During native floor loading the two new followers register in order.
+    -- Pre-linking the tail would let the first insertion create a cycle.
+    head.Child, moon.Parent, moon.Child, jelly.Parent = moon, head, jelly, moon
+    local writes = fixture.linkWrites()
+    fixture.apply("0:1", snapshot())
+    assert(fixture.linkWrites() == writes and head.Child == moon and jelly.Parent == moon)
+    fixture.apply("0:2", {})
+    fixture.apply("0:1", snapshot())
+    assert(head.Child == moon and jelly.Parent == moon)
+    fixture.apply("0:1", {})
+    fixture.apply("0:2", snapshot())
+    assert(fixture.ref(a) ~= head)
+    assert(not fixture.ref(a).Child and not fixture.ref(b).Parent and not fixture.ref(c).Parent)
+    -- Non-list attachments still replicate, including one-way and removed links.
+    second.IsFollower = false
+    fixture.apply("0:2", snapshot())
+    assert(fixture.ref(a).Child == fixture.ref(b) and fixture.ref(b).Child == fixture.ref(c))
+    assert(fixture.ref(c).Parent == fixture.ref(b))
+    second.IsFollower, first.Child, third.Parent = true, nil, nil
+    fixture.apply("0:2", snapshot())
+    assert(not fixture.ref(a).Child and not fixture.ref(c).Parent)
+    assert(fixture.ref(b).Parent == fixture.ref(a) and fixture.ref(b).Child == fixture.ref(c))
+end
 print("PASS portable entity fields, native laser state and replica lifecycle flag ownership")
