@@ -46,11 +46,33 @@ function _IsaacLanFrame()
     return s
 end
 local expected, target, stage, second = false, nil, 0, nil
+-- While the team is split, give each player a distinguishable native familiar.
+local locustItems =
+    { [0] = CollectibleType.COLLECTIBLE_LUNCH, [1] = CollectibleType.COLLECTIBLE_SPOON_BENDER }
+local function assertLocust(slot)
+    assert(native.rooms_with_player(slot, function()
+        local owner = Isaac.GetPlayer(native.rooms_heads()[tostring(slot)])
+        local count = 0
+        for _, e in ipairs(Isaac.GetRoomEntities()) do
+            local f = e:ToFamiliar()
+            if f and f.Variant == FamiliarVariant.ABYSS_LOCUST and f:Exists() then
+                assert(
+                    f.Player and f.Player.InitSeed == owner.InitSeed,
+                    "Rewind changed locust owner"
+                )
+                assert(f.SubType == locustItems[slot], "Rewind changed locust subtype")
+                count = count + 1
+            end
+        end
+        assert(count == 1, "Expected one Abyss locust for seat " .. slot .. ", got " .. count)
+    end))
+end
 local function roster()
     local result = {}
     for i = 0, 1 do
         local p = Isaac.GetPlayer(i)
         local room = native.rooms_positions()[tostring(i)]
+        assertLocust(i)
         result[i + 1] = {
             coins = p:GetNumCoins(),
             hearts = p:GetHearts(),
@@ -80,6 +102,7 @@ local function assertRoster()
                 .. ","
                 .. p.Position.Y
         )
+        assertLocust(i - 1)
         assert(p:GetNumCoins() == v.coins, "Team coins were not rewound")
         assert(p:GetHearts() == v.hearts, "Team health was not rewound")
         assert(
@@ -142,6 +165,16 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                             end
                         end
                         Game():GetRoom():SetClear(true)
+                        local p = Isaac.GetPlayer(native.rooms_heads()[tostring(i)])
+                        Isaac.Spawn(
+                            EntityType.ENTITY_PICKUP,
+                            PickupVariant.PICKUP_COLLECTIBLE,
+                            locustItems[i],
+                            p.Position + Vector(80, 0),
+                            Vector.Zero,
+                            nil
+                        )
+                        p:UseActiveItem(CollectibleType.COLLECTIBLE_ABYSS, UseFlag.USE_NOANIM, -1)
                     end))
                 end
             end

@@ -59,6 +59,7 @@
 #include "engine/versions/common/floor_source.h"
 #include "engine/versions/common/room_routing.h"
 #include "engine/versions/common/room_roster.h"
+#include "engine/versions/common/checkpoint_familiars.h"
 #include "engine/versions/common/player_seats.h"
 #include "engine/versions/common/rooms_bindings.h"
 #include "core/room_options.h"
@@ -2959,7 +2960,8 @@ bool viewReady() {
 bool virtualized() {
     return enabled;
 }
-bool withCheckpointRoster(const std::function<void()>& capture) {
+namespace {
+bool captureCheckpoint(Room* source, const std::function<void()>& capture) {
     if (!stateReady() || runtime::replica())
         return false;
     // Store occupied rooms through the native serializer without unloading
@@ -2980,8 +2982,21 @@ bool withCheckpointRoster(const std::function<void()>& capture) {
     std::stable_sort(all.begin(), all.end(),
                      [](Address a, Address b) { return controllerOf(a) < controllerOf(b); });
     ViewRoster saved(all);
-    capture();
+    std::optional<Scope> departure;
+    if (source)
+        departure.emplace(*source, all);
+    engine::native_rooms::CheckpointFamiliars familiars(at<Address>(game(), layout.game.room), all);
+    for (const auto& [key, room] : loaded)
+        if (!room->replicaShell)
+            familiars.include(room->pointer);
+    for (const auto& [slot, parked] : dormant)
+        familiars.include(parked.room->pointer);
+    familiars.capture(skipSave, capture);
     return true;
+}
+} // namespace
+bool withCheckpointRoster(const std::function<void()>& capture) {
+    return captureCheckpoint(nullptr, capture);
 }
 bool takeFloorChange() {
     const bool value = floorChanged;
@@ -3863,10 +3878,8 @@ void finishFrame() {
         }
         if (!runtime::replica() && !restoringSavedLocations) {
             const auto locations = captureLocations();
-            withCheckpointRoster([&] {
-                Scope scope(*from, values(roster()));
-                rewind::remember(slotOf(request.player), request.door, locations);
-            });
+            captureCheckpoint(
+                from, [&] { rewind::remember(slotOf(request.player), request.door, locations); });
         }
         RoomTransfer transfer(request);
         transfer.run(compat::routes::resolveRoomCurse(
