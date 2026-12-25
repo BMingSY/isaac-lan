@@ -39,13 +39,10 @@ Extension resolve(HMODULE module, const std::filesystem::path& path) {
     std::memcpy(&bootstrap, &proc, sizeof(proc));
     return {module, bootstrap, {}};
 }
-} // namespace
-
 Extension load(const std::filesystem::path& game, std::string_view baselineVersion,
-               const void* image, std::size_t imageSize) {
+               const void* image, std::size_t imageSize, bool isolated) {
     const auto detection = engine::identifyGame(image, imageSize);
     const auto* version = detection.installed;
-    const auto isolated = labGame(game);
     const Extension unsupported{
         nullptr,
         nullptr,
@@ -99,6 +96,24 @@ Extension load(const std::filesystem::path& game, std::string_view baselineVersi
         last = {};
     }
     return last;
+}
+} // namespace
+
+Extension start(const std::filesystem::path& game, std::string_view baselineVersion,
+                const void* image, std::size_t imageSize) {
+    const bool isolated = labGame(game);
+    auto extension = load(game, baselineVersion, image, imageSize, isolated);
+    if (extension.bootstrap)
+        extension.failure.code = static_cast<startup::Code>(extension.bootstrap(nullptr));
+    // Only GAME_COMPATIBILITY is guaranteed to precede all game hooks. A lab
+    // must never reach the game entry point without its profile redirection.
+    if (!isolated && extension.failure.code == startup::Code::gameCompatibility) {
+        OutputDebugStringW(L"Isaac LAN skipped: GAME_COMPATIBILITY. Starting without Isaac LAN.\n");
+        if (extension.module)
+            FreeLibrary(extension.module);
+        return {nullptr, nullptr, {}};
+    }
+    return extension;
 }
 Extension loadInstalled(const std::filesystem::path& path) {
     return resolve(

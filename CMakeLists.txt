@@ -887,7 +887,7 @@ target_compile_definitions(isaac_lan_loader PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX
                                                     ISAAC_LAN_VERSION="${ISAAC_LAN_VERSION}")
 target_link_libraries(isaac_lan_loader PRIVATE bcrypt)
 if(BUILD_TESTING)
-    foreach(kind compatible incompatible failing missing_export)
+    foreach(kind compatible incompatible failing missing_export game_mismatch)
         add_library(isaac_lan_extension_${kind}_fixture SHARED tests/extension_fixture.cpp)
         target_include_directories(isaac_lan_extension_${kind}_fixture PRIVATE src)
         target_compile_definitions(isaac_lan_extension_${kind}_fixture PRIVATE WIN32_LEAN_AND_MEAN
@@ -902,6 +902,8 @@ if(BUILD_TESTING)
     target_compile_definitions(isaac_lan_extension_failing_fixture PRIVATE TEST_STARTUP_FAILURE=1)
     target_compile_definitions(isaac_lan_extension_missing_export_fixture
                                PRIVATE TEST_NO_BOOTSTRAP=1)
+    target_compile_definitions(isaac_lan_extension_game_mismatch_fixture
+                               PRIVATE TEST_GAME_MISMATCH=1)
     add_executable(
         isaac_lan_extension_loader_test
         tests/extension_loader_test.cpp src/app/extension_loader.cpp
@@ -922,7 +924,8 @@ if(BUILD_TESTING)
             isaac_lan_extension_loader_test $<TARGET_FILE:isaac_lan_extension_compatible_fixture>
             $<TARGET_FILE:isaac_lan_extension_incompatible_fixture>
             $<TARGET_FILE:isaac_lan_extension_failing_fixture>
-            $<TARGET_FILE:isaac_lan_extension_missing_export_fixture>)
+            $<TARGET_FILE:isaac_lan_extension_missing_export_fixture>
+            $<TARGET_FILE:isaac_lan_extension_game_mismatch_fixture>)
     set_tests_properties(app.extension-loader PROPERTIES TIMEOUT 30 LABELS "offline;native")
 endif()
 target_compile_definitions(isaac_lan_lab PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

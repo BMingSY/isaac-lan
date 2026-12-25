@@ -13,8 +13,9 @@ struct Extension {
     Bootstrap bootstrap = nullptr;
     startup::Failure failure{startup::Code::extensionLoad, {}, {}, {}};
 };
-Extension load(const std::filesystem::path& game, std::string_view baselineVersion,
-               const void* image, std::size_t imageSize);
+// Success without a module means the game should continue without Isaac LAN.
+Extension start(const std::filesystem::path& game, std::string_view baselineVersion,
+                const void* image, std::size_t imageSize);
 Extension loadInstalled(const std::filesystem::path& path);
 std::wstring failureMessage(const Extension& extension, DWORD code);
 } // namespace isaac::loader

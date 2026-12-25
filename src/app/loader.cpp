@@ -50,13 +50,12 @@ void restoreEntry() {
 DWORD WINAPI initialize(void*) {
     isaac::loader::Extension loaded;
     try {
-        loaded = isaac::loader::load(std::filesystem::path(executable).parent_path(),
-                                     ISAAC_LAN_VERSION, GetModuleHandleW(nullptr), imageSize);
+        loaded = isaac::loader::start(std::filesystem::path(executable).parent_path(),
+                                      ISAAC_LAN_VERSION, GetModuleHandleW(nullptr), imageSize);
     } catch (...) {
         loaded.failure = {isaac::startup::Code::extensionLoad, executable, {}, {}};
     }
-    const DWORD result =
-        loaded.bootstrap ? loaded.bootstrap(nullptr) : isaac::startup::value(loaded.failure.code);
+    const DWORD result = isaac::startup::value(loaded.failure.code);
     if (result) {
         const auto message = isaac::loader::failureMessage(loaded, result);
         MessageBoxW(nullptr, message.c_str(), L"Isaac LAN", MB_OK | MB_ICONERROR);
@@ -64,6 +63,8 @@ DWORD WINAPI initialize(void*) {
         return result;
     }
     restoreEntry();
+    if (!loaded.module)
+        return 0;
     // Marked lab runner waits for both initialization and entry restoration;
     // its independent pre-entry isolation gate must not race this worker.
     wchar_t eventName[128]{};
