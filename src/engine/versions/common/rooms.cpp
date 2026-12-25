@@ -2,6 +2,7 @@
 #include "engine/versions/common/room_queries.h"
 #include "engine/versions/common/actor_state.h"
 #include "engine/versions/common/room_data.h"
+#include "engine/versions/common/held_present.h"
 #include "engine/item_effects.h"
 #include "engine/lua_api.h"
 #include "engine/rooms.h"
@@ -1132,6 +1133,8 @@ std::vector<Address> followers(Address player, const Room& room, bool departingF
              owned(at<Address>(entity, layout.entity.child))) ||
             (type == compat::ids::entity::effect && layout.player.crimeGun &&
              at<Address>(player, layout.player.crimeGun) == entity) ||
+            (type == compat::ids::entity::christmasPresent && runtime::christmasChallenge() &&
+             engine::native_rooms::heldPresent(player, layout) == entity) ||
             (type == 8 && (owned(at<Address>(entity, layout.entity.parent)) ||
                            owned(at<Address>(entity, layout.entity.spawner)))) ||
             compat::items::roomFollower(
@@ -2876,8 +2879,15 @@ bool render(void* g, RoomCall original, int slot) {
         presentation::items::withScreen([&] {
             const auto outlinePlayers = runtime::showPlayerOutlines() ? connected() : 0u;
             presentation::outlines::withPlayers(outlinePlayers, [&] {
-                presentation::player_opacity::withPlayers(values(roster()), connected(), [&] {
-                    combat_feedback::withPresentation(room->pointer, [&] { original(g); });
+                const auto players = values(roster());
+                presentation::player_opacity::withPlayers(players, connected(), [&] {
+                    const auto draw = [&] {
+                        combat_feedback::withPresentation(room->pointer, [&] { original(g); });
+                    };
+                    if (runtime::replica() && runtime::christmasChallenge())
+                        engine::native_rooms::withHeldPresents(players, layout, draw);
+                    else
+                        draw();
                 });
             });
         });

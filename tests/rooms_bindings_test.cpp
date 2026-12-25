@@ -1,4 +1,5 @@
 #include "test_support.h"
+#include "engine/versions/common/held_present.h"
 #include "engine/versions/common/rooms_bindings.h"
 #include <windows.h>
 #include <array>
@@ -67,8 +68,46 @@ void patch(unsigned char* image, unsigned rva, auto function) {
                                                   reinterpret_cast<Address>(image + rva + 5));
     std::memcpy(image + rva + 1, &offset, sizeof offset);
 }
+void checkHeldPresent() {
+    using namespace isaac::engine::native_rooms;
+    const auto& layout = bindings.layout;
+#ifdef ISAAC_LAN_TEST_REPENTANCE
+    require(!layout.player.carryPhase && !heldPresent(1, layout),
+            "Original Repentance must not access Christmas poses");
+#else
+    constexpr unsigned heldOffset = 0x1414, phaseOffset = 0x1f2c;
+    alignas(Address) std::array<unsigned char, phaseOffset + sizeof(unsigned)> player{};
+    alignas(Address) std::array<unsigned char, 64> gift{};
+    const std::array players{reinterpret_cast<Address>(player.data())};
+    auto& type = *reinterpret_cast<unsigned*>(gift.data() + layout.entity.type);
+    auto& held = *reinterpret_cast<Address*>(player.data() + heldOffset);
+    auto& phase = *reinterpret_cast<unsigned*>(player.data() + phaseOffset);
+    type = isaac::compat::ids::entity::christmasPresent;
+    require(!heldPresent(players[0], layout), "Loose present followed a player");
+    held = reinterpret_cast<Address>(gift.data());
+    require(heldPresent(players[0], layout) == held, "Held present lost its owner");
+    try {
+        withHeldPresents(players, layout, [&] {
+            require(phase == 3, "Present did not use the native hand attachment");
+            withHeldPresents(players, layout,
+                             [&] { require(phase == 3, "Nested draw lost pose"); });
+            require(phase == 3, "Nested draw reset outer pose");
+            throw 1;
+        });
+    } catch (int) {
+    }
+    require(!phase, "Failed draw leaked a carry pose into simulation");
+    phase = 4;
+    withHeldPresents(players, layout, [&] { require(phase == 4, "Throw animation changed"); });
+    phase = 0;
+    type = isaac::compat::ids::entity::bomb;
+    require(!heldPresent(players[0], layout), "Held bomb mistaken for a gift");
+    withHeldPresents(players, layout, [&] { require(!phase, "Non-gift used a gift pose"); });
+#endif
+}
 } // namespace
 int main() {
+    checkHeldPresent();
     const auto& bindings = isaac::engine::native_rooms::bindings;
     constexpr unsigned imageSize = 0x700000;
     auto* image = static_cast<unsigned char*>(

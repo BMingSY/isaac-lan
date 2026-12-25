@@ -144,7 +144,7 @@ def main():
         if args.challenges:
             ids = [1001, 1002, 1003, 1004, 1005, 1006, 1007]
             if build_profile(args.build)["backend"] == "repentance_plus":
-                ids.append(1008)
+                ids.extend((1008, 1009))
             for lab in labs:
                 profile = log_path(lab).parent / "persistentgamedata1.dat"
                 profile.write_bytes(profile_fixture(profile.read_bytes()))

@@ -203,6 +203,7 @@ struct Bindings {
             unsigned controlsEnabled;
             unsigned coopGhost;
             unsigned crimeGun = 0;
+            unsigned heldEntity = 0, carryPhase = 0;
             unsigned darkEsau;
             unsigned emote;
             unsigned extraAnimationActive;

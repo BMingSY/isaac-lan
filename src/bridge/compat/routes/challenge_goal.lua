@@ -19,6 +19,15 @@ return function(deps, goal)
             boss = enums.entity.ENTITY_ISAAC,
             variant = 1,
         },
+        christmas = {
+            floor = function(level)
+                return level:GetStage() == enums.stage.STAGE5
+                    and level:GetStageType() == enums.stageType.STAGETYPE_WOTL
+            end,
+            boss = enums.entity.ENTITY_ISAAC,
+            variant = 0,
+            recipient = 99,
+        },
         mom = {
             floor = function(level)
                 return level:GetStage() == enums.stage.STAGE3_2
@@ -63,7 +72,24 @@ return function(deps, goal)
         return false
     end
     local function eligible()
-        return goalRoom() and game():GetRoom():IsClear()
+        return not goal.recipient and goalRoom() and game():GetRoom():IsClear()
+    end
+    local function delivery(npc)
+        -- The room can clear with the present still on the floor. Only after
+        -- delivery does Isaac count down below zero and finish appearing.
+        if
+            npc.Type == goal.boss
+            and npc.Variant == goal.variant
+            and npc.SubType == goal.recipient
+            and npc.StateFrame < 0
+            and npc:GetSprite():IsFinished("Appear")
+            and goalRoom()
+        then
+            -- Keep the native countdown from ending one peer independently
+            -- while the host publishes the reliable challenge completion.
+            deps.finish()
+            return true
+        end
     end
     local function reward(p)
         if
@@ -129,6 +155,7 @@ return function(deps, goal)
     end
     return {
         clearAward = clearAward,
+        preNpcUpdate = goal.recipient and delivery,
         handles = function(p)
             return p.Variant == pickup.PICKUP_TROPHY or p.Variant == pickup.PICKUP_BIGCHEST
         end,

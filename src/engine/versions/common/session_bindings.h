@@ -17,6 +17,7 @@ struct Entries {
     std::uint32_t parseSeed, constructSeeds, setSeed, startNew;
     // Original Repentance also erases this slot directly during a no-save exit.
     std::uint32_t deleteSlotFile = 0;
+    std::uint32_t addSeedEffect = 0;
 };
 struct Manager {
     unsigned scene, saveSlot, progress, saveState, continueAvailable, continueRequested;
@@ -46,7 +47,6 @@ struct Bindings {
     void (*persistProgress)(std::uintptr_t image, std::uintptr_t progress);
     unsigned completionDefinitions = 0, playerRoster = 0, playerController = 0, difficulty = 0;
     unsigned progressTryUnlock = 0, progressIncreaseCounter = 0;
-    void (*enableCrimeMode)(std::uintptr_t image, void* seeds) = nullptr;
     bool (*clearFileSelectSteamInvite)(std::uintptr_t image, std::uint64_t lobby) = nullptr;
 };
 extern const Bindings bindings;

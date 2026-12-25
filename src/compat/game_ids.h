@@ -12,6 +12,7 @@ inline constexpr unsigned pickup = 5;
 inline constexpr unsigned tear = 2;
 inline constexpr unsigned familiar = 3;
 inline constexpr unsigned needle = 881;
+inline constexpr unsigned christmasPresent = 894;
 inline constexpr unsigned bomb = 4;
 inline constexpr unsigned laser = 7;
 inline constexpr unsigned bloodPuppy = 802;
@@ -96,11 +97,13 @@ inline constexpr unsigned deleteThis = 45;
 namespace ending {
 inline constexpr unsigned epilogue = 2;
 } // namespace ending
+enum class SeedEffect { normal = 0, christmas = 54, crime = 80 };
 namespace stage {
 inline constexpr int chapterThreeSecond = 6;
 inline constexpr int greedFinal = 7;
 inline constexpr int chapterFourSecond = 8;
 inline constexpr int blueWomb = 9;
+inline constexpr int cathedralOrSheol = 10;
 inline constexpr int chestOrDarkRoom = 11;
 inline constexpr int voidFloor = 12;
 inline constexpr int home = 13;

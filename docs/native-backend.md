@@ -122,6 +122,8 @@ Lua 绘制组件按权威实体 ID 维护实际绳索记录，以 `EntityPtr` �
 
 引用赋值统一调用 `EntityPtr::Assign`，ECX 为引用槽、EDX 为目标实体，无栈参数；替换和清空维护原生观察者集合。重复值不重新登记，读取只返回本机实体索引，不暴露指针。持有炸弹容器为空时，即使快照为空也通过原生 resize（RVA `0x523c0`，thiscall 接收槽数，清栈 4 字节）初始化渲染所需槽位。所有目标类型在分配或赋值前校验；扩展不接管容器分配器或实体生命周期。原生 resize 只用于空容器的扩张，不用它收缩或销毁含引用的容器。[原版绑定](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#原生实体引用)提供自身字段与入口。
 
+[圣诞礼物](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/held_present.h)只在《忏悔＋》圣诞挑战中使用角色的抱起引用。房间迁移按 `Player+0x1414` 指向的实体识别手中礼物（类型 894），由房间系统连同持有人转移原对象。地上的礼物和树下的礼物保留在所属房间。状态同步客机复用 `actor_held_entity` 的引用，绘制时若抱起阶段为空，临时将 `Player+0x1f2c` 设为持有阶段（3），让原版读取当前动画帧的手部位置。入口校验 `Player.Render.carryPhase`（J527 RVA `0x39ba87`）。绘制返回或抛出异常时恢复原值，不执行拾取、投掷或释放操作。
+
 `actor_forgotten_form(playerSprite, desiredType)` 仅供客机在该玩家的房间作用域内恢复骸骨／灵魂形态，接受当前名单中玩家的借用 Sprite，目标类型限定为 16／17。后端检查 `Player+0x1d98` 的隐藏身体及两者互补类型，拒绝合作幽灵和无效配对；相同目标不再次切换。调用 `Player::SwapForgottenForm`（RVA `0x3db150`，`thiscall bool(Player*, bool force, bool quiet)`、`RET 8`），两个标志均为 true，以跳过输入冷却和切换演出。原生交换当前／隐藏身体状态并维护骨架引用，两份分配和所有权均留给游戏；随后同步组件分别恢复两种形态的生命。接口不接受地址、不分配或替换角色，入口受启动签名校验。
 
 角色换房时，后端从原房间的持久、普通、更新及效果列表中收集随行对象并按地址去重。附着效果由[道具转场策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/room_transitions.h)按类型、变体、子类型和归属决定；归属沿忏悔＋ `Entity.Parent`（`+0x3bc`）最多追溯八级，跟班归属使用 `Familiar.Player`（`+0x410`）。仅对泪弹读取 `EntityTear+0x430` 的标志高 64 位，位 127 标识鲁多维科可控泪弹。泪弹缺少父实体时从生成者确认归属。迁移先记录原生持久列表成员身份，再移除源列表引用并调用原生添加入口。普通添加未恢复的持久成员通过既有 `AddPersistent`（RVA `0x1c9e0`）登记，避免重复添加；该列表位于 Room 实体容器 `+0x30`，布局归入 [layout.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/layout.h)。成员身份在目的房间初始化和跟班入房回调前恢复，适用于换房、跨层聚合和离线角色停放。对象仍由游戏持有和销毁，不复制效果、不重放道具使用；没有对应持有者的效果及房间独立效果不随角色迁移。
@@ -352,7 +354,7 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 ## 楼层生成
 
-联机开局在新建的 0x5c 字节 `Seeds` 上设置房主的普通地图种子。启用犯罪模式时，[忏悔＋会话绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)在交给 `Manager::StartNewGame` 之前调用原生 `Seeds::AddSeedEffect(80)`。该入口 RVA 为 `0x2fb890`，使用 `thiscall` 并校验入口签名。游戏负责分配效果集合节点并消费按值传入的开局对象。此能力只用于本次开局，忏悔后端不提供该入口。
+联机开局在新建的 0x5c 字节 `Seeds` 上设置房主的普通地图种子。选择圣诞或犯罪模式时，[忏悔＋会话绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/session_backend.cpp)在交给 `Manager::StartNewGame` 之前调用原生 `Seeds::AddSeedEffect(int)`。入口只接受会话后端校验过的圣诞模式（54）和犯罪模式（80）。该入口 RVA 为 `0x2fb890`，使用 `thiscall` 并校验入口签名。游戏负责分配效果集合节点并消费按值传入的开局对象。此能力只用于本次开局，忏悔后端不提供该入口。
 
 [floor_generation.h](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/floor_generation.h) 接受运行层提供的同步布尔查询，仅选择原版超大层生成分支。忏悔＋的房间数量判断位于 RVA `0x34e24f`，布局判断位于 RVA `0x34ecff`；两处均为对 `Game+0x2659c` 原生挑战编号的七字节比较指令。入口与后续条件跳转受启动签名校验。
 

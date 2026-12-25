@@ -418,18 +418,23 @@ std::uint32_t parseSeed(std::string_view text) {
     using Parse = std::uint32_t(__cdecl*)(const SmallString*);
     return reinterpret_cast<Parse>(image + binding.entry.parseSeed)(&value);
 }
-bool supportsCrimeMode() {
-    return binding.enableCrimeMode != nullptr;
+bool supportsSeedEffect(compat::ids::SeedEffect effect) {
+    using enum compat::ids::SeedEffect;
+    return effect == normal ||
+           (binding.entry.addSeedEffect && (effect == crime || effect == christmas));
 }
-bool start(std::uint32_t seed, int character, unsigned difficulty, bool crimeMode) {
-    if (crimeMode && !supportsCrimeMode())
+bool start(std::uint32_t seed, int character, unsigned difficulty, compat::ids::SeedEffect effect) {
+    if (!supportsSeedEffect(effect))
         return false;
     Seeds seeds{};
     using Set = void(__attribute__((thiscall))*)(void*, std::uint32_t);
     reinterpret_cast<Method>(image + binding.entry.constructSeeds)(&seeds);
     reinterpret_cast<Set>(image + binding.entry.setSeed)(&seeds, seed);
-    if (crimeMode)
-        binding.enableCrimeMode(image, &seeds);
+    if (effect != compat::ids::SeedEffect::normal) {
+        using AddSeedEffect = void(__attribute__((thiscall))*)(void*, int);
+        reinterpret_cast<AddSeedEffect>(image + binding.entry.addSeedEffect)(
+            &seeds, static_cast<int>(effect));
+    }
     reinterpret_cast<Start>(image + binding.entry.startNew)(reinterpret_cast<void*>(manager()),
                                                             character, 0, seeds, difficulty);
     return true;

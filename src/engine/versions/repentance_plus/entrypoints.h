@@ -101,6 +101,7 @@ inline constexpr std::uint32_t gameNextVictoryLap = 0x303a00;
 inline constexpr std::uint32_t spriteIsFinished = 0xb850;
 inline constexpr std::uint32_t entityPtrAssign = 0x2c1600;
 inline constexpr std::uint32_t playerHeldEntityAssignSite = 0x3e14de;
+inline constexpr std::uint32_t playerRenderCarryPhase = 0x39ba87;
 inline constexpr std::uint32_t roomRemoveGridEntityImmediate = 0x42d4c0;
 inline constexpr std::uint32_t roomMakeDoor = 0x3fd460;
 inline constexpr std::uint32_t luaPostNewRoom = 0x475420;

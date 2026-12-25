@@ -424,6 +424,7 @@ inline constexpr unsigned sumptoriumCharge = 0x1f7c;
 inline constexpr unsigned poopMana = 0x1f54, poopQueue = 0x1f58;
 inline constexpr std::array<unsigned, 3> syncSprites{0x41c, 0xff8, 0xee4};
 inline constexpr unsigned heldEntity = 0x1414;
+inline constexpr unsigned carryPhase = 0x1f2c;
 inline constexpr std::array<unsigned, 2> poseFlags{0x139c, 0x139e};
 inline constexpr unsigned blinkTime = 0x1338, damageCooldown = 0x13c0;
 inline constexpr unsigned costumesBegin = 0x1220, costumesEnd = 0x1224, costumeLayers = 0x122c;

@@ -28,6 +28,7 @@ void halfStep(const std::function<void()>& update);
 int localViewSlot();
 bool replica();
 bool challengeActive();
+bool christmasChallenge();
 bool showPlayerOutlines();
 bool allowChallengeEvent(const char* event);
 void mapView(bool begin, int slot = -1, bool record = false);

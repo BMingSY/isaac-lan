@@ -284,7 +284,8 @@ struct Seeds {
     std::array<std::uint32_t, 23> words;
 };
 static_assert(sizeof(Seeds) == 0x5c);
-bool expectCrimeMode = false;
+using isaac::compat::ids::SeedEffect;
+unsigned expectedSeedWord = 103;
 void validateStart(int type, int challenge, const Seeds& seeds, unsigned difficulty) {
     require(type == 19 && challenge == 0 && difficulty == 3, "Start stack arguments");
     require(seeds.words[1] == 0xabcdef01 && seeds.words.back() == 122, "By-value Seeds copy");
@@ -309,7 +310,7 @@ void __attribute__((fastcall)) startNew(void* object, void*, int type, int chall
     checkReceiver(object, manager.data(), "Manager::StartNewGame receiver");
 #endif
     validateStart(type, challenge, seeds, difficulty);
-    require(seeds.words[3] == (expectCrimeMode ? 80u : 103u), "Seed effect on this launch");
+    require(seeds.words[3] == expectedSeedWord, "Seed effect on this launch");
     events.emplace_back("start-new");
 }
 void __attribute__((fastcall)) constructSeeds(Seeds* seeds, void*) {
@@ -321,7 +322,8 @@ void __attribute__((fastcall)) setSeed(Seeds* seeds, void*, std::uint32_t seed) 
 }
 #ifndef ISAAC_LAN_TEST_REPENTANCE
 void __attribute__((fastcall)) addSeedEffect(Seeds* seeds, void*, unsigned effect) {
-    require(seeds->words[1] == 0xabcdef01 && effect == 80, "Crime effect after setting map seed");
+    require(seeds->words[1] == 0xabcdef01 && effect == expectedSeedWord,
+            "Special effect after setting map seed");
     seeds->words[3] = effect;
 }
 #endif
@@ -699,20 +701,29 @@ void hooks() {
     entry<Start>(backend::entry::gameStart)(game.data(), 19, 0, seeds, 3);
 #endif
     require(events[1] == "start-hook" && events[2] == "start", "Game start callback");
-    require(session::start(0xabcdef01, 19, 3, false), "Ordinary LAN launch");
+    require(session::supportsSeedEffect(SeedEffect::normal) &&
+                session::start(0xabcdef01, 19, 3, SeedEffect::normal),
+            "Ordinary LAN launch");
     require(events.back() == "start-new", "StartNewGame path");
-#ifdef ISAAC_LAN_TEST_REPENTANCE
     const auto launches = events.size();
-    require(!session::supportsCrimeMode() && !session::start(0xabcdef01, 19, 3, true) &&
+    const auto invalid = static_cast<SeedEffect>(-1);
+    require(!session::supportsSeedEffect(invalid) && !session::start(0xabcdef01, 19, 3, invalid) &&
                 events.size() == launches,
-            "Unsupported native mode must not start an ordinary run");
+            "Unknown seed effect started a run");
+    for (auto effect : {SeedEffect::crime, SeedEffect::christmas}) {
+#ifdef ISAAC_LAN_TEST_REPENTANCE
+        require(!session::supportsSeedEffect(effect) &&
+                    !session::start(0xabcdef01, 19, 3, effect) && events.size() == launches,
+                "Unsupported seed mode must not start an ordinary run");
 #else
-    expectCrimeMode = true;
-    require(session::supportsCrimeMode() && session::start(0xabcdef01, 19, 3, true),
-            "Native crime mode retained the selected map");
-    expectCrimeMode = false;
-    require(session::start(0xabcdef01, 19, 3, false), "Next run retained an old seed effect");
+        expectedSeedWord = effect == SeedEffect::crime ? 80u : 54u;
+        require(session::supportsSeedEffect(effect) && session::start(0xabcdef01, 19, 3, effect),
+                "Native seed mode retained the selected map");
+        expectedSeedWord = 103;
+        require(session::start(0xabcdef01, 19, 3, SeedEffect::normal),
+                "Next run retained an old seed effect");
 #endif
+    }
     require(session::parseSeed("short") == 0 && parsedSeeds == 0,
             "Reject invalid seed length before native call");
     require(session::parseSeed("ABCDEFGH") == 0xabcdef01 && parsedSeeds == 1, "Seed parser ABI");

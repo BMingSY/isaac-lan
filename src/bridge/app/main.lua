@@ -8,8 +8,8 @@ local registry = _IsaacLanModules["compat/mods/registry"]
 local game
 local owner = { Name = "Isaac LAN native extension" }
 local battleHud
-local function callback(id, fn)
-    Isaac.AddCallback(owner, id, fn)
+local function callback(id, fn, ...)
+    Isaac.AddCallback(owner, id, fn, ...)
 end
 callback(ModCallbacks.MC_PRE_MOD_UNLOAD, function(_, mod)
     local handle = integration.modHandles[mod]
@@ -261,6 +261,7 @@ challenge = _IsaacLanModules["runtime/challenges"]({
         mom = goalRoute("mom"),
         heart = goalRoute("heart"),
         blue_baby = goalRoute("blue_baby"),
+        christmas = goalRoute("christmas"),
         battle_royale = battle,
     },
     effects = {
@@ -316,6 +317,9 @@ end
 function _IsaacLanMapView(begin, slot, record)
     challenge.mapView(begin, slot, record)
 end
+callback(ModCallbacks.MC_PRE_NPC_UPDATE, function(_, npc)
+    return challenge.preNpcUpdate(npc)
+end, EntityType.ENTITY_ISAAC)
 callback(ModCallbacks.MC_POST_PICKUP_INIT, function(_, pickup)
     challenge.pickup(pickup)
 end)
