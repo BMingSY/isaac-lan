@@ -1,4 +1,5 @@
 #pragma once
+#include "compat/game_ids.h"
 #include "net/protocol.h"
 #include <functional>
 #include <optional>
@@ -73,8 +74,8 @@ void hideConsole();
 std::string executeConsole(std::string_view command);
 void controls();
 std::uint32_t parseSeed(std::string_view text);
-bool supportsCrimeMode();
-bool start(std::uint32_t seed, int character, unsigned difficulty, bool crimeMode);
+bool supportsSeedEffect(compat::ids::SeedEffect effect);
+bool start(std::uint32_t seed, int character, unsigned difficulty, compat::ids::SeedEffect effect);
 void requestContinue();
 lan::Stage stage();
 void applyStage(const lan::Stage& value);

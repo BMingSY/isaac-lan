@@ -226,6 +226,8 @@ const Bindings bindings{
          .controlsEnabled = repentance_plus::layout::player::controlsEnabled,
             .coopGhost = repentance_plus::layout::player::coopGhost,
             .crimeGun = repentance_plus::layout::player::crimeGun,
+            .heldEntity = repentance_plus::layout::player::heldEntity,
+            .carryPhase = repentance_plus::layout::player::carryPhase,
             .darkEsau = repentance_plus::layout::player::darkEsau,
             .emote = repentance_plus::layout::player::emote,
             .extraAnimationActive = repentance_plus::layout::player::extraAnimationActive,

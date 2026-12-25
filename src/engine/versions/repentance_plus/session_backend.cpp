@@ -10,11 +10,6 @@ namespace isaac::engine::native_session {
 namespace {
 namespace backend = repentance_plus;
 namespace layout = backend::layout;
-void enableCrimeMode(std::uintptr_t image, void* seeds) {
-    constexpr int crimeModeEffect = 80; // V1CE BSMT in the native seed menu.
-    using AddSeedEffect = void(__attribute__((thiscall))*)(void*, int);
-    reinterpret_cast<AddSeedEffect>(image + backend::entry::addSeedEffect)(seeds, crimeModeEffect);
-}
 using Save = void(__stdcall*)(std::uint32_t);
 Save originalSave;
 void __stdcall saveHook(std::uint32_t reserved) {
@@ -127,6 +122,7 @@ constinit const Bindings bindings{
             .constructSeeds = backend::entry::runtimeNetSeedConstructor,
             .setSeed = backend::entry::runtimeNetSetSeed,
             .startNew = backend::entry::runtimeNetStartGame,
+            .addSeedEffect = backend::entry::addSeedEffect,
         },
     .managerLayout =
         {
@@ -167,7 +163,6 @@ constinit const Bindings bindings{
     .difficulty = layout::game::difficulty,
     .progressTryUnlock = backend::entry::progressTryUnlock,
     .progressIncreaseCounter = backend::entry::progressIncreaseCounter,
-    .enableCrimeMode = enableCrimeMode,
     .clearFileSelectSteamInvite = clearFileSelectSteamInvite,
 };
 } // namespace isaac::engine::native_session

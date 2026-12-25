@@ -531,6 +531,65 @@ blueBaby.collide(trophy, player)
 assert(finish == beforeBlue + 1)
 print("PASS Challenge 45 Chest/??? identity, reward restoration and trophy completion")
 
+do
+    local christmas = routeFactory(goalDeps, "christmas")
+    local info = {
+        active = 1,
+        ready = 1,
+        authority = 1,
+        challenge = 1009,
+        challengeVersion = 1,
+        runId = "christmas",
+    }
+    local rule = coordinator({
+        native = {
+            api_info = function()
+                return info
+            end,
+            net_challenges = function()
+                return { ["1009"] = { id = 1009, version = 1, route = "christmas" } }
+            end,
+        },
+        routes = { christmas = christmas },
+    })
+    local animation = "DeathTeleport"
+    local recipient = { Type = 102, Variant = 0, SubType = 99, StateFrame = 0 }
+    function recipient:GetSprite()
+        return {
+            IsFinished = function(_, name)
+                return animation == name
+            end,
+        }
+    end
+    local before = finish
+    stage, kind, enemy, enemyVariant, clear = 10, 1, 102, 0, true
+    local reward = chest()
+    rule.clearAward()
+    rule.pickup(reward)
+    assert(reward.Variant == 340 and christmas.collide(reward, player))
+    assert(christmas.collide(trophy, player) and finish == before)
+    assert(not rule.preNpcUpdate(recipient))
+    recipient.StateFrame = -1
+    assert(not rule.preNpcUpdate(recipient))
+    animation = "Appear"
+    for _, wrong in ipairs({ { 10, 0, 102, 0 }, { 11, 1, 102, 0 }, { 10, 1, 102, 1 } }) do
+        stage, kind, enemy, enemyVariant = table.unpack(wrong)
+        assert(not rule.preNpcUpdate(recipient))
+    end
+    stage, kind, enemy, enemyVariant = 10, 1, 102, 0
+    recipient.SubType = 0
+    assert(not rule.preNpcUpdate(recipient))
+    recipient.SubType, info.authority = 99, 0
+    assert(not rule.preNpcUpdate(recipient) and finish == before)
+    info.lockstep = 1
+    assert(rule.preNpcUpdate(recipient) and finish == before + 1)
+    info.authority, info.lockstep, info.runId = 1, 0, "second"
+    assert(rule.preNpcUpdate(recipient) and finish == before + 2)
+    info.challenge = 0
+    assert(not rule.preNpcUpdate(recipient) and finish == before + 2)
+end
+print("PASS Christmas gift delivery, wrong endpoints, replica and ordinary restart")
+
 local crimeMode = dofile(root .. "/src/bridge/compat/challenges/crime_mode.lua")
 assert(crimeMode({}) == nil)
 do

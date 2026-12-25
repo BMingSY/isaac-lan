@@ -115,7 +115,7 @@ SyncMode sessionMode() {
     return session->lockstep() ? SyncMode::lockstep : SyncMode::state;
 }
 bool availableOnBackend(const compat::challenges::Definition& definition) {
-    return !definition.crimeMode || backend::supportsCrimeMode();
+    return backend::supportsSeedEffect(definition.seedEffect);
 }
 bool supportedChallenge(const compat::challenges::Definition& definition) {
     return availableOnBackend(definition) && supports(definition.syncModes, sessionMode());
@@ -1878,7 +1878,7 @@ int startEngine(lua_State* L) {
     launch.requested = true;
     const auto* definition = challengeCatalog.lookup(settings.rules);
     if (!backend::start(seed, settings.characters[0], settings.difficulty,
-                        definition && definition->crimeMode)) {
+                        definition ? definition->seedEffect : compat::ids::SeedEffect::normal)) {
         fail("Unsupported challenge seed effect");
         lua.pushBoolean(L, false);
         return 1;
@@ -2349,6 +2349,11 @@ bool replica() {
 bool challengeActive() {
     return session && (session->phase() == lan::Phase::running || saves.networkRun) &&
            session->settings().rules.id != 0;
+}
+bool christmasChallenge() {
+    const auto* definition =
+        challengeActive() ? challengeCatalog.lookup(session->settings().rules) : nullptr;
+    return definition && definition->seedEffect == compat::ids::SeedEffect::christmas;
 }
 bool showPlayerOutlines() {
     const auto* definition =

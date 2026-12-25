@@ -35,6 +35,7 @@ return function(root, native, modules)
     ModCallbacks.MC_POST_FAMILIAR_RENDER = ModCallbacks.MC_POST_FAMILIAR_RENDER or 25
     ModCallbacks.MC_POST_PLAYER_RENDER = ModCallbacks.MC_POST_PLAYER_RENDER or 1100
     ModCallbacks.MC_POST_NPC_RENDER = ModCallbacks.MC_POST_NPC_RENDER or 1101
+    ModCallbacks.MC_PRE_NPC_UPDATE = ModCallbacks.MC_PRE_NPC_UPDATE or 69
     native.net_room_options = function()
         return {
             { flag = 1, key = "friendlyFire", name = "队友伤害" },

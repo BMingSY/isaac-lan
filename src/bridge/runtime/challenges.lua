@@ -195,6 +195,13 @@ return function(deps)
         view = view,
         collect = collect,
         clearAward = clearAward,
+        preNpcUpdate = function(npc)
+            local definition = authority()
+            local route = definition and routes[definition.route]
+            if route and route.preNpcUpdate then
+                return route.preNpcUpdate(npc)
+            end
+        end,
         pickup = pickup,
         collide = collide,
         level = level,

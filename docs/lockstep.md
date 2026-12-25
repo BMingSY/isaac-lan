@@ -15,7 +15,7 @@ sync_mode = lockstep
 
 两种模式都支持分房探索。房主在大厅的规则菜单里设置“自动传送”。未勾选的房型可以分别探索，勾选的房型会在有人进入后召集队友。想让大家全程同行，可以全选房型。换层和需要全队参与的终局战斗仍按路线规则集合。
 
-帧同步也支持队友伤害、清房充能共享和道具掷骰分配。客机可以查看房间规则，只有房主可以修改。房主可从难度选项进入[内置联机挑战](https://github.com/BMingSY/isaac-lan/blob/main/docs/lan-challenges.md)。「幺幺幺九」仅《忏悔＋》可用。第三方挑战需要全队安装的版本都在[注册时声明支持帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#大厅挑战)。
+帧同步也支持队友伤害、清房充能共享和道具掷骰分配。客机可以查看房间规则，只有房主可以修改。房主可从难度选项进入[内置联机挑战](https://github.com/BMingSY/isaac-lan/blob/main/docs/lan-challenges.md)。「幺幺幺九」和「圣诞快乐」仅《忏悔＋》可用。第三方挑战需要全队安装的版本都在[注册时声明支持帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/mod-api-reference.md#大厅挑战)。
 
 两种模式共用每个存档栏的联机进度。房主续玩时需要选择上次保存的模式。模式不符时，修改 `sync_mode` 并重启游戏后再建房。切换设置不会丢失进度，另开一局会替换当前栏的联机进度。没有模式标记的旧联机存档使用状态同步。详见[联机存档与续玩](https://github.com/BMingSY/isaac-lan/blob/main/docs/session-lifecycle.md#联机存档与续玩)。
 

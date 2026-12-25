@@ -1853,9 +1853,11 @@ void challengeRules() {
                 !shadows->deleteThis && shadows->hidePlayerOutlines && !luck->hidePlayerOutlines &&
                 isaac::compat::challenges::available(*shadows, {}),
             "Chasing Shadows must allow ordinary characters and end at the Lamb in the Dark Room");
+    using isaac::compat::ids::SeedEffect;
     const auto* crime = isaac::compat::challenges::find(1008);
-    require(crime && crime->name == "幺幺幺九" && crime->version == 3 && crime->crimeMode &&
-                !crime->deleteThis && !generated->crimeMode &&
+    require(crime && crime->name == "幺幺幺九" && crime->version == 3 &&
+                crime->seedEffect == SeedEffect::crime && !crime->deleteThis &&
+                generated->seedEffect == SeedEffect::normal &&
                 crime->nativeRewardChallenge(crime->goalStage) ==
                     isaac::compat::ids::challenge::deleteThis &&
                 crime->character == RunRules{}.character && crime->route == "blue_baby" &&
@@ -1864,6 +1866,20 @@ void challengeRules() {
                 crime->ending == generated->ending && crime->transient &&
                 !crime->roomOptionsLocked && isaac::compat::challenges::available(*crime, {}),
             "Crime mode must allow ordinary lobby choices and end at the Blue Baby trophy");
+    const auto* christmas = isaac::compat::challenges::find(1009);
+    require(christmas && christmas->version == 1 && christmas->name == "圣诞快乐" &&
+                christmas->seedEffect == SeedEffect::christmas && !christmas->deleteThis &&
+                christmas->character == RunRules{}.character && !christmas->roomOptionsLocked &&
+                christmas->difficulty == 0 && christmas->transient &&
+                christmas->route == "christmas" &&
+                christmas->goalStage == isaac::compat::ids::stage::cathedralOrSheol &&
+                christmas->goalStageType == isaac::compat::ids::stageType::wrathOfTheLamb &&
+                christmas->nativeRewardChallenge(christmas->goalStage - 1) ==
+                    isaac::compat::ids::challenge::deleteThis &&
+                christmas->nativeRewardChallenge(christmas->goalStage) == 0 &&
+                christmas->ending == generated->ending &&
+                isaac::compat::challenges::available(*christmas, {}),
+            "Christmas must allow ordinary lobby choices and end with delivery at the Cathedral");
     require(!isaac::compat::challenges::find(0xffff), "Unknown challenge accepted");
     std::array<std::uint8_t, 642> achievements{};
     require(!isaac::compat::challenges::available(*large, achievements),

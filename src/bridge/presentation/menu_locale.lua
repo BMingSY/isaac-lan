@@ -80,6 +80,7 @@ local english = {
     ["挑战45"] = "Challenge 45",
     ["捕风捉影"] = "Chasing Shadows",
     ["幺幺幺九"] = "11/19",
+    ["圣诞快乐"] = "Merry Christmas!",
     ["准备"] = "Ready",
     ["取消准备"] = "Unready",
     ["已准备"] = "Ready",

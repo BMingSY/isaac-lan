@@ -926,28 +926,29 @@ for _, host in ipairs({ 0, 1 }) do
     assert(selected[1] == "choose" and selected[2] == "1:0")
 end
 
--- Starting Crime Mode uses the same seed field as an ordinary lobby.
-do
+-- Native seed effects leave the ordinary lobby map seed independent.
+for id, name in pairs({ [1008] = "幺幺幺九", [1009] = "圣诞快乐" }) do
     local lobby = {
         phase = phaseValues.lobby,
         hosting = 1,
         slot = 0,
         players = 2,
-        challenge = 1008,
+        challenge = id,
         ready0 = 1,
         ready1 = 1,
         eligible0 = true,
         eligible1 = true,
     }
-    local crime =
-        { ["1008"] = { id = 1008, name = "幺幺幺九", character = 65535, difficulty = 0 } }
+    local challenges = {
+        [tostring(id)] = { id = id, name = name, character = 65535, difficulty = 0 },
+    }
     for _, seed in ipairs({ "", "YV039KQF" }) do
         local selected
         local rows = model.rows(
             { page = "lan", seed = seed, difficulty = 0 },
             lobby,
             { 0 },
-            crime,
+            challenges,
             {
                 character = tostring,
                 hide = noop,
@@ -1396,6 +1397,7 @@ _IsaacLan.net_challenges = function()
         [1006] = "挑战45",
         [1007] = "捕风捉影",
         [1008] = "幺幺幺九",
+        [1009] = "圣诞快乐",
     }) do
         result[tostring(id)] = {
             id = id,
@@ -1409,7 +1411,7 @@ _IsaacLan.net_challenges = function()
     return result
 end
 status.phase, status.hosting, status.slot, status.challenge = 2, 1, 0, 1001
-for index = 1, 8 do
+for index = 1, 9 do
     _IsaacLanMenuOpen(true)
     draw(40)
     draw(40)
@@ -1427,21 +1429,21 @@ draw(40)
 draw(40)
 draw(13)
 draw()
-assert(labels["1-6 / 8"] and labels["1006 挑战45"] and not labels["1007 捕风捉影"])
+assert(labels["1-6 / 9"] and labels["1006 挑战45"] and not labels["1007 捕风捉影"])
 assert(labelPositions["返回"].y == 214)
 local beforePage = #commands
 draw(0, true, 180, 202, true)
-assert(labels["3-8 / 8"] and labels["1008 幺幺幺九"] and not labels["1001 恶魔形态"])
+assert(labels["4-9 / 9"] and labels["1009 圣诞快乐"] and not labels["1001 恶魔形态"])
 assert(#commands == beforePage and labelPositions["返回"].y == 214)
 draw(0, true, 159, 202, true)
-assert(labels["1-6 / 8"] and #commands == beforePage)
+assert(labels["1-6 / 9"] and #commands == beforePage)
 draw(0, true, 180, 202, true)
-local last = labelPositions["1008 幺幺幺九"]
+local last = labelPositions["1009 圣诞快乐"]
 draw(0, true, last.x, last.y, true)
-assert(status.challenge == 1008 and #commands == beforePage + 1)
+assert(status.challenge == 1009 and #commands == beforePage + 1)
 draw(13)
 draw()
-assert(labels["1-6 / 8"], "Reopening challenges must reset its scroll")
+assert(labels["1-6 / 9"], "Reopening challenges must reset its scroll")
 local allChallenges = _IsaacLan.net_challenges
 _IsaacLan.net_challenges = function()
     local definitions = allChallenges()

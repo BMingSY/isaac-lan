@@ -55,6 +55,15 @@ local function verify(t)
         assert(game:GetSeeds():HasSeedEffect(SeedEffect.SEED_INVISIBLE_ENEMIES))
     elseif id == 1008 then
         assert(type(native.crime_view()) == "string")
+    elseif id == 1009 then
+        local effect = Seeds.GetSeedEffect("H0H0 H0H0")
+        assert(effect == SeedEffect.SEED_CHRISTMAS and game:GetSeeds():HasSeedEffect(effect))
+        local guest = actor(1)
+        local tear = guest:FireTear(guest.Position, Vector(9, 0), false, true, false, guest, 1)
+        assert(
+            tear:GetSprite():GetFilename():lower() == "gfx/promo/xmas/002.000_snowball tear.anm2"
+        )
+        report("guest fired snowball")
     else
         error("Unknown challenge " .. id)
     end
@@ -77,6 +86,7 @@ local goals = {
     [1006] = chest,
     [1007] = lamb,
     [1008] = chest,
+    [1009] = target(LevelStage.STAGE5, StageType.STAGETYPE_WOTL, EntityType.ENTITY_ISAAC, 0),
 }
 local function bossRoom(level, goal)
     local rooms = level:GetRooms()
@@ -100,6 +110,98 @@ local function scoped(slot, action)
     assert(native.rooms_with_player(slot, function()
         action(Isaac.GetPlayer(0))
     end, 1))
+end
+local presentType, recipientSubtype, krampusVariant = 894, 99, 1
+local treeVariant = 10
+local function visitTree(t, state)
+    local level = Game():GetLevel()
+    local start = level:GetStartingRoomIndex()
+    if t == 0 then
+        local gift = assert(Isaac.FindByType(presentType)[1], "Missing starting present")
+        state.giftSeed = gift.InitSeed
+        actor(1).Position, actor(1).Velocity = gift.Position, Vector.Zero
+    elseif t == 60 then
+        local rooms = level:GetRooms()
+        for i = 0, rooms.Size - 1 do
+            local d = rooms:Get(i)
+            if d.Data and d.Data.Type == RoomType.ROOM_DEFAULT and d.SafeGridIndex ~= start then
+                assert(native.rooms_move(1, d.SafeGridIndex, 0, -1))
+                return
+            end
+        end
+        error("No room for gift transfer")
+    elseif t == 110 then
+        scoped(1, function(player)
+            local held = native.actor_held_entity(player:GetSprite())
+            for _, gift in ipairs(Isaac.FindByType(presentType)) do
+                if gift.Index == held and gift.InitSeed == state.giftSeed and not gift.Visible then
+                    report("guest carried gift across rooms")
+                    return
+                end
+            end
+            error("Guest lost or switched the held present")
+        end)
+        assert(native.rooms_move(1, start, 0, -1))
+    elseif t == 150 then
+        local tree = assert(Isaac.FindByType(EntityType.ENTITY_GENERIC_PROP, treeVariant)[1])
+        actor(1).Position, actor(1).Velocity = tree.Position + Vector(0, -20), Vector.Zero
+    elseif t >= 210 then
+        assert(native.actor_held_entity(actor(1):GetSprite()) == -1)
+        local gift = assert(Isaac.FindByType(presentType)[1])
+        assert(gift.InitSeed == state.giftSeed and gift.Visible and gift.Parent)
+        assert(
+            gift.Parent.Type == EntityType.ENTITY_GENERIC_PROP
+                and gift.Parent.Variant == treeVariant
+        )
+        report("starting gift at tree")
+        return true
+    end
+end
+Isaac.AddCallback({ Name = "LAN Christmas test" }, ModCallbacks.MC_POST_NPC_INIT, function(_, gift)
+    if id == 1009 and Game():GetRoom():GetType() == RoomType.ROOM_BOSS then
+        -- Keep the present away from Isaac until the guest picks it up.
+        gift.Position, gift.Velocity = Vector(460, 260), Vector.Zero
+    end
+end, presentType)
+local function deliverPresent(t, player, state)
+    for _, e in ipairs(Isaac.GetRoomEntities()) do
+        local isaac = e.Type == EntityType.ENTITY_ISAAC and e.SubType == 0
+        local krampus = e.Type == EntityType.ENTITY_FALLEN and e.Variant == krampusVariant
+        if krampus then
+            state.krampus = true
+        end
+        if isaac or (krampus and e.FrameCount >= 25) then
+            e:TakeDamage(1000000, DamageFlag.DAMAGE_IGNORE_ARMOR, EntityRef(player), 0)
+        end
+    end
+    local recipient = Isaac.FindByType(EntityType.ENTITY_ISAAC, 0, recipientSubtype)[1]
+    if not recipient or not Game():GetRoom():IsClear() then
+        return
+    end
+    assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_TROPHY) == 0)
+    if recipient:ToNPC().StateFrame < 0 then
+        assert(
+            state.krampus and state.pickedUp,
+            "Christmas ended before the guest delivered the gift"
+        )
+        closing = true
+        report("delivered tick=" .. t)
+        return
+    end
+    local gift = Isaac.FindByType(presentType)[1]
+    if not gift then
+        return
+    end
+    if not state.dropped then
+        state.dropped = t
+        report("present tick=" .. t)
+    end
+    if t - state.dropped >= 100 then
+        player.Position, player.Velocity = recipient.Position + Vector(10, 0), Vector.Zero
+    elseif t - state.dropped >= 55 then
+        player.Position, player.Velocity = gift.Position, Vector.Zero
+        state.pickedUp = true
+    end
 end
 local function settle(t)
     if closing then
@@ -183,6 +285,7 @@ local function pistol(t)
 end
 local function scenario()
     local changed, entered, lastRound, lastPhase, phaseAt, eliminatedRound
+    local christmas = {}
     local disconnected = false
     return function(t)
         if not native.rooms_ready() then
@@ -244,6 +347,9 @@ local function scenario()
         if not changed and id == 1008 and not pistol(t - checked) then
             return
         end
+        if not changed and id == 1009 and not visitTree(t - checked, christmas) then
+            return
+        end
         if id == 1002 then
             local item = CollectibleType.COLLECTIBLE_SAD_ONION
             if t == checked then
@@ -296,7 +402,15 @@ local function scenario()
             report("boss room=" .. index)
             entered = t
         elseif entered and t - entered >= 110 then
-            settle(t)
+            if id == 1009 then
+                if not closing then
+                    scoped(1, function(player)
+                        deliverPresent(t, player, christmas)
+                    end)
+                end
+            else
+                settle(t)
+            end
         end
     end
 end
@@ -348,7 +462,7 @@ function _IsaacLanFrame()
     if s.phase == phases.lobby and not s.prepared and s.scene == 1 then
         assert(s.lockstep)
         if playing then
-            assert(checked and closing, "Challenge ended before trophy contact")
+            assert(checked and closing, "Challenge ended before the objective was met")
             report("returned")
             index = index + 1
             id = challengeIds[index]

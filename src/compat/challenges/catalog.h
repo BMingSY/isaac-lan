@@ -10,7 +10,8 @@
 namespace isaac::compat::challenges {
 // The core run-rules regression checks this sentinel against the lobby contract.
 inline constexpr std::uint16_t unrestrictedCharacter = 65535;
-inline constexpr std::string_view blueBabyRoute = "blue_baby", lambRoute = "lamb";
+inline constexpr std::string_view blueBabyRoute = "blue_baby", lambRoute = "lamb",
+                                  christmasRoute = "christmas";
 struct Definition {
     std::uint16_t id, version, character;
     std::uint8_t difficulty;
@@ -25,7 +26,7 @@ struct Definition {
     bool largeFloor = false;
     bool nextPlayerShooting = false;
     bool deleteThis = false;
-    bool crimeMode = false;
+    ids::SeedEffect seedEffect = ids::SeedEffect::normal;
     unsigned rewardChallenge = 0;
     bool hidePlayerOutlines = false;
 
@@ -34,9 +35,11 @@ struct Definition {
     SyncModes syncModes = SyncModes::both;
 
     unsigned nativeRewardChallenge(int stage) const {
-        // I RULE! continues past the Lamb to Mega Satan. The Dark Room needs
-        // its ordinary Lamb chest for the LAN trophy.
-        return route == lambRoute && stage >= goalStage ? 0 : rewardChallenge;
+        // Borrow the route only up to the target floor. I RULE! continues
+        // past the Lamb, and DELETE THIS would send Christmas to the Chest.
+        return (route == lambRoute || route == christmasRoute) && stage >= goalStage
+                   ? 0
+                   : rewardChallenge;
     }
 };
 inline constexpr std::array definitions{
@@ -164,7 +167,23 @@ inline constexpr std::array definitions{
         .goalStageType = ids::stageType::wrathOfTheLamb,
         .nextBag = false,
         .requiredAchievements = {},
-        .crimeMode = true,
+        .seedEffect = ids::SeedEffect::crime,
+        .rewardChallenge = ids::challenge::deleteThis,
+    },
+    Definition{
+        .id = 1009,
+        .version = 1,
+        .character = unrestrictedCharacter,
+        .difficulty = 0,
+        .transient = true,
+        .name = "圣诞快乐",
+        .route = christmasRoute,
+        .ending = ids::ending::epilogue,
+        .goalStage = ids::stage::cathedralOrSheol,
+        .goalStageType = ids::stageType::wrathOfTheLamb,
+        .nextBag = false,
+        .requiredAchievements = {},
+        .seedEffect = ids::SeedEffect::christmas,
         .rewardChallenge = ids::challenge::deleteThis,
     },
 };
