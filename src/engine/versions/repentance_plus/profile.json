@@ -1,26 +1,26 @@
 {
     "format": 1,
     "backend": "repentance_plus",
-    "game_build": "1.9.7.20.J514",
+    "game_build": "1.9.7.22.J527",
     "game_name": "Repentance+",
     "documents_directory": "Binding of Isaac Repentance+",
     "lua_module": "Lua5.3.3r.dll",
-    "version_rva": 7994180,
-    "minimum_image_size": 9186308,
+    "version_rva": 8028644,
+    "minimum_image_size": 9223668,
     "sections": [
         {
             "start": 4096,
-            "size": 7573524,
+            "size": 7607668,
             "flags": 1610612736
         },
         {
-            "start": 7581696,
-            "size": 936736,
+            "start": 7614464,
+            "size": 939824,
             "flags": 1073741824
         },
         {
-            "start": 8519680,
-            "size": 666628,
+            "start": 8556544,
+            "size": 667124,
             "flags": 3221225472
         }
     ],

@@ -27,9 +27,9 @@ constexpr unsigned usesOffset = 0x1cc8, floorUsesOffset = 0x1ccc;
 constexpr bool originalRepentance = true;
 #else
 namespace native = isaac::engine::repentance_plus;
-constexpr unsigned bufferOffset = 0x26e8c, bufferStride = 0x20788;
-constexpr unsigned selectedBuffer = 0x67d9c, transitionOffset = 0x1b83c;
-constexpr unsigned doorOffset = 0x1ff54, tickOffset = 0x1ff58, countersOffset = 0x1ff5c;
+constexpr unsigned bufferOffset = 0x26fe0, bufferStride = 0x20790;
+constexpr unsigned selectedBuffer = 0x67f00, transitionOffset = 0x1b83c;
+constexpr unsigned doorOffset = 0x1ff5c, tickOffset = 0x1ff60, countersOffset = 0x1ff64;
 constexpr unsigned counterCount = 523, controllerOffset = 0x161c, playersOffset = 0x1baa8;
 constexpr unsigned usesOffset = 0x1da8, floorUsesOffset = 0x1dac;
 constexpr bool originalRepentance = false;
@@ -39,7 +39,7 @@ using Location = isaac::rooms::SavedLocation;
 static_assert(sizeof(Address) == 4);
 constexpr unsigned imageSize = privateGameImageBytes;
 constexpr unsigned wireCounterCount = 523;
-constexpr unsigned tailCounterOffset = 0x265d0, tailFlagOffset = 0x67e34;
+constexpr unsigned tailCounterOffset = 0x265d8, tailFlagOffset = 0x67f98;
 template <class T> T& field(void* memory, unsigned offset = 0) {
     return *reinterpret_cast<T*>(static_cast<std::uint8_t*>(memory) + offset);
 }

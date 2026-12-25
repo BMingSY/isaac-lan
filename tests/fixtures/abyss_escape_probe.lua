@@ -7,28 +7,37 @@ return function(native, actor, report)
         [1] = { CollectibleType.COLLECTIBLE_SAD_ONION, CollectibleType.COLLECTIBLE_SPOON_BENDER },
     }
     local function signature(slot)
-        local result = {}
+        local result, bumbo, damocles = {}, 0, 0
         actor(slot, function(p)
             for _, e in ipairs(Isaac.GetRoomEntities()) do
                 local f = e:ToFamiliar()
-                if
-                    f
-                    and f.Variant == FamiliarVariant.ABYSS_LOCUST
-                    and f:Exists()
-                    and f.Player
-                    and f.Player.InitSeed == p.InitSeed
-                then
-                    result[#result + 1] = f.SubType
+                if f and f:Exists() and f.Player and f.Player.InitSeed == p.InitSeed then
+                    if f.Variant == FamiliarVariant.ABYSS_LOCUST then
+                        result[#result + 1] = f.SubType
+                    elseif f.Variant == FamiliarVariant.BUMBO then
+                        bumbo = bumbo + 1
+                    elseif f.Variant == FamiliarVariant.DAMOCLES then
+                        damocles = damocles + 1
+                    end
                 end
             end
         end)
         table.sort(result)
-        return table.concat(result, ",")
+        return table.concat(result, ","), bumbo, damocles
     end
     local function check(slot, label)
         local wanted = { table.unpack(expected[slot]) }
         table.sort(wanted)
-        local actual = signature(slot)
+        local actual, bumbo, damocles = signature(slot)
+        assert(
+            bumbo == 1 and damocles == 1,
+            ("Familiar ownership changed %s slot=%d Bumbo=%d Damocles=%d"):format(
+                label,
+                slot,
+                bumbo,
+                damocles
+            )
+        )
         assert(
             actual == table.concat(wanted, ","),
             "Abyss locust ownership/subtypes changed "
@@ -55,6 +64,8 @@ return function(native, actor, report)
                     )
                     p:UseActiveItem(CollectibleType.COLLECTIBLE_ABYSS, UseFlag.USE_NOANIM, -1)
                 end
+                p:AddCollectible(CollectibleType.COLLECTIBLE_BUMBO)
+                p:AddCollectible(CollectibleType.COLLECTIBLE_DAMOCLES_PASSIVE)
             end)
         end
         prepared = true

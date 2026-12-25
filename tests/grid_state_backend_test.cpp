@@ -10,10 +10,10 @@ constexpr unsigned extraSprite = 0x164, removeEntry = 0x3d9b00, makeEntry = 0x3a
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
 constexpr unsigned gameGlobal = isaac::engine::repentance_plus::globals::game, gameRoom = 0x18300;
-constexpr unsigned railOffset = 0x7484, extraSprite = 0x27c;
+constexpr unsigned railOffset = 0x7488, extraSprite = 0x27c;
 constexpr unsigned removeEntry =
     isaac::engine::repentance_plus::entry::roomRemoveGridEntityImmediate;
-constexpr unsigned makeEntry = 0x3f6df0;
+constexpr unsigned makeEntry = 0x3fd460;
 #endif
 struct lua_State {
     int top = 0;

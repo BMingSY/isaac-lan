@@ -1,5 +1,6 @@
 #include "engine/versions/repentance/entrypoints.h"
 #include "engine/versions/repentance/layout.h"
+#include "engine/versions/repentance/save_capture.h"
 #include "engine/versions/repentance/menu_state.h"
 #include "engine/versions/common/session_bindings.h"
 #include "engine/versions/common/branch_frame.h"
@@ -8,6 +9,11 @@ namespace isaac::engine::native_session {
 namespace {
 namespace backend = repentance;
 namespace layout = backend::layout;
+using Save = void(__cdecl*)();
+Save originalSave;
+void __cdecl saveHook() {
+    dispatchSave(originalSave);
+}
 void* originalRecordCompletion;
 void persistProgress(std::uintptr_t image, std::uintptr_t progress) {
     using Flush = void(__attribute__((thiscall))*)(void*, bool);
@@ -35,7 +41,8 @@ __attribute__((naked)) void isaac_lan_repentance_completion() {
 }
 }
 bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby) {
-    return hooks.add(image + backend::entry::recordCompletionBoundary,
+    return hooks.add(image + backend::entry::managerSave, saveHook, originalSave) &&
+           hooks.add(image + backend::entry::recordCompletionBoundary,
                      isaac_lan_repentance_completion, originalRecordCompletion);
 }
 constinit const Bindings bindings{
@@ -46,7 +53,6 @@ constinit const Bindings bindings{
     .seedRandom = backend::entry::seedRandom,
     .entry =
         {
-            .save = backend::entry::managerSave,
             .deleteSave = backend::entry::managerDeleteSave,
             .saveRerun = backend::entry::managerSaveRerun,
             .executeMenu = backend::entry::managerExecuteMenu,
@@ -58,7 +64,7 @@ constinit const Bindings bindings{
             .consoleCommand = backend::entry::consoleRunCommand,
             .consolePrint = backend::entry::consolePrint,
             .controls = backend::entry::gameControls,
-            .capture = backend::entry::runtimeNetCapture,
+            .capture = backend::captureGameState,
             .clear = backend::entry::runtimeNetClear,
             .resetPause = backend::entry::runtimeNetExecuteStart,
             .stringAssign = backend::entry::frontendAssign,

@@ -112,8 +112,8 @@ void checkPaperDrawing(Address image, Address menus) {
             "Incomplete menu art did not use one unmodified native draw");
 }
 #else
-constexpr unsigned managerGlobal = 0x89b194, menusGlobal = 0x89b9a4;
-constexpr unsigned pageOffset = 0x40, blockedOffset = 0xd, managerBlock = 0x4d444;
+constexpr unsigned managerGlobal = 0x8a41dc, menusGlobal = 0x8a49e8;
+constexpr unsigned pageOffset = 0x40, blockedOffset = 0xd, managerBlock = 0x4d44c;
 
 #endif
 } // namespace

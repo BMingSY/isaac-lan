@@ -16,7 +16,7 @@ constexpr unsigned hudOffset = 0x3da4c, hudVisibleOffset = 0xc3eb6, hudStride = 
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
 constexpr unsigned transitionOffset = 0x1b83c, playersOffset = 0x1baa8, managerOffset = 0x1baa8;
-constexpr unsigned roomIndexOffset = 0x18304, dimensionOffset = 0x1830c, pauseOffset = 0x23a7c;
+constexpr unsigned roomIndexOffset = 0x18304, dimensionOffset = 0x1830c, pauseOffset = 0x23a80;
 constexpr unsigned firstBossOffset = 0x1bb0, secondBossOffset = 0x1bb4;
 constexpr unsigned controllerOffset = 0x161c, controlsOffset = 0x410, markerOffset = 0x238;
 constexpr unsigned hudOffset = 0x1da04, hudVisibleOffset = 0x54cc, hudStride = 0x6dc;
@@ -483,7 +483,7 @@ int main() {
         audience = 2;
         field<int>(game.data(), roomIndexOffset) = 20;
         start();
-        field<int>(game.data(), 0x26628) = 2;
+        field<int>(game.data(), 0x26630) = 2;
         presentation::observeIntro(1, 1, false);
         require(!restores, "Repentance+ control restoration bypassed its native guard");
 #endif

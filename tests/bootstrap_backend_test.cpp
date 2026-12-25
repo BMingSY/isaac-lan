@@ -8,7 +8,7 @@ constexpr unsigned positionOffset = 0x294, previousOffset = 0x29c, interpolatedO
 #else
 #include "engine/versions/repentance_plus/room_probe.cpp"
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned roomOffset = 0x18300, playersOffset = 0x1baa8, frameOffset = 0x26508;
+constexpr unsigned roomOffset = 0x18300, playersOffset = 0x1baa8, frameOffset = 0x2650c;
 constexpr unsigned positionOffset = 0x33c, previousOffset = 0x344, interpolatedOffset = 0x175;
 #endif
 #include <map>

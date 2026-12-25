@@ -20,9 +20,9 @@ namespace backend = isaac::engine::repentance_plus;
 constexpr unsigned overlayOffset = 0x1c034, overlayBytes = 0x12b8, configs = 48;
 constexpr unsigned megaOffset = 0x11a4, delayOffset = 0x119c, sceneOffset = 0x1d2ec;
 constexpr unsigned playersOffset = 0x1baa8, controllerOffset = 0x161c, controlsOffset = 0x410;
-constexpr unsigned hudOffset = 0x1da04, pauseOffset = 0x23a7c, nightmareOffset = 0x21770;
-constexpr unsigned tableOffset = 0x4abf0, pixelsOffset = 0x26e80, dizzyOffset = 0x67e28;
-constexpr unsigned bloomOffset = 0x26538;
+constexpr unsigned hudOffset = 0x1da04, pauseOffset = 0x23a80, nightmareOffset = 0x21778;
+constexpr unsigned tableOffset = 0x4abf8, pixelsOffset = 0x26fd4, dizzyOffset = 0x67f8c;
+constexpr unsigned bloomOffset = 0x2653c;
 #endif
 struct lua_State {
     int top = 1;

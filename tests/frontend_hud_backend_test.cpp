@@ -15,13 +15,13 @@ constexpr std::array<unsigned, 11> entries{0x508370, 0x508400, 0x508000, 0x507c9
                                            0x4f9780, 0x5027e0, 0x502a20, 0x504610,
                                            0x4fb8d0, 0x4fc950, 0x4fe610};
 #else
-constexpr unsigned gameGlobal = 0x89a5f8, playersOffset = 0x1baa8, historyOffset = 0x5c54;
+constexpr unsigned gameGlobal = 0x8a3638, playersOffset = 0x1baa8, historyOffset = 0x5c54;
 constexpr unsigned controllerOffset = 0x161c, indexOffset = 0x1620, twinOffset = 0x1e68,
                    kindOffset = 0x13c4, parentOffset = 0x3bc, activeOffset = 0x172;
 constexpr unsigned partSize = 0x6dc, refreshOffset = 0x6ac;
-constexpr std::array<unsigned, 11> entries{0x454a20, 0x454ac0, 0x444510, 0x4441a0,
-                                           0x44aa10, 0x5ba0f0, 0x5ba290, 0x5bb510,
-                                           0x44c9e0, 0x44de60, 0x44fa90};
+constexpr std::array<unsigned, 11> entries{0x45b380, 0x45b420, 0x44a9d0, 0x44a660,
+                                           0x451090, 0x5c1cc0, 0x5c1e60, 0x5c30e0,
+                                           0x4531e0, 0x4547b0, 0x4563e0};
 #endif
 namespace {
 namespace view = isaac::engine::native_frontend_hud;

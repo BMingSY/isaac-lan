@@ -3,6 +3,7 @@
 #include "engine/versions/common/save_file_names.h"
 #include "engine/versions/repentance_plus/entrypoints.h"
 #include "engine/versions/repentance_plus/layout.h"
+#include "engine/versions/repentance_plus/save_capture.h"
 
 namespace isaac::save {
 namespace {
@@ -17,7 +18,7 @@ std::uintptr_t& streamField(std::uintptr_t gameState) {
 }
 } // namespace
 bool supportsFormat(std::span<const std::uint8_t> bytes) {
-    return stream::supportsFormat(bytes, {.oldest = 155, .newest = 170});
+    return stream::supportsFormat(bytes, {.oldest = 155, .newest = 171});
 }
 std::vector<std::uint8_t> encode(std::uintptr_t image) {
     return encodeAt(image, state(image));
@@ -45,10 +46,7 @@ bool decodeAt(std::uintptr_t image, std::uintptr_t gameState, std::span<const st
         });
 }
 std::vector<std::uint8_t> capture(std::uintptr_t image) {
-    using Capture = void(__attribute__((thiscall))*)(void*, void*);
-    const auto game = *reinterpret_cast<void**>(image + backend::globals::game);
-    reinterpret_cast<Capture>(image + backend::entry::runtimeNetCapture)(
-        game, reinterpret_cast<void*>(state(image)));
+    backend::captureGameState(image);
     return encode(image);
 }
 } // namespace isaac::save

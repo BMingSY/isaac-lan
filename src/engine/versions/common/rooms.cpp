@@ -2501,7 +2501,7 @@ int actorLazarusUnpair(lua_State* L) {
         at<Address>(twin, layout.player.twin) == owner && controllerOf(twin) == controllerOf(owner);
     if (valid) {
         // Birthright disappears into the ghost inventory. Native Update then
-        // demotes the listed twin to an owned, inactive backup (Repentance+ 0x382f0e),
+        // demotes the listed twin to an owned, inactive backup,
         // which ghost conversion/revival traverses and actorForm can relist.
         Scope scope(*room, all);
         using Unlist = void(__attribute__((thiscall))*)(void*, void*);
@@ -3415,7 +3415,7 @@ struct RoomTransfer {
                 // Replicas enter from a resolved room view, without
                 // Game::EnterDeathCertificate. Its five scalar origin
                 // fields are nevertheless consumed by ChangeRoom on
-                // return (Repentance+ 0x33fd70); preserve the native context.
+                // return. Preserve the native context.
                 at<int>(game(), layout.game.deathCertificateRoom) = from->key.index;
                 at<unsigned char>(game(), layout.game.deathCertificateDimension) =
                     from->key.dimension;

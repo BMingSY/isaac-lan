@@ -26,7 +26,7 @@ namespace backend = isaac::engine::repentance_plus;
 constexpr unsigned spriteOffset = 0x48, seedOffset = 0x3ec, activeOffset = 0x172;
 constexpr unsigned controllerOffset = 0x161c, activeItemOffset = 0x1580, activeStride = 0x20;
 constexpr unsigned playersOffset = 0x1baa8, beamOffset = 0x1458, durationOffset = 0x18f4;
-constexpr unsigned chargeOffset = 0x524, dataOffset = 0x59c, stringTableOffset = 0x4abf0;
+constexpr unsigned chargeOffset = 0x524, dataOffset = 0x59c, stringTableOffset = 0x4abf8;
 constexpr unsigned poolOffset = 0x530;
 constexpr int forwardedPool = 10;
 #endif

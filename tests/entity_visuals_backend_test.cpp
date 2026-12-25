@@ -12,8 +12,8 @@ constexpr unsigned prepareEntry = 0x13c430, renderEntry = 0x26810;
 #else
 constexpr unsigned spriteOffset = 0x48, extraOffset = 0xee0, layerStride = 0xa0;
 constexpr unsigned familiarWeaponOffset = 0xdc4;
-constexpr unsigned bodyVtable = 0x788c2c, tetherVtable = 0x782034;
-constexpr unsigned prepareEntry = 0x155e70, renderEntry = 0x39470;
+constexpr unsigned bodyVtable = 0x79116c, tetherVtable = 0x78a628;
+constexpr unsigned prepareEntry = 0x158900, renderEntry = 0x3b860;
 #endif
 struct lua_State {
     int top = 1;

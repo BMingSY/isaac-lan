@@ -60,8 +60,8 @@ constexpr unsigned frameOffset = 0x4a264, xOffset = 0x294, yOffset = 0x298;
 constexpr int keyboardDevice = 0, restartAction = 16, resumeSelection = 1;
 #else
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned rosterOffset = 0x1baa8, controllerOffset = 0x161c, pauseOffset = 0x23a7c;
-constexpr unsigned frameOffset = 0x4ae8c, xOffset = 0x33c, yOffset = 0x340;
+constexpr unsigned rosterOffset = 0x1baa8, controllerOffset = 0x161c, pauseOffset = 0x23a80;
+constexpr unsigned frameOffset = 0x4ae94, xOffset = 0x33c, yOffset = 0x340;
 constexpr int keyboardDevice = -2, restartAction = 18, resumeSelection = 0;
 #endif
 using Address = std::uintptr_t;

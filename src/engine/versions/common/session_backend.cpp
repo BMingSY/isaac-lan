@@ -31,7 +31,7 @@ std::uintptr_t game() {
 }
 using Plain = void(__cdecl*)();
 using Method = void(__attribute__((thiscall)) *)(void*);
-Plain originalSave, originalDelete, originalRerun, originalControls;
+Plain originalDelete, originalRerun, originalControls;
 Method originalSlotDelete;
 Method originalSerialize, originalExecuteStart, originalUpdate, originalConsoleUpdate, originalMenu;
 struct Seeds {
@@ -114,9 +114,6 @@ void __attribute__((fastcall)) consolePrintHook(void* object, void*, const void*
     originalConsolePrint(object, text, color, fade);
 }
 
-void __cdecl saveHook() {
-    callbacks.save(originalSave);
-}
 void __cdecl deleteHook() {
     if (callbacks.protectsSoloSave())
         suppressDelete();
@@ -191,7 +188,6 @@ bool installHooks(std::uintptr_t base, const Callbacks& handlers) {
     native_session::SessionHooks hooks;
     return installFloorGeneration(base, handlers.largeFloor) &&
            installGeneratedChallenge(base, handlers.deleteThis, handlers.rewardChallenge) &&
-           hooks.add(base + binding.entry.save, saveHook, originalSave) &&
            hooks.add(base + binding.entry.deleteSave, deleteHook, originalDelete) &&
            (!binding.entry.deleteSlotFile ||
             hooks.add(base + binding.entry.deleteSlotFile, deleteSlotHook, originalSlotDelete)) &&
@@ -275,10 +271,7 @@ unsigned saveSlot() {
     return at<unsigned>(manager(), binding.managerLayout.saveSlot);
 }
 void captureSave() {
-    using Capture = void(__attribute__((thiscall))*)(void*, void*);
-    reinterpret_cast<Capture>(image + binding.entry.capture)(
-        reinterpret_cast<void*>(game()),
-        reinterpret_cast<void*>(manager() + binding.managerLayout.saveState));
+    binding.entry.capture(image);
 }
 void suppressDelete() {
     at<bool>(manager(), binding.managerLayout.deleteSaveRequested) = false;
@@ -464,6 +457,9 @@ void applyStage(const lan::Stage& value) {
 } // namespace isaac::engine::session
 
 namespace isaac::engine::native_session {
+void dispatchSave(const session::Call& original) {
+    session::callbacks.save(original);
+}
 void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept {
     try {
         session::recordCompletion(event, character, rosterIndex);

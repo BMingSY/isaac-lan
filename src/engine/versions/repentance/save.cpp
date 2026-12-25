@@ -3,6 +3,7 @@
 #include "engine/versions/common/save_file_names.h"
 #include "engine/versions/repentance/entrypoints.h"
 #include "engine/versions/repentance/layout.h"
+#include "engine/versions/repentance/save_capture.h"
 
 namespace isaac::save {
 namespace {
@@ -63,10 +64,7 @@ bool decodeAt(std::uintptr_t image, std::uintptr_t gameState, std::span<const st
         });
 }
 std::vector<std::uint8_t> capture(std::uintptr_t image) {
-    using Capture = void(__attribute__((thiscall))*)(void*, void*);
-    const auto game = *reinterpret_cast<void**>(image + backend::globals::game);
-    reinterpret_cast<Capture>(image + backend::entry::runtimeNetCapture)(
-        game, reinterpret_cast<void*>(state(image)));
+    backend::captureGameState(image);
     return encode(image);
 }
 } // namespace isaac::save

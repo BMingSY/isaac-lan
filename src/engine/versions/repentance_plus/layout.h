@@ -28,29 +28,29 @@ inline constexpr int keyboardId = -2, firstGamepadId = 0;
 inline constexpr unsigned id = 12;
 } // namespace inputDevice
 namespace manager {
-inline constexpr unsigned cinematicId = 0x21764;
-inline constexpr unsigned menuTransition = 0x4b560;
+inline constexpr unsigned cinematicId = 0x2176c;
+inline constexpr unsigned menuTransition = 0x4b568;
 
-inline constexpr unsigned renderFrame = 0x4ae8c, buttonPrompts = 0x4ac20;
-inline constexpr unsigned characterConfigs = 0x2a948;
+inline constexpr unsigned renderFrame = 0x4ae94, buttonPrompts = 0x4ac28;
+inline constexpr unsigned characterConfigs = 0x2a950;
 inline constexpr unsigned scene = 0x8;
-inline constexpr unsigned nightmare = 0x21770, dreamHome = 0x21d58;
+inline constexpr unsigned nightmare = 0x21778, dreamHome = 0x21d60;
 inline constexpr unsigned saveSlot = 0x10;
 inline constexpr unsigned progress = 0x14;
 inline constexpr unsigned saveState = 0xfcc;
-inline constexpr unsigned continueAvailable = 0x20f1c;
-inline constexpr unsigned cinematicActive = 0x21760;
-inline constexpr unsigned music = 0x2a104;
-inline constexpr unsigned options = 0x2a60c;
-inline constexpr unsigned stringTable = 0x4abf0;
-inline constexpr unsigned continueRequested = 0x4b401;
-inline constexpr unsigned deleteSaveRequested = 0x4b554;
-inline constexpr unsigned menuRequested = 0x4b558;
-inline constexpr unsigned requestedMenu = 0x4b55c;
-inline constexpr unsigned chat = 0x4c9a0;
-inline constexpr unsigned chatFont = 0x4b144;
-inline constexpr unsigned pendingEmote = 0x4d04c;
-inline constexpr unsigned menuInputBlock = 0x4d444;
+inline constexpr unsigned continueAvailable = 0x20f24;
+inline constexpr unsigned cinematicActive = 0x21768;
+inline constexpr unsigned music = 0x2a10c;
+inline constexpr unsigned options = 0x2a614;
+inline constexpr unsigned stringTable = 0x4abf8;
+inline constexpr unsigned continueRequested = 0x4b409;
+inline constexpr unsigned deleteSaveRequested = 0x4b55c;
+inline constexpr unsigned menuRequested = 0x4b560;
+inline constexpr unsigned requestedMenu = 0x4b564;
+inline constexpr unsigned chat = 0x4c9a8;
+inline constexpr unsigned chatFont = 0x4b14c;
+inline constexpr unsigned pendingEmote = 0x4d054;
+inline constexpr unsigned menuInputBlock = 0x4d44c;
 } // namespace manager
 namespace options {
 inline constexpr unsigned musicVolume = 0x18;
@@ -86,47 +86,47 @@ inline constexpr std::ptrdiff_t opacity = -0x1a0;
 inline constexpr std::ptrdiff_t shadowOpacity = -0x124;
 } // namespace laserRenderFrame
 namespace game {
-inline constexpr unsigned crime = 0x26644;
-inline constexpr unsigned ambushPending = 0x265e4;
+inline constexpr unsigned crime = 0x269f0;
+inline constexpr unsigned ambushPending = 0x265ec;
 inline constexpr unsigned certificateLeaveDoor = 0x188fc;
 inline constexpr unsigned certificatePreviousDimension = 0x1890c;
 inline constexpr unsigned certificatePreviousRoom = 0x18908;
-inline constexpr unsigned flashTimer = 0x26548;
-inline constexpr unsigned currentColor = 0x67da8;
-inline constexpr unsigned difficulty = 0x26e68;
-inline constexpr unsigned graphicsRefresh = 0x26544;
+inline constexpr unsigned flashTimer = 0x2654c;
+inline constexpr unsigned currentColor = 0x67f0c;
+inline constexpr unsigned difficulty = 0x269e4;
+inline constexpr unsigned graphicsRefresh = 0x26548;
 inline constexpr unsigned itemPool = 0x1a740;
 inline constexpr unsigned lastBossRoomListIndex = 0x18314;
-inline constexpr unsigned lerpColor = 0x67dd8;
+inline constexpr unsigned lerpColor = 0x67f3c;
 inline constexpr unsigned levelFlags = 0x1839c;
-inline constexpr unsigned sceneSnapshot = 0x26550;
-inline constexpr unsigned shouldLerpColor = 0x67da4;
+inline constexpr unsigned sceneSnapshot = 0x26554;
+inline constexpr unsigned shouldLerpColor = 0x67f08;
 inline constexpr unsigned specialRoomOrigin = 0x18328;
 inline constexpr unsigned startingRoom = 0x182d0;
-inline constexpr unsigned targetColor = 0x67dc0;
+inline constexpr unsigned targetColor = 0x67f24;
 
 inline constexpr unsigned descriptors = 0x14, mapOffsets = 0x17adc, roomCount = 0x182cc;
-inline constexpr std::array<unsigned, 2> mapCaches{0x25ef4, 0x26054};
+inline constexpr std::array<unsigned, 2> mapCaches{0x25ef8, 0x26058};
 inline constexpr unsigned mapState = 0x22ed4, mapTimer = 0x22edc;
 inline constexpr unsigned itemOverlay = 0x1c034, bossOverlay = 0x1d2ec;
-inline constexpr unsigned hud = 0x1da04, introPlayer = 0x1bb74, controlRestoreGuard = 0x26628;
-inline constexpr unsigned victoryPrompt = 0x26c18;
-inline constexpr unsigned rewindBuffers = 0x26e8c, selectedRewindBuffer = 0x67d9c;
+inline constexpr unsigned hud = 0x1da04, introPlayer = 0x1bb74, controlRestoreGuard = 0x26630;
+inline constexpr unsigned victoryPrompt = 0x26794;
+inline constexpr unsigned rewindBuffers = 0x26fe0, selectedRewindBuffer = 0x67f00;
 inline constexpr unsigned roomTransition = 0x1b83c;
-inline constexpr unsigned transitionTailCounter = 0x265d0, transitionTailFlag = 0x67e34;
-inline constexpr unsigned challenge = 0x26594;
+inline constexpr unsigned transitionTailCounter = 0x265d8, transitionTailFlag = 0x67f98;
+inline constexpr unsigned challenge = 0x2659c;
 inline constexpr unsigned deathCertificateRoom = 0x18900, deathCertificateDimension = 0x18904;
-inline constexpr unsigned deathCertificateReturnTimer = 0x6945c;
-inline constexpr unsigned bloomTime = 0x26538;
-inline constexpr unsigned bloomDuration = 0x2653c;
-inline constexpr unsigned bloomIntensity = 0x26540;
-inline constexpr unsigned pixelation = 0x26e80;
-inline constexpr unsigned pixelationDuration = 0x26e84;
-inline constexpr unsigned dizzyIntensity = 0x67e28;
-inline constexpr unsigned dizzyTarget = 0x67e2c;
-inline constexpr unsigned dizzyStep = 0x67e30;
+inline constexpr unsigned deathCertificateReturnTimer = 0x695c0;
+inline constexpr unsigned bloomTime = 0x2653c;
+inline constexpr unsigned bloomDuration = 0x26540;
+inline constexpr unsigned bloomIntensity = 0x26544;
+inline constexpr unsigned pixelation = 0x26fd4;
+inline constexpr unsigned pixelationDuration = 0x26fd8;
+inline constexpr unsigned dizzyIntensity = 0x67f8c;
+inline constexpr unsigned dizzyTarget = 0x67f90;
+inline constexpr unsigned dizzyStep = 0x67f94;
 inline constexpr unsigned curses = 0xc;
-inline constexpr unsigned seedCurses = 0x26560;
+inline constexpr unsigned seedCurses = 0x26568;
 inline constexpr unsigned stage = 0x0;
 inline constexpr unsigned stageType = 0x4;
 inline constexpr unsigned room = 0x18300;
@@ -140,16 +140,16 @@ inline constexpr unsigned playerManager = 0x1baa8, players = playerManager;
 inline constexpr unsigned stageTransition = 0x1ba78;
 inline constexpr unsigned playerHuds = 0x1da04;
 inline constexpr unsigned floorSeeds = 0x1bb84;
-inline constexpr unsigned pauseMenu = 0x23a7c;
-inline constexpr unsigned emoteWheel = 0x25118;
-inline constexpr unsigned minimap = 0x25edc;
-inline constexpr unsigned frame = 0x26508;
-inline constexpr unsigned stateFlags = 0x26558;
-inline constexpr unsigned console = 0x69468;
-inline constexpr unsigned fadeAlpha = 0x265c0;
-inline constexpr unsigned fadeAction = 0x265cc;
-inline constexpr unsigned restartHeldFrames = 0x265d4;
-inline constexpr unsigned generatedItems = 0x67e48;
+inline constexpr unsigned pauseMenu = 0x23a80;
+inline constexpr unsigned emoteWheel = 0x2511c;
+inline constexpr unsigned minimap = 0x25ee0;
+inline constexpr unsigned frame = 0x2650c;
+inline constexpr unsigned stateFlags = 0x26560;
+inline constexpr unsigned console = 0x695d8;
+inline constexpr unsigned fadeAlpha = 0x265c8;
+inline constexpr unsigned fadeAction = 0x265d4;
+inline constexpr unsigned restartHeldFrames = 0x265dc;
+inline constexpr unsigned generatedItems = 0x67fac;
 } // namespace game
 namespace itemOverlay {
 inline constexpr unsigned size = 0x12b8, state = 0, id = 4, book = 8;
@@ -167,8 +167,8 @@ inline constexpr unsigned animation = 0x34, playing = 0x44;
 inline constexpr unsigned selection = 0x128, result = 0x12c, nativeVote = 0x130;
 } // namespace prompt
 namespace rewindBuffer {
-inline constexpr unsigned valid = 0, state = 4, stride = 0x20788;
-inline constexpr unsigned door = 0x1ff54, tick = 0x1ff58, counters = 0x1ff5c;
+inline constexpr unsigned valid = 0, state = 4, stride = 0x20790;
+inline constexpr unsigned door = 0x1ff5c, tick = 0x1ff60, counters = 0x1ff64;
 } // namespace rewindBuffer
 namespace roomTransition {
 inline constexpr unsigned state = 0, index = 0x14, direction = 0x10;
@@ -181,8 +181,8 @@ namespace pauseOptions {
 inline constexpr unsigned selection = 8, entries = 0x27c;
 } // namespace pauseOptions
 namespace gameState {
-inline constexpr unsigned stream = 0x1ff4c;
-inline constexpr std::array<unsigned, 4> fileNames{0x1fecc, 0x1fee4, 0x1ff1c, 0x1ff34};
+inline constexpr unsigned stream = 0x1ff54;
+inline constexpr std::array<unsigned, 4> fileNames{0x1fed0, 0x1fee8, 0x1ff24, 0x1ff3c};
 } // namespace gameState
 namespace roomTransition {
 inline constexpr unsigned mode = 0x0, elapsed = 0x4, duration = 0x8;
@@ -207,12 +207,12 @@ namespace room {
 inline constexpr unsigned backdrop = 0x1bc8;
 inline constexpr unsigned camera = 0x11f8;
 
-inline constexpr unsigned waterX = 0x7478, waterY = 0x747c;
+inline constexpr unsigned waterX = 0x747c, waterY = 0x7480;
 inline constexpr unsigned gridCells = 0x24, doors = 0x724, doorIndices = 0x744;
-inline constexpr unsigned width = 0xc, height = 0x10, railGrid = 0x7484, railOwner = 0x7480;
+inline constexpr unsigned width = 0xc, height = 0x10, railGrid = 0x7488, railOwner = 0x7484;
 inline constexpr unsigned firstBoss = 0x1bb0, secondBoss = 0x1bb4;
 inline constexpr unsigned enemies = 0x12c8, delayedEnemies = 0x12cc;
-inline constexpr unsigned size = 0x78b0;
+inline constexpr unsigned size = 0x78b4;
 inline constexpr unsigned descriptor = 0x4, type = 0x8;
 inline constexpr unsigned gridWidth = 0xc, gridHeight = 0x10;
 inline constexpr unsigned enteredFrame = 0x11f0;
@@ -454,7 +454,7 @@ inline constexpr unsigned generatedInventoryHead = 0x1fcc;
 inline constexpr unsigned generatedInventorySize = 0x1fd0;
 } // namespace player
 namespace crime {
-inline constexpr unsigned active = 0, wanted = 4, starFlash = 0x47c;
+inline constexpr unsigned active = 4, wanted = 8, starFlash = 0x480;
 } // namespace crime
 namespace weapon {
 inline constexpr unsigned chargeBarMethod = 7;
@@ -470,10 +470,10 @@ inline constexpr unsigned extraData = 0xee0;
 namespace tether {
 inline constexpr unsigned points = 0x8, capacity = 0xc;
 inline constexpr unsigned first = 0x10, count = 0x14, sprite = 0x18, size = 0x158;
-inline constexpr unsigned dataVtable = 0x782034;
+inline constexpr unsigned dataVtable = 0x78a628;
 } // namespace tether
 namespace familiarBody {
-inline constexpr unsigned dataVtable = 0x788c2c;
+inline constexpr unsigned dataVtable = 0x79116c;
 inline constexpr unsigned sprites = 0x4, layers = 0x568;
 } // namespace familiarBody
 namespace emote {
@@ -540,7 +540,7 @@ inline constexpr unsigned refreshFlags = 0x6ac;
 inline constexpr unsigned refreshAll = 0x101;
 } // namespace playerHud
 namespace challengeHudFrame {
-inline constexpr std::ptrdiff_t noUnlocks = -0xa2;
+inline constexpr std::ptrdiff_t noUnlocks = -0x6e;
 } // namespace challengeHudFrame
 namespace challengeParams {
 inline constexpr unsigned stage = 0x40, destinationType = 0x80;
