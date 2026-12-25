@@ -8,12 +8,14 @@
 constexpr unsigned spriteOffset = 0x3c, costumeBegin = 0x1170, costumeEnd = 0x1174;
 constexpr unsigned layerBegin = 0x117c, flagFirst = 0x12e8, flagSecond = 0x12ea;
 constexpr unsigned blinkTime = 0x1288, damageCooldown = 0x1308, nightAngle = 0x1a04;
+constexpr unsigned sumptorium = 0x1e78;
 constexpr unsigned weaponsBegin = 0x1328, weaponKind = 0x2c, weaponModifiers = 0x30;
 constexpr std::array<unsigned, 4> shadowOffsets{0x150, 0x154, 0x158, 0x2a8};
 #else
 constexpr unsigned spriteOffset = 0x48, costumeBegin = 0x1220, costumeEnd = 0x1224;
 constexpr unsigned layerBegin = 0x122c, flagFirst = 0x139c, flagSecond = 0x139e;
 constexpr unsigned blinkTime = 0x1338, damageCooldown = 0x13c0, nightAngle = 0x1ae4;
+constexpr unsigned sumptorium = 0x1f7c;
 constexpr unsigned weaponsBegin = 0x13e0, weaponKind = 0x30, weaponModifiers = 0x34;
 constexpr std::array<unsigned, 4> shadowOffsets{0x15c, 0x160, 0x164, 0x350};
 #endif
@@ -48,7 +50,7 @@ float __attribute__((fastcall)) maximum(void* weapon, void*) {
     return queryResult;
 }
 struct Player {
-    std::array<unsigned char, 0x1b00> object;
+    std::array<unsigned char, 0x2000> object;
     std::array<std::array<unsigned char, 0x130>, 4> costumes;
     std::array<std::array<unsigned char, 0x40>, 5> weapons;
     std::array<Address, 7> methods{};
@@ -62,6 +64,7 @@ struct Player {
         field<unsigned>(object.data(), blinkTime) = 17;
         field<unsigned>(object.data(), damageCooldown) = 23;
         field<float>(object.data(), nightAngle) = 90;
+        field<unsigned>(object.data(), sumptorium) = 0;
         methods[6] = address(reinterpret_cast<void*>(maximum));
         for (unsigned i = 0; i < weapons.size(); ++i) {
             weapons[i].fill(0xa5);
@@ -158,6 +161,7 @@ int main() {
         for (unsigned i = 0; i < 15; ++i)
             emptyGolden += hexBytes("ffffffff000000") + std::string(1, static_cast<char>(i)) +
                            hexBytes("0000000901");
+        emptyGolden.push_back('\0'); // Idle Sumptorium, independent of the five weapons.
         require(invoke(empty).output == emptyGolden && emptyBefore.matches(empty),
                 "Actor wire prefix or costume layer encoding changed");
         require(!invoke(empty, false, &emptyGolden).success && emptyBefore.matches(empty),
@@ -165,6 +169,9 @@ int main() {
         replica = true;
         require(invoke(empty, false, &emptyGolden).success && emptyBefore.matches(empty),
                 "Repeated empty actor pose changed resources");
+        field<unsigned>(empty.object.data(), sumptorium) = 60;
+        require(invoke(empty).output.empty(), "Invalid native Sumptorium charge was truncated");
+        field<unsigned>(empty.object.data(), sumptorium) = 0;
         auto invalidWrapper = invoke(empty);
         for (auto size : {0u, 4u, 12u, 0x11cu}) {
             invalidWrapper.userdataBytes = size;
@@ -199,6 +206,7 @@ int main() {
             field<float>(weapon.data(), 0x14) = 30;
             field<unsigned>(weapon.data(), weaponModifiers) = 0;
         }
+        field<unsigned>(host.object.data(), sumptorium) = 59;
         queryReceivers.clear();
         const auto packet = invoke(host).output;
         require(packet.substr(0, 14) == prefix &&
@@ -215,7 +223,7 @@ int main() {
             require(!invoke(guest, false, &bad).success && guestBefore.matches(guest),
                     "Truncated actor packet partially changed the player or weapons");
         }
-        for (unsigned kind = 0; kind < 9; ++kind) {
+        for (unsigned kind = 0; kind < 10; ++kind) {
             auto bad = packet;
             if (kind == 0)
                 bad += 'x';
@@ -230,11 +238,13 @@ int main() {
             if (kind == 5)
                 bad.replace(31, 4, hexBytes("ff800000"));
             if (kind == 6)
-                bad.back() = 2;
+                bad[bad.size() - 2] = 2;
             if (kind == 7)
-                bad.replace(bad.size() - 15 * 13 + 4, 4, hexBytes("00000040"));
+                bad.replace(bad.size() - 1 - 15 * 13 + 4, 4, hexBytes("00000040"));
             if (kind == 8)
                 bad.replace(14 + 5 * 25, 2, hexBytes("1001"));
+            if (kind == 9)
+                bad.back() = 60;
             require(!invoke(guest, false, &bad).success && guestBefore.matches(guest),
                     "Invalid actor state reached native memory before full validation");
         }
@@ -274,6 +284,13 @@ int main() {
         const Snapshot repeated(guest);
         require(invoke(guest, false, &packet).success && repeated.matches(guest),
                 "Repeated actor snapshot did not settle");
+        require(packet.back() == 59 && field<unsigned>(guest.object.data(), sumptorium) == 59,
+                "Last pre-clot charge frame was not restored");
+        auto reset = packet;
+        reset.back() = 0;
+        require(invoke(guest, false, &reset).success &&
+                    field<unsigned>(guest.object.data(), sumptorium) == 0,
+                "Released Sumptorium kept the previous charge");
         // Replacing the borrowed player must not reuse the previous costume mapping.
         Player replacement;
         replacement.setCostumes({"boots"});

@@ -1,4 +1,4 @@
--- The weapon prefix of actor_pose; the remaining costume/layer bytes stay opaque.
+-- The weapon prefix of actor_pose; the costume, layer and Sumptorium tail stays opaque.
 -- This is the existing wire contract, not a native memory layout.
 local prefix = ">BBI4I4f"
 local record = ">I4ffffI4"

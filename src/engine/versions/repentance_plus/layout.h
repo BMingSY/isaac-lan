@@ -420,6 +420,7 @@ inline constexpr unsigned darkEsau = 0x1fc0;
 
 inline constexpr unsigned chargeSprites = 0x758, pockets = 0x17a0;
 inline constexpr unsigned bagMaterials = 0x1f44, bagPreview = 0x1f4c;
+inline constexpr unsigned sumptoriumCharge = 0x1f7c;
 inline constexpr unsigned poopMana = 0x1f54, poopQueue = 0x1f58;
 inline constexpr std::array<unsigned, 3> syncSprites{0x41c, 0xff8, 0xee4};
 inline constexpr unsigned heldEntity = 0x1414;

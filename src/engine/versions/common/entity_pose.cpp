@@ -61,9 +61,16 @@ struct Layer {
     unsigned priority = 0;
     bool body = false;
 };
+// The player resets this counter on the tick that creates a clot.
+constexpr unsigned sumptoriumCycle = 60;
+unsigned checkedSumptoriumCharge(unsigned ticks) {
+    if (ticks >= sumptoriumCycle)
+        throw std::runtime_error("Invalid Sumptorium charge");
+    return ticks;
+}
 struct Pose {
     std::array<bool, 2> flags{};
-    unsigned blinkTime = 0, damageCooldown = 0, nightLightAngle = 0;
+    unsigned blinkTime = 0, damageCooldown = 0, nightLightAngle = 0, sumptoriumCharge = 0;
     std::array<Weapon, weaponSlots> weapons{};
     std::vector<std::string_view> paths;
     std::array<Layer, costumeLayers> layers{};
@@ -101,6 +108,7 @@ Pose decode(lan::Reader& reader) {
         layer.priority = reader.u32();
         layer.body = boolean(reader);
     }
+    value.sumptoriumCharge = checkedSumptoriumCharge(reader.u8());
     reader.finish();
     return value;
 }
@@ -151,6 +159,7 @@ int actorPose(lua_State* L) {
                 writer.u32(at<unsigned>(layer, b.priority));
                 writer.u8(at<bool>(layer, b.body));
             }
+            writer.u8(checkedSumptoriumCharge(at<unsigned>(player, b.sumptoriumCharge)));
             lua.pushLString(L, reinterpret_cast<const char*>(writer.bytes.data() + 1),
                             writer.bytes.size() - 1);
             return 1;
@@ -182,6 +191,7 @@ int actorPose(lua_State* L) {
         at<unsigned>(player, b.blinkTime) = value.blinkTime;
         at<unsigned>(player, b.damageCooldown) = value.damageCooldown;
         at<unsigned>(player, b.nightLightAngle) = value.nightLightAngle;
+        at<unsigned>(player, b.sumptoriumCharge) = value.sumptoriumCharge;
         for (unsigned i = 0; i < weaponSlots; ++i) {
             const auto& pose = value.weapons[i];
             if (!pose.present)

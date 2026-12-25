@@ -310,6 +310,17 @@ return function(wire)
                 end
             end
         end
+        -- AddToFollowers owns both directions of this list. Assigning its links to a
+        -- replica does not register its familiars. A native update during a floor
+        -- change would then insert the same allocation again and create a cycle.
+        local function nativeFollowerLink(familiar, other, reverse)
+            if other and other:Exists() and other.Type == types.ENTITY_FAMILIAR then
+                local peer = other:ToFamiliar()
+                local back = peer[reverse]
+                return peer.IsFollower and back and back.Index == familiar.Index
+            end
+            return false
+        end
         local function entity(e, visual)
             if visual == nil then
                 visual = true
@@ -360,8 +371,20 @@ return function(wire)
             value[Entity.id] = id(e, kind)
             value[Entity.combat] = combat and combat(e) or 0
             value[Entity.sprite] = visual and sprite(s) or false
-            value[Entity.parent], value[Entity.spawner] = id(e.Parent), id(e.SpawnerEntity)
-            value[Entity.child], value[Entity.target] = id(e.Child), id(e.Target)
+            local parent, child = e.Parent, e.Child
+            value[Entity.parent], value[Entity.spawner] = id(parent), id(e.SpawnerEntity)
+            value[Entity.child], value[Entity.target] = id(child), id(e.Target)
+            if kind == types.ENTITY_FAMILIAR and (parent or child) then
+                local familiar = object or e:ToFamiliar()
+                if familiar.IsFollower then
+                    if nativeFollowerLink(familiar, parent, "Child") then
+                        value[Entity.parent] = false
+                    end
+                    if nativeFollowerLink(familiar, child, "Parent") then
+                        value[Entity.child] = false
+                    end
+                end
+            end
             if not plan then
                 value[Entity.color] = color(e.Color)
             end

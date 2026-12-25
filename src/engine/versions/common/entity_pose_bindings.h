@@ -10,7 +10,7 @@ struct Bindings {
     } entity;
     struct Player {
         std::array<unsigned, 2> poseFlags;
-        unsigned blinkTime, damageCooldown, nightLightAngle, weapons;
+        unsigned blinkTime, damageCooldown, nightLightAngle, sumptoriumCharge, weapons;
         unsigned costumesBegin, costumesEnd, costumeStride, costumePath;
         unsigned layers, layerStride, costumeIndex, layerId, priority, body;
     } player;
