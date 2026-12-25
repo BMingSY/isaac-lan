@@ -116,7 +116,7 @@ ctest --test-dir build-core --output-on-failure
 
 版本资源的离线检查为 `presentation.fonts`、`presentation.chat-render`、`presentation.chat-repentance`、`bridge.challenge_menu` 和 `bridge.menu-repentance`，覆盖字体选择和宽度、菜单操作和各版本的入口与返回路径。`native.frontend-menu-repentance` 检查原生确认分派、循环边界、转场坐标、鼠标命中和绘制后图层复原。实机核对中英文主菜单、切页期间文字与纸张的相对位置，以及键盘、鼠标进入与返回局域网的操作。
 
-沙漏原生适配的离线检查为 `native.rewind-home-repentance_plus`、`native.rewind-home-repentance`，由[同一夹具](https://github.com/BMingSY/isaac-lan/blob/main/tests/rewind_home_test.cpp) 分别链接两版绑定，覆盖检查点字节、原生计数边界、Home／普通转场、各版贪婪选择、客机结果回放、跨房来源、重复请求、清理与 Hook 冲突。夹具只执行扩展和合成原生入口；真实 GameState 副作用、完整房间恢复及画面仍属于实机范围。
+沙漏原生适配的离线检查为 `native.rewind-home-repentance_plus`、`native.rewind-home-repentance`，由[同一夹具](https://github.com/BMingSY/isaac-lan/blob/main/tests/rewind_home_test.cpp) 分别链接两版绑定，覆盖检查点字节、原生计数边界、Home／普通转场、各版贪婪选择、客机结果回放、跨房来源、重复请求、清理与 Hook 冲突。两版的 `native.rooms-bindings` [夹具](https://github.com/BMingSY/isaac-lan/blob/main/tests/rooms_bindings_test.cpp)还检查跟班归属过滤、去重和借用结束时的清理。夹具只执行扩展和合成原生入口；真实 GameState 副作用、完整房间恢复及画面仍属于实机范围。[沙漏实机用例](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_hourglass.lua)在两人分房时分别用无底坑吸收不同道具，核对主客机回退及跨层回退前后的蝗虫数量、子类型与归属。
 
 NPC 命中适配使用 `native.combat-feedback-repentance_plus`、`native.combat-feedback-repentance` 和 `presentation.hit-events`：原生夹具覆盖 Hook 调用栈、颜色来源、队列结算、嵌套命中、来源移除、身份替换、房间观看者、固定编码与临时颜色恢复，Lua 检查消费和本机演出顺序。原生夹具不运行游戏伤害逻辑或绘制资源，实机画面与真实回调另行验证。
 

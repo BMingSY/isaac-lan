@@ -300,7 +300,7 @@ StatHUD／HistoryHUD 玩家查询入口为 `0x508370/0x508000`，以 ECX 接收�
 
 ## 沙漏检查点与转场
 
-[回退绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/rewind.cpp) 向[共享检查点组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rewind.cpp) 提供缓冲区布局和原生调用。每个控制器保留一份序列化检查点，等待请求由[回退目标策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/rewind_targets.h) 管理；恢复与换层发布仍通过运行和房间组件协调。
+[回退绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/rewind.cpp) 向[共享检查点组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rewind.cpp) 提供缓冲区布局和原生调用。角色存档使用与忏悔＋相同的[检查点跟班视图](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/checkpoint_familiars.h)，按本版 `Familiar+0x360` 读取所属角色。每个控制器保留一份序列化检查点，等待请求由[回退目标策略](https://github.com/BMingSY/isaac-lan/blob/main/src/compat/items/rewind_targets.h) 管理；恢复与换层发布仍通过运行和房间组件协调。
 
 | 操作 | 忏悔入口与 ABI |
 | --- | --- |
