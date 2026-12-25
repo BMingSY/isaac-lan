@@ -33,10 +33,14 @@ QueryResult* __attribute__((fastcall)) find(void* list, void*, QueryResult* buff
     const auto caller = reinterpret_cast<Address>(__builtin_return_address(0)) - image;
     auto result = originalFind(list, buffer, type, variant, subtype, cache, ignoreFriendly);
     if (result)
-        queries.filter(*result, caller, type, variant, subtype, cache, ignoreFriendly,
-                       [](Address familiar) {
-                           return *reinterpret_cast<Address*>(familiar + layout::familiar::player);
-                       });
+        queries.filter(
+            *result, caller, type, variant, subtype, cache, ignoreFriendly,
+            [](Address familiar) {
+                return *reinterpret_cast<int*>(familiar + layout::entity::variant);
+            },
+            [](Address familiar) {
+                return *reinterpret_cast<Address*>(familiar + layout::familiar::player);
+            });
     return result;
 }
 } // namespace

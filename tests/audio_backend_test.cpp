@@ -24,7 +24,7 @@ constexpr unsigned musicOffset = 0x29a78, volumeOffset = 0x29e10;
 #else
 namespace backend = isaac::engine::repentance_plus;
 constexpr unsigned roomOffset = 0x18300, indexOffset = 0x18304, dimensionOffset = 0x1830c;
-constexpr unsigned musicOffset = 0x2a104, volumeOffset = 0x2a624;
+constexpr unsigned musicOffset = 0x2a10c, volumeOffset = 0x2a62c;
 #endif
 constexpr unsigned currentOffset = 0x30c, queuedOffset = 0x310, imageSize = privateGameImageBytes;
 using Address = std::uintptr_t;

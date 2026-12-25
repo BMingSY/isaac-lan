@@ -640,7 +640,11 @@ void cursedMistQueryABI() {
                                       sizeof(setup) + 5 + sizeof(finish)) != 0,
                 "Cannot publish the private mist query caller");
         mistStub = reinterpret_cast<mist::Find>(call - sizeof(setup));
-        mistVariant = entry == native::entry::playerMistStoreQueryReturn ? -1 : 231;
+        constexpr int bumbo = 88, abyssLocust = 231;
+        mistVariant = entry == native::entry::playerMistStoreQueryReturn ? -1 : abyssLocust;
+        for (auto& familiar : familiars)
+            *reinterpret_cast<int*>(familiar.data() + native::layout::entity::variant) =
+                mistVariant == -1 ? bumbo : abyssLocust;
         for (unsigned repetition = 0; repetition < 32; ++repetition) {
             for (unsigned i = 0; i < familiars.size(); ++i)
                 mistEntities[i] = reinterpret_cast<Address>(familiars[i].data());

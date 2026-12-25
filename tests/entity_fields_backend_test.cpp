@@ -180,7 +180,7 @@ constexpr unsigned heightOffset = 0x360, scaleOffset = 0x370, priceOffset = 0x48
 constexpr unsigned bossOffset = 0xb8d, damageMethod = 0x3c;
 constexpr unsigned positionOffset = 0x294, flagsOffset = 0x160, createdOffset = 0x280;
 #else
-constexpr unsigned spriteOffset = 0x48, activeOffset = 0x172, frameOffset = 0x26508;
+constexpr unsigned spriteOffset = 0x48, activeOffset = 0x172, frameOffset = 0x2650c;
 constexpr unsigned sizeOffset = 0x370, colorOffset = 0x1b8, damageOffset = 0x388;
 constexpr unsigned heightOffset = 0x410, scaleOffset = 0x420, priceOffset = 0x534;
 constexpr unsigned bossOffset = 0xc3d, damageMethod = 0x40;

@@ -1,8 +1,8 @@
 @{
-    manager = 0x89b194
-    menus = 0x89b9a4
-    game = 0x89a5f8
-    dialogs = 0x4d444
+    manager = 0x8a41dc
+    menus = 0x8a49e8
+    game = 0x8a3638
+    dialogs = 0x4d44c
     page = 0x40
     selected = 0xb94
     fileState = 0x2f4
@@ -15,7 +15,7 @@
     maxHearts = 0x1340
     visible = 0x171
     stageTransition = 0x1ba78
-    frame = 0x26508
+    frame = 0x2650c
     room = 0x18304
-    color = 0x67da8
+    color = 0x67f0c
 }

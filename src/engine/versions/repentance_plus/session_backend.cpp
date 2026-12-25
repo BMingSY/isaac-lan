@@ -1,5 +1,6 @@
 #include "engine/versions/repentance_plus/entrypoints.h"
 #include "engine/versions/repentance_plus/layout.h"
+#include "engine/versions/repentance_plus/save_capture.h"
 #include "engine/versions/repentance_plus/menu_state.h"
 #include "engine/versions/common/session_bindings.h"
 #include "engine/versions/common/branch_frame.h"
@@ -13,6 +14,11 @@ void enableCrimeMode(std::uintptr_t image, void* seeds) {
     constexpr int crimeModeEffect = 80; // V1CE BSMT in the native seed menu.
     using AddSeedEffect = void(__attribute__((thiscall))*)(void*, int);
     reinterpret_cast<AddSeedEffect>(image + backend::entry::addSeedEffect)(seeds, crimeModeEffect);
+}
+using Save = void(__stdcall*)(std::uint32_t);
+Save originalSave;
+void __stdcall saveHook(std::uint32_t reserved) {
+    dispatchSave([=] { originalSave(reserved); });
 }
 void* originalRecordCompletion;
 // The caller owns this reference and releases it after dispatch, even when the
@@ -86,7 +92,8 @@ __attribute__((naked)) void isaac_lan_plus_completion() {
 bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby owns) {
     steamLobbyVtable = reinterpret_cast<const void*>(image + backend::globals::steamLobbyVtable);
     ownsSteamLobby = owns;
-    return hooks.add(image + backend::entry::recordCompletionBoundary, isaac_lan_plus_completion,
+    return hooks.add(image + backend::entry::managerSave, saveHook, originalSave) &&
+           hooks.add(image + backend::entry::recordCompletionBoundary, isaac_lan_plus_completion,
                      originalRecordCompletion) &&
            hooks.add(image + backend::entry::officialLobbyMemberChange, memberChange,
                      originalMemberChange) &&
@@ -100,7 +107,6 @@ constinit const Bindings bindings{
     .seedRandom = backend::entry::seedRandom,
     .entry =
         {
-            .save = backend::entry::managerSave,
             .deleteSave = backend::entry::managerDeleteSave,
             .saveRerun = backend::entry::managerSaveRerun,
             .executeMenu = backend::entry::managerExecuteMenu,
@@ -112,7 +118,7 @@ constinit const Bindings bindings{
             .consoleCommand = backend::entry::consoleRunCommand,
             .consolePrint = backend::entry::consolePrint,
             .controls = backend::entry::gameControls,
-            .capture = backend::entry::runtimeNetCapture,
+            .capture = backend::captureGameState,
             .clear = backend::entry::runtimeNetClear,
             .resetPause = backend::entry::runtimeNetExecuteStart,
             .stringAssign = backend::entry::frontendAssign,

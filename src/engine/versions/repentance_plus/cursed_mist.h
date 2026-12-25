@@ -26,13 +26,13 @@ class FamiliarQueries {
         std::forward<Action>(action)();
     }
 
-    template <class Owner>
+    template <class Variant, class Owner>
     void filter(QueryResult& result, Address caller, int type, int variant, int subtype, bool cache,
-                bool ignoreFriendly, Owner&& owner) const {
+                bool ignoreFriendly, Variant&& variantOf, Owner&& owner) const {
+        const bool storing = caller == entry::playerMistStoreQueryReturn;
         if (!owner_ || cache || ignoreFriendly ||
-            (caller != entry::playerMistStoreQueryReturn &&
-             caller != entry::playerMistRestoreQueryReturn) ||
-            !compat::routes::mistFamiliarQuery(type, variant, subtype))
+            (!storing && caller != entry::playerMistRestoreQueryReturn) ||
+            !compat::routes::mistFamiliarQuery(storing, type, variant, subtype))
             return;
         // These two native queries return detached result buffers, never the
         // room's entity lists. Bound the descriptor before reading its entries.
@@ -41,9 +41,15 @@ class FamiliarQueries {
             (result.count && !result.data))
             return;
         unsigned kept = 0;
-        for (unsigned i = 0; i < result.count; ++i)
-            if (result.data[i] && owner(result.data[i]) == owner_)
-                result.data[kept++] = result.data[i];
+        // Native storage checks locust ownership itself. Restore still indexes
+        // the room-wide list of each variant when applying the saved payload.
+        for (unsigned i = 0; i < result.count; ++i) {
+            const auto familiar = result.data[i];
+            if (familiar &&
+                ((storing && !compat::routes::mistNeedsStoreOwnerCheck(variantOf(familiar))) ||
+                 owner(familiar) == owner_))
+                result.data[kept++] = familiar;
+        }
         result.count = kept;
     }
 

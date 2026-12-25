@@ -10,7 +10,7 @@ constexpr unsigned seedCursesOffset = 0x1c3170, redirectOffset = 0xf;
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
 constexpr unsigned roomOffset = 0x18304, dimensionOffset = 0x1830c, doorOffset = 0x1831c;
-constexpr unsigned seedCursesOffset = 0x26560, redirectOffset = 0xb;
+constexpr unsigned seedCursesOffset = 0x26568, redirectOffset = 0xb;
 #endif
 #include <array>
 #include <cstdio>

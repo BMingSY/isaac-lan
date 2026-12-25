@@ -54,7 +54,7 @@ namespace input = isaac::input;
 namespace native = isaac::engine::repentance_plus;
 using Address = std::uintptr_t;
 static_assert(sizeof(Address) == 4);
-constexpr unsigned imageSize = privateGameImageBytes, menuOffset = 0x23a7c;
+constexpr unsigned imageSize = privateGameImageBytes, menuOffset = 0x23a80;
 constexpr int resumeRow = 0, inventoryRow = 2, exitRow = 3;
 constexpr unsigned optionsOffset = menuOffset + 0x5b0, playerIndexOffset = menuOffset + 0xfb4;
 template <class T> T& field(void* memory, unsigned offset = 0) {
@@ -174,7 +174,7 @@ struct Fixture {
     }
     bool query(int action, unsigned kind = native::entry::inputTriggered, float* result = nullptr,
                int* source = nullptr) {
-        return input::query(image + 0x880068, nullptr, queryController,
+        return input::query(image + 0x889188, nullptr, queryController,
                             reinterpret_cast<void*>(base() + kind), &action, result, source);
     }
     void press(unsigned action) {
@@ -189,7 +189,7 @@ struct Fixture {
     void onlyLocalQueries() const {
         require(!queries.empty(), "Expected native physical queries");
         for (const auto& query : queries)
-            require(query.receiver == image + 0x880068 && query.controller == -1,
+            require(query.receiver == image + 0x889188 && query.controller == -1,
                     "Pause input queried a peer controller instead of the local source");
     }
 };
@@ -206,7 +206,7 @@ void __attribute__((thiscall)) hideFixture(void* receiver) {
     current->page() = 0;
 }
 void __attribute__((thiscall)) saveOptionsFixture(void* receiver) {
-    current->validReceiver &= receiver == current->manager.data() + 0x2a60c && current->page() == 2;
+    current->validReceiver &= receiver == current->manager.data() + 0x2a614 && current->page() == 2;
     ++current->saves;
     current->saveHideOrder.push_back('S');
 }

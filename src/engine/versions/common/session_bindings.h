@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/session_backend.h"
 #include "engine/versions/common/hooks.h"
 #include "engine/versions/common/progress.h"
 #include <optional>
@@ -8,10 +9,11 @@ namespace isaac::engine::native_session {
 // Start entries consume a 0x5c-byte Seeds value and pop 0x68 stack bytes. Repentance
 // ignores ECX at these entries; Repentance+ receives the object in ECX.
 struct Entries {
-    std::uint32_t save, deleteSave, saveRerun, executeMenu, serializeProgress;
+    std::uint32_t deleteSave, saveRerun, executeMenu, serializeProgress;
     std::uint32_t start, executeStart, update, consoleUpdate, consoleCommand, consolePrint,
         controls;
-    std::uint32_t capture, clear, resetPause, stringAssign, stringDestroy;
+    void (*capture)(std::uintptr_t image);
+    std::uint32_t clear, resetPause, stringAssign, stringDestroy;
     std::uint32_t parseSeed, constructSeeds, setSeed, startNew;
     // Original Repentance also erases this slot directly during a no-save exit.
     std::uint32_t deleteSlotFile = 0;
@@ -29,6 +31,7 @@ struct Game {
 using SessionHooks = native_hooks::Group<16>;
 using OwnsSteamLobby = bool (*)(std::uint64_t);
 bool addVersionHooks(std::uintptr_t image, SessionHooks& hooks, OwnsSteamLobby ownsSteamLobby);
+void dispatchSave(const session::Call& original);
 void observeCompletion(unsigned event, unsigned character, unsigned rosterIndex) noexcept;
 struct Bindings {
     std::uint32_t manager, game;

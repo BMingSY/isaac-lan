@@ -7,7 +7,7 @@
 
 using namespace isaac::engine::repentance_plus::cursed_mist;
 namespace entry = isaac::engine::repentance_plus::entry;
-constexpr int familiarType = 3, abyssLocust = 231, wisp = 88;
+constexpr int familiarType = 3, abyssLocust = 231, bumbo = 88, damocles = 202, wisp = 206;
 constexpr Address host = 1, guest = 2, subplayer = 3;
 struct Familiar {
     Address owner;
@@ -20,8 +20,9 @@ struct Escape {
     std::map<Address, bool> suppressed;
     Address next = 100;
 
-    void spawn(Address owner, int variant, int subtype, int state) {
-        living.emplace(next++, Familiar{owner, variant, subtype, state});
+    Address spawn(Address owner, int variant, int subtype, int state) {
+        living.emplace(next, Familiar{owner, variant, subtype, state});
+        return next++;
     }
     std::vector<Address> find(Address caller, int variant = -1, bool borrowed = true) {
         std::vector<Address> matches;
@@ -30,8 +31,10 @@ struct Escape {
                 matches.push_back(id);
         QueryResult result{borrowed, matches.data(), static_cast<unsigned>(matches.size()),
                            static_cast<unsigned>(matches.size())};
-        queries.filter(result, caller, familiarType, variant, -1, false, false,
-                       [&](Address entity) { return living.at(entity).owner; });
+        queries.filter(
+            result, caller, familiarType, variant, -1, false, false,
+            [&](Address entity) { return living.at(entity).variant; },
+            [&](Address entity) { return living.at(entity).owner; });
         require(result.borrowed == borrowed && result.data == matches.data() &&
                     result.capacity == matches.size(),
                 "Query filtering changed native buffer ownership or allocation");
@@ -44,8 +47,10 @@ struct Escape {
                 return;
             suppressed[owner] = true;
             saved[owner].clear();
-            // Native suppression saves the query results, then removes locusts.
+            // The original game checks the owner of locusts after the query.
             for (const auto id : find(entry::playerMistStoreQueryReturn)) {
+                if (living.at(id).variant == abyssLocust && living.at(id).owner != owner)
+                    continue;
                 saved[owner].push_back(living.at(id));
                 living.erase(id);
             }
@@ -105,19 +110,32 @@ int main() {
     room.leave(host);
     require(room.living.size() == 3, "Later escape could not restore a fresh backup");
 
-    room.spawn(subplayer, wisp, 0, 44);
+    auto nativeResults = room.find(entry::playerMistStoreQueryReturn);
+    const auto childBumbo = room.spawn(subplayer, bumbo, 0, 44);
+    const auto hostSword = room.spawn(host, damocles, 1, 55);
+    room.spawn(guest, damocles, 2, 66);
+    const auto guestWisp = room.spawn(guest, wisp, 0, 77);
+    const auto all = room.find(entry::playerMistStoreQueryReturn);
     room.queries.withOwner(host, [&] {
         room.queries.withOwner(subplayer, [&] {
             const auto child = room.find(entry::playerMistStoreQueryReturn);
-            require(child.size() == 1 && room.living.at(child.front()).owner == subplayer,
-                    "Nested subplayer suppression borrowed the outer owner's familiars");
+            auto expected = nativeResults;
+            expected.insert(expected.end(), {childBumbo, guestWisp});
+            require(child == expected, "Storage changed native locust or unrelated wisp results");
         });
-        require(room.find(entry::playerMistStoreQueryReturn).size() == 2,
-                "Nested suppression did not restore the parent owner");
-        require(room.find(entry::playerMistStoreQueryReturn + 1).size() == 4,
+        nativeResults.insert(nativeResults.end(), {hostSword, guestWisp});
+        require(room.find(entry::playerMistStoreQueryReturn) == nativeResults,
+                "Nested suppression did not restore the parent's Damocles");
+        require(room.find(entry::playerMistRestoreQueryReturn, damocles) ==
+                        std::vector<Address>{hostSword} &&
+                    room.find(entry::playerMistRestoreQueryReturn, bumbo).empty(),
+                "Restoration mixed another player's familiars into the owner's list");
+        require(room.find(entry::playerMistStoreQueryReturn + 1) == all &&
+                    room.find(entry::playerMistRestoreQueryReturn) == all &&
+                    room.find(entry::playerMistStoreQueryReturn, damocles).size() == 2,
                 "An unrelated native query was filtered");
         room.queries.withOwner(0, [&] {
-            require(room.find(entry::playerMistStoreQueryReturn).size() == 4,
+            require(room.find(entry::playerMistStoreQueryReturn) == all,
                     "Solo/replica passthrough retained an outer owner");
         });
     });
@@ -125,33 +143,36 @@ int main() {
         room.queries.withOwner(host, [] { throw std::runtime_error("failed native entry"); });
     } catch (const std::runtime_error&) {
     }
-    require(room.find(entry::playerMistStoreQueryReturn).size() == 4,
+    require(room.find(entry::playerMistStoreQueryReturn) == all,
             "Failed entry leaked the owner into later room or floor queries");
 
     std::array<Address, 3> candidates{100, 101, 102};
     room.queries.withOwner(host, [&] {
         for (bool borrowed : {false, true}) {
             QueryResult result{borrowed, candidates.data(), 3, 3};
-            room.queries.filter(result, entry::playerMistStoreQueryReturn, familiarType, -1, -1,
-                                false, false, [](Address) { return guest; });
+            room.queries.filter(
+                result, entry::playerMistStoreQueryReturn, familiarType, -1, -1, false, false,
+                [](Address) { return bumbo; }, [](Address) { return guest; });
             require(result.count == 0 && result.borrowed == borrowed && result.capacity == 3,
                     "Empty owned result retained someone else's familiars");
         }
         for (const auto [type, variant, subtype, cache, friendly] :
              {std::array<int, 5>{5, -1, -1, 0, 0},
-              {3, 206, -1, 0, 0},
-              {3, 231, 118, 0, 0},
-              {3, -1, -1, 1, 0},
-              {3, -1, -1, 0, 1}}) {
+              {3, wisp, -1, 0, 0},
+              {3, abyssLocust, 118, 0, 0},
+              {3, bumbo, -1, 1, 0},
+              {3, abyssLocust, -1, 0, 1}}) {
             QueryResult result{true, candidates.data(), 3, 3};
-            room.queries.filter(result, entry::playerMistRestoreQueryReturn, type, variant, subtype,
-                                cache, friendly, [](Address) { return guest; });
+            room.queries.filter(
+                result, entry::playerMistRestoreQueryReturn, type, variant, subtype, cache,
+                friendly, [](Address) { return bumbo; }, [](Address) { return guest; });
             require(result.count == 3, "An unsupported native query contract was changed");
         }
         QueryResult malformed{true, nullptr, 0, 1};
-        room.queries.filter(malformed, entry::playerMistStoreQueryReturn, familiarType, -1, -1,
-                            false, false,
-                            [](Address) -> Address { throw std::runtime_error("invalid read"); });
+        room.queries.filter(
+            malformed, entry::playerMistStoreQueryReturn, familiarType, -1, -1, false, false,
+            [](Address) -> int { throw std::runtime_error("invalid read"); },
+            [](Address) -> Address { throw std::runtime_error("invalid read"); });
         require(malformed.count == 1, "Malformed descriptor was partially overwritten");
     });
 }

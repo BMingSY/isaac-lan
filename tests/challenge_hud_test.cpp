@@ -12,7 +12,7 @@ constexpr unsigned parameterBoundary = backend::entry::hUDChallengeParamsRead;
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned presenceRegister = 6, parameterRegister = 7, noUnlocksDistance = 0xa2;
+constexpr unsigned presenceRegister = 6, parameterRegister = 7, noUnlocksDistance = 0x6e;
 constexpr unsigned parameterBoundary = backend::entry::hUDChallengeParamsReturn;
 #endif
 namespace isaac::runtime {

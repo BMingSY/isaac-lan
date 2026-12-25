@@ -5,6 +5,7 @@ local frame, gate, events = _IsaacLanFrame, native.net_gate, native.presentation
 local renders, linked, chosen, finished = 0, false, false, false
 local tick, boss, bossStart, finishTick = 0, nil, 1950, 2450
 local checks, captured, introSeen = {}, {}, false
+local originHandSeed
 local function report(kind, value)
     value = value or {}
     value.kind, value.tick, value.host = kind, tick, host
@@ -31,6 +32,7 @@ local function returnCheck(name)
     checks[name] = true
 end
 local function spawnHand()
+    local seed
     actor(1, function(p, room)
         clear(room)
         p.Position = Vector(320, 280)
@@ -38,7 +40,9 @@ local function spawnHand()
         local hand = Isaac.Spawn(EntityType.ENTITY_MOMS_HAND, 0, 0, p.Position, Vector.Zero, nil)
             :ToNPC()
         hand.Target = p
+        seed = hand.InitSeed
     end)
+    return seed
 end
 local function inspect()
     actor(host and 0 or 1, function(p)
@@ -229,7 +233,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         elseif t == 1500 then
             assert(native.rooms_move(0, 71, 0, -1))
         elseif t == 1520 then
-            spawnHand()
+            originHandSeed = spawnHand()
         elseif t == 1900 then
             actor(0, function(_, room)
                 clear(room)
@@ -250,6 +254,22 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             actor(1, function(p)
                 if not p.Visible and not p.ControlsEnabled then
                     captured[phase] = true
+                elseif
+                    phase == "origin"
+                    and captured.origin
+                    and p.Visible
+                    and p.ControlsEnabled
+                    and originHandSeed
+                then
+                    -- A same-room return keeps the hand alive. End this encounter
+                    -- after release so a second grab cannot mask the result.
+                    for _, hand in ipairs(Isaac.FindByType(EntityType.ENTITY_MOMS_HAND)) do
+                        if hand.InitSeed == originHandSeed then
+                            hand:Remove()
+                        end
+                    end
+                    originHandSeed = nil
+                    report("origin-released", { at = t })
                 end
             end)
         end

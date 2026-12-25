@@ -8,7 +8,7 @@ constexpr unsigned challengeOffset = 0x1c319c;
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned challengeOffset = 0x26594;
+constexpr unsigned challengeOffset = 0x2659c;
 #endif
 #include <windows.h>
 #include <MinHook.h>

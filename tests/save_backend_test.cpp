@@ -30,10 +30,10 @@ constexpr std::array incompatibleHeaders{"ISAACNG_GSR0130"sv, "ISAACNG_GSR0147"s
                                          "ISAACNG_GSR0170"sv, "ISAACNG_GSR146x"sv};
 constexpr std::array<unsigned, 4> nativeFileNames{0x1fa60, 0x1fa78, 0x1fa98, 0x1fab0};
 #else
-constexpr auto oldestHeader = "ISAACNG_GSR0155"sv, currentHeader = "ISAACNG_GSR0170"sv;
-constexpr std::array incompatibleHeaders{"ISAACNG_GSR0154"sv, "ISAACNG_GSR0171"sv,
+constexpr auto oldestHeader = "ISAACNG_GSR0155"sv, currentHeader = "ISAACNG_GSR0171"sv;
+constexpr std::array incompatibleHeaders{"ISAACNG_GSR0154"sv, "ISAACNG_GSR0172"sv,
                                          "ISAACNG_GSR0146"sv, "ISAACNG_GSR170x"sv};
-constexpr std::array<unsigned, 4> nativeFileNames{0x1fecc, 0x1fee4, 0x1ff1c, 0x1ff34};
+constexpr std::array<unsigned, 4> nativeFileNames{0x1fed0, 0x1fee8, 0x1ff24, 0x1ff3c};
 #endif
 constexpr unsigned previousChecksum = 0x13579bdf;
 constexpr auto savedBytes(std::string_view header) {
@@ -143,7 +143,12 @@ void __attribute__((thiscall)) clear(void* state) {
     require(at<std::uintptr_t>(state, backend::layout::gameState::stream) == previousStream,
             "Native Clear must precede borrowing the stream slot");
 }
+#ifdef ISAAC_LAN_TEST_REPENTANCE
 void __attribute__((thiscall)) capture(void* object, void* state) {
+#else
+void __attribute__((thiscall)) capture(void* object, void* state, std::uint32_t reserved) {
+    require(reserved == 0, "Uninitialized capture argument");
+#endif
     ++captures;
     require(object == game.data() && state == expectedState, "Capture receivers differ");
 }
@@ -228,6 +233,10 @@ void contract() {
         require(isaac::save::supportsFormat(savedBytes(oldestHeader)) &&
                     isaac::save::supportsFormat(encoded),
                 "Supported native save versions were rejected");
+#ifndef ISAAC_LAN_TEST_REPENTANCE
+        require(isaac::save::supportsFormat(savedBytes("ISAACNG_GSR0170")),
+                "Existing Repentance+ run rejected");
+#endif
         for (const auto header : incompatibleHeaders)
             require(!isaac::save::decodeAt(base, reinterpret_cast<std::uintptr_t>(state),
                                            savedBytes(header)),

@@ -68,12 +68,12 @@ constexpr unsigned fadeAction = 0x1c31b0, fadeAlpha = 0x1c31a8, heldFrames = 0x1
 constexpr unsigned achievementCount = 638, counterCount = 496, countersOffset = 0x2b8;
 constexpr int restartAction = 4, heldAction = 5;
 #else
-constexpr unsigned stateOffset = 0xfcc, continueFlag = 0x20f1c, continueIntent = 0x4b401;
-constexpr unsigned deleteIntent = 0x4b554, cinematicIntent = 0x21760;
-constexpr unsigned menuIntent = 0x4b558, menuTarget = 0x4b55c;
-constexpr unsigned pauseOffset = 0x23a7c, consoleOffset = 0x69468, consoleState = 0;
-constexpr unsigned floorSeeds = 0x1bb84, stateFlags = 0x26558;
-constexpr unsigned fadeAction = 0x265cc, fadeAlpha = 0x265c0, heldFrames = 0x265d4;
+constexpr unsigned stateOffset = 0xfcc, continueFlag = 0x20f24, continueIntent = 0x4b409;
+constexpr unsigned deleteIntent = 0x4b55c, cinematicIntent = 0x21768;
+constexpr unsigned menuIntent = 0x4b560, menuTarget = 0x4b564;
+constexpr unsigned pauseOffset = 0x23a80, consoleOffset = 0x695d8, consoleState = 0;
+constexpr unsigned floorSeeds = 0x1bb84, stateFlags = 0x26560;
+constexpr unsigned fadeAction = 0x265d4, fadeAlpha = 0x265c8, heldFrames = 0x265dc;
 constexpr unsigned achievementCount = 642, counterCount = 523, countersOffset = 0x2bc;
 constexpr int restartAction = 5, heldAction = 6;
 #endif
@@ -109,7 +109,13 @@ void dispatch(const char* label, const session::Call& original) {
     if (forward)
         original();
 }
+#ifdef ISAAC_LAN_TEST_REPENTANCE
 void __cdecl save() {
+#else
+constexpr std::uint32_t saveArgument = 0x61765342;
+void __stdcall save(std::uint32_t reserved) {
+    require(reserved == saveArgument, "Save hook lost the caller's stack argument");
+#endif
     events.emplace_back("save");
 }
 #ifdef ISAAC_LAN_TEST_REPENTANCE
@@ -238,7 +244,12 @@ void __attribute__((fastcall)) consoleInput(void* object, void*) {
     checkReceiver(object, game.data() + consoleOffset, "Console input receiver");
     events.emplace_back("console-input");
 }
+#ifdef ISAAC_LAN_TEST_REPENTANCE
 void __attribute__((fastcall)) capture(void* object, void*, void* state) {
+#else
+void __attribute__((fastcall)) capture(void* object, void*, void* state, std::uint32_t reserved) {
+    require(reserved == 0, "Session capture argument");
+#endif
     checkReceiver(object, game.data(), "Capture receiver");
     checkReceiver(state, manager.data() + stateOffset, "Capture GameState");
     events.emplace_back("capture");
@@ -528,7 +539,7 @@ void completion() {
                        difficultyOffset = 0x243624;
 #else
     constexpr unsigned rosterOffset = 0x1baa8, controllerOffset = 0x161c,
-                       difficultyOffset = 0x26e68;
+                       difficultyOffset = 0x269e4;
 #endif
     std::array<unsigned char, 0x1700> actor{};
     std::array<void*, 2> roster{nullptr, actor.data()};
@@ -637,7 +648,11 @@ void hooks() {
     for (bool pass : {true, false}) {
         forward = pass;
         events.clear();
+#ifdef ISAAC_LAN_TEST_REPENTANCE
         entry<Plain>(backend::entry::managerSave)();
+#else
+        entry<decltype(&save)>(backend::entry::managerSave)(saveArgument);
+#endif
         entry<Plain>(backend::entry::managerDeleteSave)();
         entry<Plain>(backend::entry::managerSaveRerun)();
         entry<Method>(backend::entry::managerExecuteMenu)(manager.data());

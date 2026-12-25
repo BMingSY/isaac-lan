@@ -11,7 +11,7 @@ constexpr unsigned pocketsOffset = 0x16c8, bagOffset = 0x1e44, previewOffset = 0
 constexpr unsigned poopMana = 0x1e50, poopQueue = 0x1e54, hudStride = 0x6b0, bagDirty = 0x6a1;
 constexpr std::array<unsigned, 3> spriteOffsets{0x36c, 0xf48, 0xe34};
 #else
-constexpr unsigned gameGlobal = 0x89a5f8, getHudEntry = 0x18de0, spriteOffset = 0x48;
+constexpr unsigned gameGlobal = 0x8a3638, getHudEntry = 0x18e50, spriteOffset = 0x48;
 constexpr unsigned typeOffset = 0x13c4, costumesOffset = 0x1220, chargesOffset = 0x758;
 constexpr unsigned pocketsOffset = 0x17a0, bagOffset = 0x1f44, previewOffset = 0x1f4c;
 constexpr unsigned poopMana = 0x1f54, poopQueue = 0x1f58, hudStride = 0x6dc, bagDirty = 0x6ad;
@@ -144,7 +144,7 @@ void checkCrimeView(unsigned char* image) {
     require(!L.crimeView, "Base game registered an unavailable crime mode");
 #else
     require(L.crimeView, "Crime mode view is missing");
-    std::vector<unsigned char> game(0x26b00, 0), host(0x2f30, 0), guest(0x2f30, 0);
+    std::vector<unsigned char> game(0x26f00, 0), host(0x2f30, 0), guest(0x2f30, 0);
     field<Address>(image, gameGlobal) = address(game.data());
     teamPlayers = {address(host.data()), address(guest.data())};
     localPlayers = {address(guest.data())};
@@ -153,7 +153,7 @@ void checkCrimeView(unsigned char* image) {
     guest[0x161c] = 2;
     L.top = 0;
     require(L.crimeView(&L) == 1 && !L.success && L.output.empty(), "Read outside crime mode");
-    game[0x26644] = 1;
+    game[0x269f4] = 1;
     const auto empty = bytes("0000000000000000"
                              "0100ff0060000000000000"
                              "0200ff0060000000000000");
@@ -185,7 +185,7 @@ void checkCrimeView(unsigned char* image) {
     L.input = armed;
     for (int i = 0; i < 2; ++i)
         require(L.crimeView(&L) == 1 && L.success, "Valid or repeated crime view rejected");
-    require(field<float>(game.data(), 0x26648) == 3.5f && field<int>(game.data(), 0x26ac0) == -10 &&
+    require(field<float>(game.data(), 0x269f8) == 3.5f && field<int>(game.data(), 0x26e70) == -10 &&
                 host[0x2f10] == 1 && host[0x2f14] == 0 && guest[0x2f10] == 3 &&
                 guest[0x2f14] == 1 && guest[0x2f0a] == 11,
             "Crime view wrote the wrong HUD fields or actor");

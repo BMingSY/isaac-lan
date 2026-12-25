@@ -12,7 +12,7 @@ constexpr unsigned promptOffset = 0x1c33fc, selectionOffset = 0x80218, resultOff
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned promptOffset = 0x26c18, selectionOffset = 0x128, resultOffset = 0x12c;
+constexpr unsigned promptOffset = 0x26794, selectionOffset = 0x128, resultOffset = 0x12c;
 #endif
 namespace isaac::runtime {
 int slot = -1;

@@ -8,7 +8,7 @@ constexpr unsigned nightmareOffset = 0x211bc, stageOffset = 0x1ba0c;
 #else
 #include "engine/versions/repentance_plus/entrypoints.h"
 namespace backend = isaac::engine::repentance_plus;
-constexpr unsigned nightmareOffset = 0x21770, stageOffset = 0x1ba78;
+constexpr unsigned nightmareOffset = 0x21778, stageOffset = 0x1ba78;
 #endif
 #include <cstring>
 
