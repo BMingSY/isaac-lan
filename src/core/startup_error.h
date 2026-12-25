@@ -12,7 +12,7 @@ enum class Code : std::uint32_t {
     labEnvironment = 10,
     executablePath = 11,
     installationMarker = 12,
-    gameCompatibility = 13,
+    gameCompatibility = 13, // Only before hooks or import changes. The loader may unload the DLL.
     legacyDirectories = 14,
     importBinding = 15,
     roomUpdate = 16,
@@ -140,8 +140,11 @@ inline std::wstring message(const Failure& failure) {
         return {};
     const auto description = describe(failure.code);
     auto text = L"Isaac LAN 无法初始化（code " + std::to_wstring(value(failure.code)) + L" / " +
-                std::wstring(description.name) + L"）。游戏将关闭。\n\n" +
-                std::wstring(description.reason);
+                std::wstring(description.name) + L"）。";
+    if (failure.code != Code::gameCompatibility)
+        text += L"游戏将关闭。";
+    text += L"\n\n";
+    text += description.reason;
     if (!failure.path.empty())
         text += L"\n路径：" + failure.path;
     if (failure.systemError) {

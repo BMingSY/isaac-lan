@@ -64,8 +64,9 @@ void messages() {
             "Legacy directory failure still recommends changing game versions");
     const auto compatibility = message({Code::gameCompatibility, {}, {}, L"unsupported build"});
     require(compatibility.find(L"code 13") != compatibility.npos &&
+                compatibility.find(L"游戏将关闭") == compatibility.npos &&
                 compatibility.find(L"unsupported build") != compatibility.npos,
-            "Game compatibility evidence was lost");
+            "A compatibility report must preserve the cause without claiming game exit");
     const auto path = L"C:\\用户\\文档\\" + std::wstring(300, L'长') + L"\\startup.log";
     const Failure failure{
         Code::logInitialization, path, {13, std::generic_category()}, L"locked fixture"};

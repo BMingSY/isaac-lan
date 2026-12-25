@@ -15,6 +15,8 @@ extern "C" __declspec(dllexport) unsigned __cdecl IsaacLanLoaderABI() {
 extern "C" __declspec(dllexport) DWORD WINAPI IsaacLanBootstrap(void*) {
 #ifdef TEST_STARTUP_FAILURE
     return isaac::startup::value(isaac::startup::Code::logInitialization);
+#elif defined(TEST_GAME_MISMATCH)
+    return isaac::startup::value(isaac::startup::Code::gameCompatibility);
 #else
     return 0;
 #endif

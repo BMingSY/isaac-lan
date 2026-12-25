@@ -296,6 +296,12 @@ DWORD initialize() {
                     matchesLab ? (std::filesystem::path(env) / L".isaac-lan-lab").wstring()
                                : (directory / L".isaac-lan-install").wstring());
     isolated = selected == isaac::bootstrap::Profile::isolated;
+    // The loader may unload us on GAME_COMPATIBILITY. Check before changing
+    // configuration, starting services or installing any imports or hooks.
+    image = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
+    auto compatibilityError = isaac::build::checkFile(executable);
+    if (compatibilityError.empty())
+        compatibilityError = isaac::build::checkMemory(image);
     wchar_t documents[MAX_PATH]{};
     std::filesystem::path logDirectory;
     if (isolated)
@@ -304,12 +310,21 @@ DWORD initialize() {
     else {
         const auto result =
             SHGetFolderPathW(nullptr, CSIDL_PERSONAL, nullptr, SHGFP_TYPE_CURRENT, documents);
-        if (FAILED(result))
+        if (SUCCEEDED(result))
+            logDirectory = std::filesystem::path(documents) / L"My Games" /
+                           std::filesystem::path(isaac::engine::profile().documentsDirectory);
+        else if (compatibilityError.empty())
             return fail(StartupCode::documentsDirectory, {}, {},
                         L"SHGetFolderPathW HRESULT=" +
                             std::to_wstring(static_cast<unsigned long>(result)));
-        logDirectory = std::filesystem::path(documents) / L"My Games" /
-                       std::filesystem::path(isaac::engine::profile().documentsDirectory);
+    }
+    if (!compatibilityError.empty()) {
+        if (!logDirectory.empty() && isaac::logging::initialize(logDirectory))
+            log("game_compatibility=FAILED " + compatibilityError);
+        const auto code =
+            fail(StartupCode::gameCompatibility, executable, {}, wide(compatibilityError));
+        isaac::logging::shutdown();
+        return code;
     }
     const auto config = isaac::configuration::load(directory / L"isaac-lan/config.ini");
     settings = config.settings;
@@ -362,14 +377,6 @@ DWORD initialize() {
             SetEnvironmentVariableW(L"ISAAC_LAN_LAB_LOADER_READY", nullptr);
             log("startup_lab_environment=IGNORED foreign_executable");
         }
-    }
-    image = reinterpret_cast<std::uintptr_t>(GetModuleHandleW(nullptr));
-    auto compatibilityError = isaac::build::checkFile(executable);
-    if (compatibilityError.empty())
-        compatibilityError = isaac::build::checkMemory(image);
-    if (!compatibilityError.empty()) {
-        log("game_compatibility=FAILED " + compatibilityError);
-        return fail(StartupCode::gameCompatibility, executable, {}, wide(compatibilityError));
     }
     log("game_compatibility=PASS build=" + std::string(isaac::build::version()));
     isaac::input::install(image, log, installed);

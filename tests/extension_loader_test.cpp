@@ -15,6 +15,7 @@
 namespace {
 namespace fs = std::filesystem;
 using namespace isaac::updates;
+using isaac::startup::Code;
 void require(bool value, const char* detail) {
     if (!value)
         throw std::runtime_error(detail);
@@ -46,21 +47,24 @@ std::vector<char> gameImage(const isaac::engine::GameVersion& version) {
     std::copy(marker.begin(), marker.end(), image.begin() + version.markerRva);
     return image;
 }
-isaac::loader::Extension loadVersion(const fs::path& game,
-                                     const isaac::engine::GameVersion& version = *plus) {
+isaac::loader::Extension startVersion(const fs::path& game,
+                                      const isaac::engine::GameVersion& version = *plus) {
     const auto image = gameImage(version);
-    return isaac::loader::load(game, "0.6.3", image.data(), image.size());
+    return isaac::loader::start(game, "0.6.3", image.data(), image.size());
+}
+bool skipped(const isaac::loader::Extension& extension) {
+    return !extension.module && !extension.bootstrap && extension.failure.code == Code::success;
 }
 fs::path load(const fs::path& game, const isaac::engine::GameVersion* version = plus) {
-    const auto loaded = loadVersion(game, *version);
-    require(loaded.module && loaded.bootstrap, "load extension and bootstrap export");
+    const auto loaded = startVersion(game, *version);
+    require(loaded.module && loaded.bootstrap && loaded.failure.code == Code::success,
+            "load and start synthetic extension");
     using ModulePath = const wchar_t*(__cdecl*)();
     const auto proc = GetProcAddress(loaded.module, "IsaacLanTestModulePath");
     ModulePath path{};
     std::memcpy(&path, &proc, sizeof(proc));
     require(path != nullptr, "fixture path export");
     const fs::path result = path();
-    require(loaded.bootstrap(nullptr) == 0, "synthetic bootstrap completes without game code");
     FreeLibrary(loaded.module);
     return result;
 }
@@ -93,9 +97,8 @@ void workshopGamePatches(const fs::path& root, const fs::path& compatible,
     }
     fs::copy_file(compatible, game / payloadFile);
     auto unsupported = [&](const isaac::engine::GameVersion& version) {
-        const auto loaded = loadVersion(game, version);
-        require(!loaded.module && loaded.failure.code == isaac::startup::Code::gameCompatibility,
-                "unrecognized image must never run an old installed DLL");
+        require(skipped(startVersion(game, version)),
+                "unrecognized image must continue without an old installed DLL");
     };
     prepare(plusDir, compatible, "0.6.4", nextPlus);
     unsupported(nextPlus); // Legacy metadata cannot identify a new executable.
@@ -123,12 +126,11 @@ void workshopGamePatches(const fs::path& root, const fs::path& compatible,
     auto ambiguous = gameImage(nextBase);
     auto first = gameImage(nextPlus);
     std::copy(first.begin(), first.end(), ambiguous.begin());
-    require(isaac::loader::load(game, "0.6.3", ambiguous.data(), ambiguous.size()).failure.code ==
-                isaac::startup::Code::gameCompatibility,
-            "two intact matching editions are ambiguous");
+    require(skipped(isaac::loader::start(game, "0.6.3", ambiguous.data(), ambiguous.size())),
+            "two intact matching editions must leave the game playable without the extension");
     require(!fs::exists(cache) || fs::is_empty(cache), "ambiguous packages never enter the cache");
     write(baseDir / payloadFile, "interrupted transfer");
-    const auto intact = isaac::loader::load(game, "0.6.3", ambiguous.data(), ambiguous.size());
+    const auto intact = isaac::loader::start(game, "0.6.3", ambiguous.data(), ambiguous.size());
     require(intact.module, "a damaged second source cannot hide the one complete match");
     FreeLibrary(intact.module);
     prepare(baseDir, compatible, "0.6.5", nextBase, true);
@@ -153,7 +155,7 @@ int wmain(int argc, wchar_t** argv) {
     // Windows "Bad Image" dialog and blocking this unattended fixture.
     SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
     try {
-        require(argc == 5, "expected compatible, incompatible, failing and missing-export DLLs");
+        require(argc == 6, "expected five extension fixtures");
         wchar_t executable[32768]{};
         require(GetModuleFileNameW(nullptr, executable, std::size(executable)) != 0,
                 "locate fixture build directory");
@@ -163,6 +165,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto incompatible = binaryDirectory / fs::path(argv[2]).filename();
         const auto failing = binaryDirectory / fs::path(argv[3]).filename();
         const auto missingExport = binaryDirectory / fs::path(argv[4]).filename();
+        const auto gameMismatch = binaryDirectory / fs::path(argv[5]).filename();
         Temporary temporary;
         workshopGamePatches(temporary.root / "updates", compatible, incompatible);
         const auto missing = temporary.root / L"缺失.dll";
@@ -178,9 +181,17 @@ int wmain(int argc, wchar_t** argv) {
                 "Missing bootstrap export was misreported as a load failure");
         require(GetModuleHandleW(missingExport.filename().c_str()) == nullptr,
                 "Rejected DLL was not unloaded");
-        auto diagnostic = isaac::loader::loadInstalled(failing);
-        require(diagnostic.bootstrap != nullptr, "Load diagnostic fixture");
-        const auto status = diagnostic.bootstrap(nullptr);
+        const auto installed = temporary.root / "installed";
+        write(installed / ".isaac-lan-install", "IsaacLAN/1\n");
+        fs::copy_file(gameMismatch, installed / payloadFile);
+        require(skipped(startVersion(installed)), "pre-hook rejection must allow game startup");
+        require(GetModuleHandleW((installed / payloadFile).c_str()) == nullptr,
+                "incompatible extension remained loaded");
+        fs::copy_file(failing, installed / payloadFile, fs::copy_options::overwrite_existing);
+        auto diagnostic = startVersion(installed);
+        require(diagnostic.module && diagnostic.failure.code == Code::logInitialization,
+                "non-compatibility bootstrap failure must remain fatal");
+        const auto status = isaac::startup::value(diagnostic.failure.code);
         const auto message = isaac::loader::failureMessage(diagnostic, status);
         require(status == 29 && message.find(L"C:\\文档\\startup.log") != message.npos &&
                     message.find(L"system:5") != message.npos,
@@ -236,11 +247,12 @@ int wmain(int argc, wchar_t** argv) {
         }
         require(isaac::engine::identifyGame(image.data(), image.size()).ambiguous,
                 "ambiguous markers cannot choose a backend");
-        require(!isaac::loader::load(split, "0.6.3", image.data(), image.size()).module,
-                "unknown game cannot load a baseline");
+        require(skipped(isaac::loader::start(split, "0.6.3", image.data(), image.size())),
+                "ambiguous installed markers must skip both backends");
         fs::remove(split / "isaac-lan/backends" / plus->backend / payloadFile);
         fs::copy_file(compatible, split / payloadFile);
-        require(!loadVersion(split).module, "missing backend cannot adopt a leftover root DLL");
+        require(startVersion(split).failure.code == Code::extensionLoad,
+                "missing backend must fail instead of skipping or adopting a leftover root DLL");
         prepare(source, compatible, "0.6.4");
         auto active = load(game);
         require(active != game / payloadFile &&
@@ -248,7 +260,7 @@ int wmain(int argc, wchar_t** argv) {
                 "raw Workshop source is adopted before any mods refresh");
         require(isaac::updates::fileHash(active) == isaac::updates::fileHash(compatible),
                 "BCrypt verifies exact cached bytes");
-        const auto held = loadVersion(game);
+        const auto held = startVersion(game);
         require(held.module != nullptr, "hold an existing session DLL open");
         prepare(source, compatible, "0.6.5");
         const auto newer = load(game);
@@ -286,6 +298,16 @@ int wmain(int argc, wchar_t** argv) {
         GetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", previous, std::size(previous));
         SetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", lab.c_str());
         const auto isolated = load(labGame);
+        const isaac::engine::GameVersion unknownBuild{"repentance_plus", "1.9.7.21.J987", 0x180};
+        require(skipped(startVersion(game, unknownBuild)),
+                "foreign lab environment blocked a game");
+        require(startVersion(labGame, unknownBuild).failure.code == Code::gameCompatibility,
+                "unknown lab game must not start without profile isolation");
+        fs::copy_file(gameMismatch, labGame / payloadFile, fs::copy_options::overwrite_existing);
+        const auto mismatch = startVersion(labGame);
+        require(mismatch.module && mismatch.failure.code == Code::gameCompatibility,
+                "isolated bootstrap rejection must remain fatal and available for diagnostics");
+        FreeLibrary(mismatch.module);
         SetEnvironmentVariableW(L"ISAAC_LAN_LAB_ROOT", *previous ? previous : nullptr);
         require(isolated == labGame / payloadFile, "isolated fixture bypasses automatic updates");
         std::cout << "PASS native extension loading, ABI fallback, actual module path and lab "
