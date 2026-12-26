@@ -709,7 +709,14 @@ EntityType = {
     ENTITY_EFFECT = 1000,
 }
 PlayerType = { PLAYER_AZAZEL = 7 }
-WeaponType = { WEAPON_BRIMSTONE = 4, WEAPON_KNIFE = 3, WEAPON_TECH_X = 9 }
+WeaponType = {
+    WEAPON_TEARS = 1,
+    WEAPON_BRIMSTONE = 4,
+    WEAPON_KNIFE = 3,
+    WEAPON_TECH_X = 9,
+    WEAPON_BONE = 10,
+    WEAPON_SPIRIT_SWORD = 11,
+}
 CollectibleType = { COLLECTIBLE_CHOCOLATE_MILK = 69 }
 ItemType = { ITEM_PASSIVE = 1, ITEM_ACTIVE = 3 }
 CacheFlag = { CACHE_DAMAGE = 1, CACHE_FIREDELAY = 2 }
@@ -1361,6 +1368,134 @@ local function fakeEntity(kind, flags)
     end
     return e
 end
+test("dense outgoing fire cannot displace a shot on a collision course", function()
+    entities = {}
+    for i = 1, 96 do
+        local bullet = fakeEntity(EntityType.ENTITY_PROJECTILE)
+        bullet.Position, bullet.Velocity = Vector(280, 200), Vector(20, 0)
+        bullet.InitSeed = i
+        entities[i] = bullet
+    end
+    local incoming = fakeEntity(EntityType.ENTITY_PROJECTILE)
+    incoming.Position, incoming.Velocity = Vector(300, 160), Vector(-10, 0)
+    entities[97] = incoming
+    local obs = assert(observe.read(1, localInfo))
+    entities = {}
+    obs.clear = false
+    assert(#obs.dangers == 64)
+    assert(combat.move(obs, nil, "balanced", 0) & 12 ~= 0, "Ignored a head-on shot")
+end)
+test("a fast actor can dodge inside a pocket without leaving the walkable area", function()
+    local obs = snapshot()
+    obs.clear, obs.actor.speed = false, 400
+    obs.dangers = { { x = 206, y = 160, vx = -160, vy = 0, radius = 5 } }
+    for cell in ipairs(obs.map.walk) do
+        local pos = nav.position(obs.map, cell)
+        obs.map.walk[cell] = math.abs(pos.x - 160) <= 40 and math.abs(pos.y - 160) <= 40
+    end
+    local move = combat.move(obs, nil, "balanced", 0)
+    assert(move & 12 ~= 0, "Rejected all lateral steps because they end at a wall")
+end)
+test("ordinary tears catch a crossing target without bypassing range or cover", function()
+    local p = roster[2]
+    p.ShotSpeed = 1
+    p.HasWeaponType = function(_, kind)
+        return kind == WeaponType.WEAPON_TEARS
+    end
+    local obs = assert(observe.read(1, localInfo))
+    p.ShotSpeed, p.HasWeaponType = nil, nil
+    local target = { x = 340, y = 216, vx = 0, vy = -120, radius = 10, attackable = true }
+    assert(combat.shoot(obs, target, {}) == 32, "Waited until the enemy crossed the lane")
+    target.vy = 120
+    assert(combat.shoot(obs, target, {}) == 0)
+    target.vy, target.x = -120, 500
+    assert(combat.shoot(obs, target, {}) == 0)
+    target.x = 340
+    obs.shotLine = function()
+        return false
+    end
+    assert(combat.shoot(obs, target, {}) == 0)
+end)
+test("fast turns get direct shots if no reliable interception opens", function()
+    local obs, memory = snapshot(), { style = "balanced" }
+    obs.actor.tearSpeed, obs.controlDelay = 300, 0.2
+    local target = { id = "runner", x = 380, y = 160, radius = 10, attackable = true }
+    obs.enemies = { target }
+    local fired = 0
+    for frame = 1, 60 do
+        obs.frame, target.vy = frame, frame % 2 == 0 and 240 or -240
+        local buttons = combat.shoot(obs, combat.focus(obs, memory), memory)
+        if buttons ~= 0 then
+            assert(buttons == 32)
+            fired = fired + 1
+        end
+    end
+    assert(fired >= 2 and fired < 60, "Either starved the shot or never waited for a lead")
+    target.vy = 0
+    assert(combat.shoot(obs, target, memory) == 32, "Did not respond when the target stopped")
+    target.x, target.y, target.vx = 212, 60, -100
+    assert(combat.shoot(obs, target, memory) == 64, "Failed to intercept across a vertical lane")
+    target.breakable = true
+    assert(combat.shoot(obs, target, memory) == 0, "Applied motion lead to a breakable")
+end)
+test("player drift changes the predicted crossing, not charge controls", function()
+    local obs = snapshot()
+    obs.actor.tearSpeed = 300
+    local target = { id = "enemy", x = 310, y = 210, radius = 10, attackable = true }
+    assert(combat.shoot(obs, target, {}) == 0)
+    obs.actor.vy = 160
+    assert(combat.shoot(obs, target, {}) == 32)
+    obs.actor.vy = -160
+    assert(combat.shoot(obs, target, {}) == 0)
+    local p = roster[2]
+    for _, weapon in ipairs({
+        WeaponType.WEAPON_KNIFE,
+        WeaponType.WEAPON_BRIMSTONE,
+        WeaponType.WEAPON_TECH_X,
+    }) do
+        p.HasWeaponType = function(_, kind)
+            return kind == weapon or kind == WeaponType.WEAPON_TEARS
+        end
+        local actor = assert(observe.read(1, localInfo)).actor
+        p.HasWeaponType = nil
+        assert(actor.charge and not actor.melee and not actor.tearSpeed)
+    end
+end)
+test("sword and bone users close to striking distance and release between swings", function()
+    local p = roster[2]
+    for _, kind in ipairs({ WeaponType.WEAPON_BONE, WeaponType.WEAPON_SPIRIT_SWORD }) do
+        p.HasWeaponType = function(_, weapon)
+            return kind == weapon
+        end
+        local obs = assert(observe.read(1, localInfo))
+        p.HasWeaponType = nil
+        obs.clear = false
+        local target =
+            { id = "npc", x = 360, y = 160, radius = 10, attackable = true, contact = true }
+        obs.enemies, obs.dangers = { target }, { target }
+        assert(combat.shoot(obs, target, {}) == 0, "Swung at a distant target")
+        local bot, source, world = fixture()
+        world.clear, world.actor, world.enemies, world.dangers =
+            false, obs.actor, obs.enemies, obs.dangers
+        bot.command("on")
+        local swings, holding = 0, false
+        for frame = 1, 100 do
+            bot.step(frame)
+            local body = world.actor
+            local swing = source.mask & 240 ~= 0
+            if swing and not holding then
+                assert(source.mask & 32 ~= 0 and nav.distance(body, target) <= 90)
+                swings = swings + 1
+            end
+            holding = swing
+            local dx = (source.mask & 2 ~= 0 and 1 or 0) - (source.mask & 1 ~= 0 and 1 or 0)
+            body.vx = body.vx * 0.88 + dx * body.speed * 0.12
+            body.x = body.x + body.vx / 60
+            assert(nav.distance(body, target) > body.radius + target.radius)
+        end
+        assert(swings >= 2, "Never reached the enemy or kept the attack button held")
+    end
+end)
 test("lobby companions protect pedestals and share only nearby usable hearts", function()
     local host, first, second = roster[0], roster[2], fakePlayer(300)
     local previous = positions["0"].index

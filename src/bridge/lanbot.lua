@@ -274,13 +274,14 @@ return function(env, modules)
             bot.reason = blocked
         end
         local previous = (goal or interrupt) and bot.previous or 0
-        local move, _, candidates = combat.move(
+        local move, _, candidates, launch = combat.move(
             obs,
             waypoint,
             bot.style,
             previous,
             waypoint and goal and goal.door,
-            goal and goal.entering
+            goal and goal.entering,
+            bot.task == "attack" and target or nil
         )
         bot.stats.candidates = candidates
         bot.previous = move
@@ -308,7 +309,7 @@ return function(env, modules)
                 team.lanes[#team.lanes + 1] = goal
             end
         end
-        local shoot = combat.shoot(obs, target, bot)
+        local shoot = combat.shoot(obs, target, bot, launch)
         env.input(true, move | shoot)
         bot.stats.frames = bot.stats.frames + 1
         bot.stats.maxMs = math.max(bot.stats.maxMs, env.clock() - start)
