@@ -13,6 +13,7 @@
 
 namespace isaac::lan {
 class DatagramHost;
+void refreshPeerTimeout(ENetPeer& peer);
 inline constexpr std::size_t maxSocketQueueBytes = 262144;
 struct OutgoingPacket {
     std::vector<std::uint8_t> bytes;

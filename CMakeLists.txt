@@ -743,6 +743,7 @@ if(BUILD_TESTING)
         bulk-worker
         reliable-receive
         receive-isolation
+        datagram-retry
         world-deltas
         world-detail
         world-recovery-window

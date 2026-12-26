@@ -18,6 +18,7 @@ using namespace datagram;
 constexpr std::size_t maxDatagramMessage = maxWorldSize + 128;
 constexpr auto closeGrace = std::chrono::seconds(2);
 constexpr auto compatibilityTimeout = std::chrono::seconds(5);
+constexpr enet_uint32 pingIntervalMs = 250;
 struct PacketAccount {
     std::shared_ptr<ConnectionPipe> pipe;
     std::size_t bytes;
@@ -32,6 +33,17 @@ void ENET_CALLBACK releasePacket(ENetPacket* packet) {
     delete account;
 }
 } // namespace
+
+// ENet measures a timed-out command from its own last attempt, even
+// when newer ACKs prove the round trip still works. Allow one more
+// exponential retry on a live path without extending the hard deadline.
+void refreshPeerTimeout(ENetPeer& peer) {
+    constexpr enet_uint32 freshAckMs = 4 * pingIntervalMs;
+    const bool active = peer.lastReceiveTime && enet_time_get() - peer.lastReceiveTime < freshAckMs;
+    const enet_uint32 minimum = active ? 2 * ENET_PEER_TIMEOUT_MINIMUM : ENET_PEER_TIMEOUT_MINIMUM;
+    if (peer.timeoutMinimum != minimum)
+        enet_peer_timeout(&peer, ENET_PEER_TIMEOUT_LIMIT, minimum, ENET_PEER_TIMEOUT_MAXIMUM);
+}
 
 class DatagramHost {
   public:
@@ -153,11 +165,10 @@ struct DatagramConnection {
     Clock::time_point recoveryAt{};
     DatagramConnection(ENetPeer* value, std::shared_ptr<ConnectionPipe> connection, bool host)
         : peer(value), pipe(std::move(connection)), authority(host) {
-        // Keep ENet's default retry budget for reliable checkpoints on slow
-        // links. Session input/loading deadlines still own game liveness.
+        // Keep ENet's normal handshake and silent-peer deadlines.
         enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, ENET_PEER_TIMEOUT_MINIMUM,
                           ENET_PEER_TIMEOUT_MAXIMUM);
-        enet_peer_ping_interval(peer, 250);
+        enet_peer_ping_interval(peer, pingIntervalMs);
     }
     ~DatagramConnection() {
         // Releasing packets also releases their queue accounting.
@@ -448,6 +459,7 @@ struct DatagramConnection {
             }
             return true;
         }
+        refreshPeerTimeout(*peer);
         synchronizeSender();
         std::optional<std::vector<std::uint8_t>> input;
         bool receiptChanged = false;

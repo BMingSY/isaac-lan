@@ -2788,6 +2788,49 @@ struct WirePeer {
         sendPacket(envelope.bytes);
     }
 };
+void datagramRetry() {
+    // Reproduce a ping whose exponential retry lands on successive outages.
+    // Age just this sent command; ENet still decides whether to retry or close.
+    const auto survives = [](enet_uint32 ackAge, enet_uint32 retryMs, unsigned attempts) {
+        WirePeer receiver(true), sender;
+        sender.connect(receiver.endpoint->address.port);
+        until([&] {
+            sender.poll();
+            receiver.poll();
+            return receiver.peer && receiver.peer->state == ENET_PEER_STATE_CONNECTED &&
+                   sender.peer->state == ENET_PEER_STATE_CONNECTED;
+        });
+        auto& peer = *sender.peer;
+        enet_peer_ping(&peer);
+        enet_host_flush(sender.endpoint);
+        require(!enet_list_empty(&peer.sentReliableCommands), "No pending ping");
+        auto& ping =
+            *reinterpret_cast<ENetOutgoingCommand*>(enet_list_front(&peer.sentReliableCommands));
+        require((ping.command.header.command & ENET_PROTOCOL_COMMAND_MASK) ==
+                    ENET_PROTOCOL_COMMAND_PING,
+                "Unexpected reliable traffic before ping");
+        const auto now = enet_time_get();
+        ping.sendAttempts = attempts;
+        ping.roundTripTimeout = retryMs;
+        ping.sentTime = now - retryMs - 1;
+        peer.nextTimeout = now - 1;
+        peer.lastReceiveTime = now;
+        refreshPeerTimeout(peer);
+        peer.lastReceiveTime = now - ackAge;
+        peer.earliestTimeout = 0;
+        refreshPeerTimeout(peer);
+        sender.poll();
+        if (peer.state != ENET_PEER_STATE_CONNECTED)
+            return false;
+        require(ping.sendAttempts == attempts + 1, "The pending ping was never retried");
+        return true;
+    };
+    constexpr enet_uint32 fresh = 250, silent = 6000, lostPing = 8000;
+    constexpr unsigned retries = 7;
+    require(!survives(silent, lostPing, retries), "A silent link gained an extra retry");
+    require(!survives(fresh, 2 * lostPing, retries + 1), "Fresh ACKs masked a stuck transfer");
+    require(survives(fresh, lostPing, retries), "One lost ping closed a live connection");
+}
 void simultaneousJoins() {
     NetworkIo io;
     const BuildIdentity build{testVersion, "simultaneous-joins"};
@@ -5044,6 +5087,7 @@ int main(int argc, char** argv) {
          {"bulk-worker", bulkWorker},
          {"reliable-receive", reliableReceive},
          {"receive-isolation", receiveIsolation},
+         {"datagram-retry", datagramRetry},
          {"delivery-backpressure", deliveryBackpressure},
          {"delta-floor-boundary", deltaFloorBoundary},
          {"compression-limits", compressionLimits},
