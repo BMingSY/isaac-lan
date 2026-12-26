@@ -15,6 +15,7 @@ return function(env, modules)
         plan = planner.new(),
         stats = { frames = 0, maxMs = 0, blocked = 0, hits = 0 },
     }
+    local inputHistorySeconds = nav.controlDelay(math.huge, true)
     local modes = { run = true, explore = true, hold = true, follow = true }
     local function release()
         bot.lastFrame, bot.previous, bot.charging, bot.releasing = nil, 0, nil, nil
@@ -217,6 +218,18 @@ return function(env, modules)
         local breaking = bot.plan:obstacle(obs)
         local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
+        -- Replay the same in-flight controls for movement and the origin
+        -- of a ranged shot. Boss phase changes, doors and other players
+        -- do not offer a reliable long extrapolation window.
+        if
+            obs.pingMs
+            and target
+            and not (breaking or obs.boss or target.boss or target.rival or obs.clear)
+            and obs.actor.tearSpeed
+            and not obs.actor.melee
+        then
+            obs.controlDelay = nav.controlDelay(obs.pingMs, true)
+        end
         local goal = bot.plan:arrival(obs)
         if
             not goal
@@ -248,9 +261,10 @@ return function(env, modules)
         elseif kite then
             goal, bot.task, bot.reason = kite, "kite", nil
         elseif target then
-            goal = combat.goal(obs, target, bot.style, function(id)
-                return bot.plan:available(id, frame)
-            end, bot.aimId)
+            goal = not breaking and bot.focus and bot.focus.sidestep
+                or combat.goal(obs, target, bot.style, function(id)
+                    return bot.plan:available(id, frame)
+                end, bot.aimId)
             bot.aimId = goal and goal.id
             bot.task, bot.reason = breaking and "clear_obstacle" or "attack", nil
         else
@@ -314,7 +328,7 @@ return function(env, modules)
         else
             inputs[#inputs + 1] = input
         end
-        while #inputs > 32 or #inputs > 1 and inputs[2].at < obs.now - 0.4 do
+        while #inputs > 32 or #inputs > 1 and inputs[2].at < obs.now - inputHistorySeconds do
             table.remove(inputs, 1)
         end
         if

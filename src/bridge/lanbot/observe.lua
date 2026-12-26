@@ -324,9 +324,11 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 local descriptor = index >= 0 and level:GetRoomByIdx(index, position.dimension)
                 return position.dimension
                     .. ":"
-                    .. (descriptor and descriptor.Data and descriptor.SafeGridIndex or index)
+                    .. (descriptor and descriptor.Data and descriptor.SafeGridIndex or index),
+                    descriptor
             end
-            local currentRoom, leader = roomKey(position.index)
+            local currentRoom, currentDescriptor = roomKey(position.index)
+            local leader
             -- Count seats once even for characters with more than one body.
             local squad = companion and { count = 1, rank = 0, allies = {} } or nil
             local enemies = {}
@@ -356,6 +358,10 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                     elseif squad then
                         local actor = entry.player
                         local point = { x = actor.Position.X, y = actor.Position.Y }
+                        local speed = actor.Velocity
+                        if speed.X ~= 0 or speed.Y ~= 0 then
+                            point.vx, point.vy = speed.X * 60, speed.Y * 60
+                        end
                         squad.allies[#squad.allies + 1] = point
                         entry.x, entry.y = point.x, point.y
                         entry.health, entry.bot = actor:GetHearts() + actor:GetSoulHearts(), bot
@@ -512,7 +518,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             if info.authority == 0 then
                 local status = networkStatus and networkStatus() or {}
                 local ping = status["ping" .. info.slot]
-                result.controlDelay = nav.controlDelay(ping)
+                result.pingMs, result.controlDelay = ping, nav.controlDelay(ping)
             end
             if contactWorld ~= result.world or contactRoom ~= result.room then
                 contactWorld, contactRoom, contactSpeeds = result.world, result.room, {}
@@ -626,11 +632,20 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         ) and not player.CanFly
                     then
                         local timed = kind == GridEntityType.GRID_SPIKES_ONOFF
-                        local spikes = timed and grid:ToSpikes()
-                        -- Cleared vanilla rooms leave alternating spikes down
-                        -- with no scheduled transition; no cycle can be learned.
-                        local disabled = result.clear and spikes and spikes.Timeout < 0
-                        local safeFor = timed and terrain:spikes(index, grid.State, tick, disabled)
+                        local spikes = grid:ToSpikes()
+                        -- Solved pressure-plate rooms can freeze alternating
+                        -- spikes with a positive timeout. Require both the
+                        -- room's completion flag and a retracted spike.
+                        local solved = result.clear
+                            and currentDescriptor
+                            and (
+                                    currentDescriptor.Flags
+                                    & RoomDescriptor.FLAG_PRESSURE_PLATES_TRIGGERED
+                                )
+                                ~= 0
+                        local disabled = result.clear and spikes and (spikes.Timeout < 0 or solved)
+                        local safeFor = (timed or disabled)
+                                and terrain:spikes(index, grid.State, tick, disabled)
                             or 0
                         local zone = {
                             id = "spikes:" .. index,
@@ -638,7 +653,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                             x = pos.X,
                             y = pos.Y,
                             radius = 19,
-                            timed = timed,
+                            timed = timed or safeFor == math.huge,
                             safeFor = safeFor,
                         }
                         map.zones[#map.zones + 1] = zone

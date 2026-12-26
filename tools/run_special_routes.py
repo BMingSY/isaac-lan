@@ -59,6 +59,13 @@ def main():
         action="store_true",
         help="Start the Lamb ending on the first floor within the six-route suite",
     )
+    parser.add_argument(
+        "--lanbot-characters",
+        nargs=2,
+        choices=("isaac", "magdalene", "cain", "judas"),
+        help="Host and guest characters for --case lanbot-run",
+    )
+    parser.add_argument("--lanbot-seed", help="Eight-character seed for an unassisted LANBOT run")
     parser.add_argument("--port", type=int, default=30220)
     parser.add_argument("--latency-ms", type=int, default=75)
     parser.add_argument(
@@ -127,6 +134,12 @@ def main():
         parser.error("The LANBOT Greed challenge must run last")
     if "lanbot-run" in cases and cases[-1] != "lanbot-run":
         parser.error("The LANBOT unassisted run must run last")
+    if args.lanbot_characters and "lanbot-run" not in cases:
+        parser.error("--lanbot-characters requires --case lanbot-run")
+    if args.lanbot_seed is not None and "lanbot-run" not in cases:
+        parser.error("--lanbot-seed requires --case lanbot-run")
+    if args.lanbot_seed is not None and not re.fullmatch(r"[A-Z0-9]{8}", args.lanbot_seed):
+        parser.error("Use eight uppercase seed characters without spaces")
     labs = validate_owned_labs(
         [args.host.resolve(), args.client.resolve()], args.output.resolve(), count=None
     )
@@ -137,7 +150,14 @@ def main():
     if delivery_limits is not None:
         (output / "delivery-limits.json").write_text(json.dumps(delivery_limits, indent=2) + "\n")
     script = output / "suite.lua"
-    build(script, cases, first_floor=args.first_floor, lockstep=args.lockstep)
+    build(
+        script,
+        cases,
+        first_floor=args.first_floor,
+        lockstep=args.lockstep,
+        lanbot_seed=args.lanbot_seed,
+        lanbot_characters=args.lanbot_characters,
+    )
     protected = ProtectedLabs(labs, output, roles=("host", "client"))
     command = engine_command(
         labs,

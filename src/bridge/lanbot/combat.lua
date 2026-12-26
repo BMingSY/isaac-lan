@@ -22,11 +22,14 @@ return function(nav, hazards, items, createPvp)
     local velocityRetention = 0.775
     local coastLimit = 1 / (30 * (1 - velocityRetention))
     local sharedTargetCost, maxTargetCost = 85, 170
+    local focusHealthShots, focusBonus = 2, 45
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
     local crossingRangeWeight, maxLaneDelay = 0.5, 0.25
     local duelFlightTime = 0.2
     local bossRangeFraction, landingClearance = 0.9, 1.75
+    local landingDelay, landingSpeedFraction = 0.25, 0.5
+    local sidestepTiles, sidestepTimeout = 3, 60
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
     local function crowding(obs, point)
@@ -37,6 +40,20 @@ return function(nav, hazards, items, createPvp)
         local nearest = clearance
         for _, ally in ipairs(obs.squad.allies) do
             nearest = math.min(nearest, nav.distance(ally, point))
+            -- A moving ally can already be crossing the firing lane.
+            if ally.vx and ally.vy then
+                nearest = math.min(
+                    nearest,
+                    nav.segmentDistance(
+                        point.x,
+                        point.y,
+                        ally.x,
+                        ally.y,
+                        ally.x + ally.vx * coastLimit,
+                        ally.y + ally.vy * coastLimit
+                    )
+                )
+            end
         end
         if obs.assignments then
             for _, lane in ipairs(obs.assignments.lanes) do
@@ -72,7 +89,20 @@ return function(nav, hazards, items, createPvp)
                         score = score - 125
                     elseif obs.assignments then
                         local covering = obs.assignments.targets[enemy.id] or 0
-                        score = score + math.min(maxTargetCost, covering * sharedTargetCost)
+                        -- Let a second shooter finish an exposed boss. Further
+                        -- shooters still cover adds rather than wasting a volley.
+                        if
+                            covering == 1
+                            and enemy.boss
+                            and aimed
+                            and enemy.health
+                            and enemy.health > (obs.actor.damage or 0)
+                            and enemy.health <= focusHealthShots * (obs.actor.damage or 0)
+                        then
+                            score = score - focusBonus
+                        else
+                            score = score + math.min(maxTargetCost, covering * sharedTargetCost)
+                        end
                     end
                 end
                 if enemy.id == previous then
@@ -87,6 +117,38 @@ return function(nav, hazards, items, createPvp)
             end
         end
         return target
+    end
+    -- A rock or a moving shield can absorb every tear fired down the same
+    -- lane. If no other target exists, leave that lane briefly. Do this once
+    -- per failed attack, never on the ordinary per-frame aiming path.
+    local function sidestep(obs, target, style)
+        local p, map, settings = obs.actor, obs.map, combat.styles[style]
+        local dx, dy = target.x - p.x, target.y - p.y
+        local best, bestScore
+        for i = 2, #directions do
+            local dir = directions[i]
+            local x, y = dir[1], dir[2]
+            local lateral = math.abs(x * dy - y * dx)
+            if lateral > math.abs(x * dx + y * dy) then
+                for tiles = sidestepTiles, 1, -1 do
+                    local distance = map.step * tiles
+                    local goal = {
+                        x = p.x + x * distance,
+                        y = p.y + y * distance,
+                        id = "sidestep:" .. target.id .. ":" .. i,
+                    }
+                    if nav.line(map, p, goal, p.radius) then
+                        local risk = hazards.risk(obs, p, goal, 0, distance / p.speed, settings)
+                        local score = risk - distance + lanePenalty * crowding(obs, goal)
+                        if risk < settings.risk and (not bestScore or score < bestScore) then
+                            best, bestScore = goal, score
+                        end
+                        break
+                    end
+                end
+            end
+        end
+        return best
     end
     -- Keep useful targets, but give another enemy a turn if a lane is
     -- unreachable or repeated shots never reduce the target's health.
@@ -112,11 +174,37 @@ return function(nav, hazards, items, createPvp)
             if obs.frame - focus.since >= timeout then
                 focus.ignored, focus.retry = target.id, obs.frame + retryDelay
                 target = choose()
+                local p = obs.actor
+                if
+                    target.id == focus.id
+                    and focus.origin
+                    and not (target.boss or target.rival or p.melee or obs.royale or obs.boss or obs.clear)
+                    and target.health
+                    and nav.distance(p, focus.origin) <= obs.map.step
+                then
+                    focus.sidestep = sidestep(obs, target, memory.style)
+                    focus.stepUntil = obs.frame + sidestepTimeout
+                end
+                focus.origin = nil
                 focus.since, memory.aimId, memory.kite = obs.frame, nil, nil
                 memory.engagement = { phase = "seek", lastShot = obs.frame - aimTimeout }
             end
         else
-            focus.since = obs.frame
+            focus.since, focus.origin, focus.sidestep = obs.frame, nil, nil
+        end
+        if not focus.origin then
+            focus.origin = { x = obs.actor.x, y = obs.actor.y }
+        end
+        if
+            focus.sidestep
+            and (
+                obs.frame >= focus.stepUntil
+                or focus.id ~= target.id
+                or nav.distance(obs.actor, focus.sidestep) <= obs.actor.radius
+                or not nav.line(obs.map, obs.actor, focus.sidestep, obs.actor.radius)
+            )
+        then
+            focus.sidestep = nil
         end
         if focus.id ~= target.id then
             focus.directAt = nil
@@ -427,14 +515,13 @@ return function(nav, hazards, items, createPvp)
         local holdX = ((previous & 2) ~= 0 and 1 or 0) - ((previous & 1) ~= 0 and 1 or 0)
         local holdY = ((previous & 8) ~= 0 and 1 or 0) - ((previous & 4) ~= 0 and 1 or 0)
         local scale = holdX ~= 0 and holdY ~= 0 and 0.7071 or 1
-        local elapsed = 0
+        local elapsed, cursor, hold = 0, 1, previous
+        local history = obs.inputHistory
         while elapsed < delay do
-            local hold = previous
-            for _, input in ipairs(obs.inputHistory or {}) do
-                if input.at > (obs.now or 0) - delay + elapsed then
-                    break
-                end
-                hold = input.buttons
+            local instant = (obs.now or 0) - delay + elapsed
+            while history and history[cursor] and history[cursor].at <= instant do
+                hold = history[cursor].buttons
+                cursor = cursor + 1
             end
             holdX = ((hold & 2) ~= 0 and 1 or 0) - ((hold & 1) ~= 0 and 1 or 0)
             holdY = ((hold & 8) ~= 0 and 1 or 0) - ((hold & 4) ~= 0 and 1 or 0)
@@ -640,16 +727,27 @@ return function(nav, hazards, items, createPvp)
                 time = time,
             }
         end
+        -- A harmless landing marker can turn into contact plus a ring
+        -- before the next command arrives. Reserve up to one more tile,
+        -- within weapon reach, without projecting a charge past its turn.
+        local landingSpace
+        if restingBoss then
+            local buffer = delay >= landingDelay
+                    and math.min(obs.map.step, delay * p.speed * landingSpeedFraction)
+                or 0
+            local base = p.radius
+                + restingBoss.radius
+                + settings.margin
+                + obs.map.step * landingClearance
+            landingSpace = base + math.min(buffer, math.max(0, p.range - base))
+        end
         local function value(state)
             local score = state.score
             if obs.squad and not obs.clear and goal and not door then
                 score = score + movementPenalty * crowding(obs, state)
             end
             if restingBoss then
-                local space = p.radius
-                    + restingBoss.radius
-                    + settings.margin
-                    + obs.map.step * landingClearance
+                local space = landingSpace
                 local dx = math.abs(state.x - restingBoss.x)
                 local dy = math.abs(state.y - restingBoss.y)
                 score = score

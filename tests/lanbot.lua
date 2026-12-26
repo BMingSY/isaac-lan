@@ -345,6 +345,30 @@ test("blocked aim switches target but keeps a productive lane", function()
     obs.enemies = { a }
     assert(combat.focus(obs, memory) == a)
 end)
+test("an ineffective stationary volley changes lanes without crossing hazards", function()
+    local obs, memory = snapshot(), { style = "balanced" }
+    local enemy = { id = "alone", x = 310, y = 160, radius = 10, health = 12, attackable = true }
+    obs.clear, obs.enemies = false, { enemy }
+    obs.map.zones = { { x = 160, y = 120, radius = 23 } }
+    assert(combat.focus(obs, memory) == enemy)
+    obs.frame = 250
+    assert(combat.focus(obs, memory) == enemy)
+    local step = assert(memory.focus.sidestep)
+    assert(step.y > obs.actor.y and nav.line(obs.map, obs.actor, step, obs.actor.radius))
+    obs.frame, enemy.health = 251, 9
+    assert(combat.focus(obs, memory) == enemy and not memory.focus.sidestep)
+    obs.frame, obs.actor.x = 500, 250
+    assert(combat.focus(obs, memory) == enemy and not memory.focus.sidestep)
+    obs.frame, enemy.boss = 760, true
+    assert(combat.focus(obs, memory) == enemy and not memory.focus.sidestep)
+end)
+test("long extrapolation is reserved for tracking and remains bounded", function()
+    assert(nav.controlDelay(nil) == nav.controlDelay(100))
+    assert(nav.controlDelay(450) == nav.controlDelay(300))
+    assert(nav.controlDelay(450, true) == nav.controlDelay(400, true))
+    assert(nav.controlDelay(450, true) > nav.controlDelay(450))
+    assert(nav.controlDelay(150, true) == nav.controlDelay(150))
+end)
 test("healing yields to imminent danger and never buys a heart", function()
     local bot, source, obs = fixture()
     obs.clear, obs.actor.health = false, 1
@@ -551,6 +575,28 @@ test("run rejoins an unfinished fight after exhausting the free branch", functio
     obs.room, obs.doors, obs.leader = "0:85", { entrance }, { owner = 2, room = "0:86" }
     plan:observe(obs)
     assert(not plan:choose(obs, "run", "balanced"), "Exhausted bots can cross forever")
+end)
+test("a party bounced out of combat retries the free door only once", function()
+    local obs, plan = snapshot(), planner.new()
+    local entrance = door(2, "0:86")
+    local function enter(frame, here)
+        obs.frame, obs.clear = frame, here
+        obs.room = here and "0:85" or "0:86"
+        obs.doors = here and { entrance } or { door(0, "0:85") }
+        obs.leader = { owner = 2, room = obs.room }
+        plan:observe(obs)
+    end
+    enter(1, true)
+    enter(60, false)
+    enter(100, true)
+    assert(not plan:choose(obs, "explore", "balanced"))
+    entrance.cost = true
+    assert(not plan:choose(obs, "run", "balanced"))
+    entrance.cost = nil
+    assert(plan:choose(obs, "run", "balanced").door == entrance)
+    enter(165, false)
+    enter(211, true)
+    assert(not plan:choose(obs, "run", "balanced"))
 end)
 test("explore ignores known exit until next", function()
     local plan, obs = planner.new(), snapshot()
@@ -768,6 +814,39 @@ test("followers retrace a recent free stop if the leader crosses two doors", fun
     obs.world = "run:next"
     plan:observe(obs)
     assert(not plan:choose(obs, "follow"))
+end)
+test("followers take a known multihop route to the newest reachable stop", function()
+    local function follow(intermediate, first, change)
+        local obs, plan = snapshot(), planner.new()
+        obs.room, obs.leader = "Y", { owner = 1, room = "X" }
+        obs.doors = { door(2, "B", intermediate) }
+        plan:observe(obs)
+        obs.room, obs.doors = "X", { door(2, "Y", first), door(0, "A") }
+        for frame, room in ipairs({ "A", "B", "C" }) do
+            obs.frame, obs.leader.room = frame, room
+            plan:observe(obs)
+        end
+        if change then
+            change(obs)
+            plan:observe(obs)
+        end
+        local goal = plan:choose(obs, "follow")
+        return goal and goal.door.to
+    end
+    assert(follow() == "Y")
+    assert(follow({ cost = true }) == "A")
+    assert(follow({ skip = true }) == "A")
+    assert(follow({ locked = true }) == "A")
+    assert(follow(nil, { open = false }) == "A")
+    assert(not follow(nil, nil, function(obs)
+        obs.leader.owner = 2
+    end))
+    assert(not follow(nil, nil, function(obs)
+        obs.frame = 1000
+    end))
+    assert(not follow(nil, nil, function(obs)
+        obs.world = "another floor"
+    end))
 end)
 test("a clear exit may stop waiting only for separated bots", function()
     local obs, plan = snapshot(), planner.new()
@@ -1212,7 +1291,7 @@ test("timed traps wait for a sufficient window without cooling down a valid rout
     obs.map.timed, obs.map.speed = true, 200
     local spike = { id = "spike", x = 200, y = 160, radius = 19, timed = true, safeFor = 0 }
     obs.map.zones = { spike }
-    local goal = { id = "button", x = 280, y = 160 }
+    local goal = { id = "button", task = "press_button", x = 280, y = 160 }
     plan:observe(obs)
     local point, reason = plan:waypoint(obs, goal)
     assert(
@@ -1224,12 +1303,60 @@ test("timed traps wait for a sufficient window without cooling down a valid rout
     )
     obs.frame = 200
     assert(select(2, plan:waypoint(obs, goal)) == "wait_for_trap")
+    local looter = planner.new()
+    obs.clear = true
+    obs.pickups = { { id = "coin", x = goal.x, y = goal.y } }
+    looter:observe(obs)
+    local coin = assert(looter:choose(obs, "run", "balanced"))
+    assert(coin.task == "pickup")
+    assert(select(2, looter:waypoint(obs, coin)) == "wait_for_trap")
+    obs.frame, obs.actor.x = 315, 140
+    assert(select(2, looter:waypoint(obs, coin)) == "wait_for_trap")
+    obs.frame = 420
+    assert(select(2, looter:waypoint(obs, coin)) == "wait_for_trap")
+    obs.frame = 510
+    assert(select(2, looter:waypoint(obs, coin)) == "route_blocked")
+    assert(not looter:available(coin.id, obs.frame))
+    assert(not looter:choose(obs, "run", "balanced"))
+    assert(select(2, plan:waypoint(obs, goal)) == "wait_for_trap")
+    obs.actor.x = 120
     spike.safeFor = 0.1
     assert(not nav.path(obs.map, obs.actor, goal, 6))
     spike.safeFor = 2
     assert(plan:waypoint(obs, goal))
     spike.timed, obs.map.timed = false, false
     assert(select(2, plan:waypoint(obs, goal)) == "route_blocked")
+end)
+test("a long spike crossing waits on safe tiles between windows", function()
+    local obs, plan = snapshot(), planner.new()
+    local map = obs.map
+    obs.clear, map.timed, map.speed = false, true, 200
+    for cell = 1, #map.walk do
+        map.walk[cell] = cell >= 51 and cell <= 59
+    end
+    obs.actor.x, obs.actor.y = 80, 160
+    map.zones = {}
+    for _, x in ipairs({ 120, 160, 200, 280, 320, 360 }) do
+        map.zones[#map.zones + 1] = { x = x, y = 160, radius = 19, timed = true, safeFor = 1.1 }
+    end
+    local button = { id = "button", x = 400, y = 160, task = "press_button" }
+    plan:observe(obs)
+    local first = assert(plan:waypoint(obs, button))
+    assert(
+        first.x == 240
+            and first.y == 160
+            and nav.passable(map, first.x, first.y, 10, nil, math.huge)
+    )
+    obs.frame, obs.actor.x = 61, first.x
+    for _, zone in ipairs(map.zones) do
+        zone.safeFor = 0
+    end
+    assert(select(2, plan:waypoint(obs, button)) == "wait_for_trap")
+    obs.frame = 181
+    for _, zone in ipairs(map.zones) do
+        zone.safeFor = 1.1
+    end
+    assert(plan:waypoint(obs, button).x == button.x)
 end)
 test("complete spike cycles use simulation ticks and reset at identity boundaries", function()
     local terrain = modules["lanbot/terrain"]()
@@ -1441,7 +1568,8 @@ end
 local roster = { [0] = fakePlayer(100), [2] = fakePlayer(200) }
 local entities, paused, viewed = {}, false, false
 local greed, greedStage, greedWave, difficulty, challenge = false, 1, 0, 2, 0
-local aliases = {}
+local aliases, roomFlags = {}, 0
+RoomDescriptor = { FLAG_PRESSURE_PLATES_TRIGGERED = 1 }
 local room = {
     GetGridPosition = function(_, i)
         return Vector(i % 12 * 40, math.floor(i / 12) * 40)
@@ -1495,7 +1623,7 @@ Game = function()
                     return greedStage
                 end,
                 GetRoomByIdx = function(_, index)
-                    return { Data = {}, SafeGridIndex = aliases[index] or index }
+                    return { Data = {}, SafeGridIndex = aliases[index] or index, Flags = roomFlags }
                 end,
             }
         end,
@@ -3545,7 +3673,13 @@ test("cleared retracted spikes pass; unknown and active spikes still block", fun
     end
     assert(not nav.passable(observe.read(2, localInfo).map, 160, 160, 10))
     room.IsClear = isClear
+    spike.Timeout = 34
+    assert(not nav.passable(observe.read(3, localInfo).map, 160, 160, 10))
+    roomFlags = RoomDescriptor.FLAG_PRESSURE_PLATES_TRIGGERED
+    assert(nav.passable(observe.read(3, localInfo).map, 160, 160, 10))
     spike.State = 0
+    assert(not nav.passable(observe.read(3, localInfo).map, 160, 160, 10))
+    roomFlags = 0
     assert(not nav.passable(observe.read(3, localInfo).map, 160, 160, 10))
     spike.GetType = function()
         return GridEntityType.GRID_SPIKES
@@ -4912,6 +5046,20 @@ test("companions divide targets, share a lone threat and reset claims each frame
     a, b = step(7)
     assert(a == 32 and b == 16, "A stale assignment survived a room change")
     service.reset()
+end)
+test("two companions can finish an exposed boss while the third covers the adds", function()
+    local obs = snapshot()
+    local boss =
+        { id = "boss", x = 320, y = 160, radius = 20, attackable = true, boss = true, health = 6 }
+    local add = { id = "add", x = 20, y = 160, radius = 8, attackable = true }
+    obs.actor.damage = 3
+    obs.enemies, obs.clear = { add, boss }, false
+    obs.assignments = { targets = { boss = 1 }, lanes = {} }
+    assert(combat.target(obs, "balanced") == boss)
+    obs.assignments.targets.boss = 2
+    assert(combat.target(obs, "balanced") == add)
+    obs.assignments.targets.boss, boss.health = 1, 2
+    assert(combat.target(obs, "balanced") == add)
 end)
 test("companions spread on arrival and stay still at their positions", function()
     local leader = { owner = 1, room = "0:1", x = 180, y = 160 }

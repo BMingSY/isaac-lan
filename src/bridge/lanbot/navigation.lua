@@ -2,10 +2,10 @@
 local nav = {}
 -- Control travels back to the host after the snapshot reaches us. Keep the
 -- extrapolation bounded independently of the stale-view guard.
-local maxRoundTripMs, unknownPingMs = 300, 100
-function nav.controlDelay(pingMs)
+local maxRoundTripMs, combatRoundTripMs, unknownPingMs = 300, 400, 100
+function nav.controlDelay(pingMs, tracking)
     local roundTrip = pingMs and pingMs >= 0 and pingMs or unknownPingMs
-    return 1 / 30 + math.min(maxRoundTripMs, roundTrip) / 1000
+    return 1 / 30 + math.min(tracking and combatRoundTripMs or maxRoundTripMs, roundTrip) / 1000
 end
 function nav.distance(a, b)
     return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
@@ -210,6 +210,14 @@ local function pop(heap)
     end
     return first
 end
+local function trace(start, cell, map, prior, destination)
+    local path = destination and { destination } or {}
+    while cell ~= start do
+        table.insert(path, 1, nav.position(map, cell))
+        cell = prior[cell]
+    end
+    return path
+end
 function nav.path(map, from, to, radius, limit, door, ignoreTimed)
     local exact = nav.passable(map, to.x, to.y, radius, door, 0, nil, ignoreTimed)
     if not exact and not to.approachRadius then
@@ -223,9 +231,21 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
         return nil
     end
     local heap, cost, prior, closed = {}, { [start] = 0 }, {}, {}
+    local refuge, remaining
+    if map.timed and not ignoreTimed and to.task == "press_button" then
+        remaining = nav.distance(from, to) - map.step / 2
+    end
     push(heap, { cell = start, score = 0 })
     for _ = 1, limit or 640 do
         if #heap == 0 then
+            if refuge then
+                local crossing = trace(start, refuge, map, prior)
+                for _, point in ipairs(crossing) do
+                    if not nav.zonesAllow(map, point.x, point.y, radius, math.huge) then
+                        return nil, crossing
+                    end
+                end
+            end
             return nil
         end
         local cell = pop(heap).cell
@@ -237,15 +257,20 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
             and cell ~= start
             and nav.distance(p, to) <= to.approachRadius
         if nearby or exact and cell == target then
-            local path = nearby and {} or { to }
-            while cell ~= start do
-                table.insert(path, 1, nav.position(map, cell))
-                cell = prior[cell]
-            end
-            return path
+            return trace(start, cell, map, prior, not nearby and to)
         end
         if not closed[cell] then
             closed[cell] = true
+            -- A pressure plate puzzle may need several spike cycles. Only
+            -- stop on permanently safe ground reached by ordinary timed edges.
+            if remaining and cell ~= start then
+                local distance = nav.distance(p, to)
+                if
+                    distance < remaining and nav.passable(map, p.x, p.y, radius, door, math.huge)
+                then
+                    refuge, remaining = cell, distance
+                end
+            end
             local deltas = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
             if map.gridRecovery then
                 -- Restocking can leave the actor inside a protected purchase

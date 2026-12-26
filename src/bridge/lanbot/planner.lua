@@ -5,6 +5,8 @@ return function(nav, greed, items)
     local formationRadius = followStop - formationStop
     local doorClearance, arrivalDistance = 70, 84
     local breakTimeout, breakRetry, breakProgress = 60 * 4, 60 * 8, 8
+    local routeProgressTimeout, routeRetry = 60 * 3, 60 * 5
+    local quickReturnFrames = 60 * 2
     local methods = {}
     methods.__index = methods
     function planner.new()
@@ -78,6 +80,16 @@ return function(nav, greed, items)
         if self.room ~= obs.room then
             local previous = self.nodes[self.room]
             if previous then
+                -- Two players can both be pushed back through the entrance
+                -- before a fight starts. A quick return is not a clear.
+                if
+                    not previous.clear
+                    and previous.visits == 1
+                    and previous.enteredFrom == obs.room
+                    and obs.frame - previous.enteredAt <= quickReturnFrames
+                then
+                    node.unfinished = previousRoom
+                end
                 for _, edge in pairs(previous.edges) do
                     if edge.to == obs.room then
                         edge.open, edge.locked = true, false
@@ -91,6 +103,7 @@ return function(nav, greed, items)
             self.pendingPickup = nil
             self.progress = nil
             node.visits = node.visits + 1
+            node.enteredAt, node.enteredFrom = obs.frame, previousRoom
             self.room = obs.room
         end
         if changed or self.needsArrival then
@@ -278,12 +291,26 @@ return function(nav, greed, items)
         end
         return branch.regular, score, math.huge
     end
-    function methods:routes(obs, style, exitOnly, treasureOnly, destinationRoom)
+    function methods:routes(obs, style, exitOnly, treasureOnly, destinationRoom, trail)
         local circle = obs.royale and obs.royale.survival and obs.royale
         local queue, seen = { { room = obs.room, distance = 0 } }, { [obs.room] = true }
         local best, bestScore, resourceBlocked, pending
         local patrol, oldest
         local bestPriority, bestTravel = branch.regular, math.huge
+        -- One breadth-first pass covers both the leader and every recent
+        -- stop. The first path to a stop is shortest. Newer stops win ties
+        -- between destinations, even when that stop is farther away.
+        local stops, fallback, newest = nil, nil, 0
+        if trail and #trail > 1 then
+            stops = {}
+            for i = #trail - 1, 1, -1 do
+                local stop = trail[i]
+                if stop.room == obs.room or obs.frame - stop.at > trailLifetime then
+                    break
+                end
+                stops[stop.room] = i
+            end
+        end
         local cursor = 1
         while cursor <= #queue and cursor <= 512 do
             local entry = queue[cursor]
@@ -362,6 +389,9 @@ return function(nav, greed, items)
                             if destinationRoom and edge.to == destinationRoom then
                                 return goalForDoor(first)
                             end
+                            if stops and (stops[edge.to] or 0) > newest then
+                                fallback, newest = first, stops[edge.to]
+                            end
                             if not nextNode then
                                 if
                                     not destinationRoom
@@ -398,6 +428,9 @@ return function(nav, greed, items)
                     end
                 end
             end
+        end
+        if fallback then
+            return goalForDoor(fallback)
         end
         return best or patrol and goalForDoor(patrol), resourceBlocked, pending
     end
@@ -596,27 +629,7 @@ return function(nav, greed, items)
             return nil, "wait_for_party"
         end
         if leader.room ~= obs.room then
-            local route = self:routes(obs, nil, false, false, leader.room)
-            if not route and self.trail then
-                for index = #self.trail - 1, 1, -1 do
-                    local stop = self.trail[index]
-                    if stop.room == obs.room or obs.frame - stop.at > trailLifetime then
-                        break
-                    end
-                    for _, door in ipairs(obs.doors) do
-                        if
-                            door.to == stop.room
-                            and door.open
-                            and not (door.skip or door.locked or door.cost)
-                        then
-                            local goal = goalForDoor(door)
-                            if self:available(goal.id, obs.frame) then
-                                return goal
-                            end
-                        end
-                    end
-                end
-            end
+            local route = self:routes(obs, nil, false, false, leader.room, self.trail)
             return route, not route and "wait_for_route" or nil
         end
         local id = "follow:" .. leader.owner
@@ -891,20 +904,25 @@ return function(nav, greed, items)
         -- A teammate can still be fighting in a room we briefly entered.
         -- A visit is not a clear. Rejoin only after running out of other
         -- destinations, never on an explicit exit order or in Greed or PvP.
-        local leader = obs.leader
-        local unfinished = leader and self.nodes[leader.room]
-        if
-            mode == "run"
-            and not self.advance
-            and not obs.royale
-            and not obs.greed
-            and unfinished
-            and not unfinished.clear
-            and leader.room ~= obs.room
-        then
-            local assist = self:routes(obs, style, false, false, leader.room)
-            if assist then
-                return assist
+        if mode == "run" and not self.advance and not obs.royale and not obs.greed then
+            local leader = obs.leader
+            local unfinished = leader and self.nodes[leader.room]
+            if unfinished and not unfinished.clear and leader.room ~= obs.room then
+                local assist = self:routes(obs, style, false, false, leader.room)
+                if assist then
+                    return assist
+                end
+            end
+            local current = self.nodes[obs.room]
+            local room = current and current.unfinished
+            local fight = self.nodes[room]
+            if fight and not fight.clear and fight.visits == 1 then
+                -- Only retry the same free connection, once. A second
+                -- bounce or a closed door must not start a travel loop.
+                local retry = self:routes(obs, style, false, false, room)
+                if retry then
+                    return retry
+                end
             end
         end
         return nil,
@@ -924,8 +942,14 @@ return function(nav, greed, items)
         end
         -- Movement alone is not progress: oscillating across the same two
         -- tiles must eventually release an unreachable pickup or door.
+        -- A crossing may be mandatory, but a pickup never is. Keep the
+        -- best distance across spike cycles so a missed window cannot
+        -- restart the pickup timer forever.
+        local optionalPickup = goal.task == "pickup"
         if self.waitingTrap then
-            self.progress = nil
+            if not optionalPickup then
+                self.progress = nil
+            end
             self.stuckAt = obs.frame
         end
         if self.lastPosition and nav.distance(p, self.lastPosition) >= 5 then
@@ -933,20 +957,25 @@ return function(nav, greed, items)
         elseif not self.lastPosition then
             self.lastPosition, self.stuckAt = { x = p.x, y = p.y }, obs.frame
         elseif obs.frame - self.stuckAt > 120 and nav.distance(p, goal) > 16 then
-            self:block(goal.routeId or goal.id, obs.frame + 300)
+            self:block(goal.routeId or goal.id, obs.frame + routeRetry)
             self.goal, self.path, self.lastPosition = nil, nil, nil
             return nil, "route_blocked"
         end
-        if obs.clear and not self.waitingTrap and goal.task and goal.task ~= "follow" then
+        if
+            obs.clear
+            and (not self.waitingTrap or optionalPickup)
+            and goal.task
+            and goal.task ~= "follow"
+        then
             local distance = nav.distance(p, goal)
             local progress = self.progress
             -- A pickup can stay visible at point-blank range. Contact alone
             -- doesn't confirm collection or justify waiting forever.
-            local incomplete = distance > 16 or goal.task == "pickup"
+            local incomplete = distance > 16 or optionalPickup
             if not progress or progress.goal ~= self.goal or distance < progress.best - 6 then
                 self.progress = { goal = self.goal, best = distance, frame = obs.frame }
-            elseif incomplete and obs.frame - progress.frame > 180 then
-                self:block(goal.id, obs.frame + 300)
+            elseif incomplete and obs.frame - progress.frame > routeProgressTimeout then
+                self:block(goal.id, obs.frame + routeRetry)
                 self.goal, self.path, self.progress = nil, nil, nil
                 return nil, "route_blocked"
             end
@@ -962,6 +991,7 @@ return function(nav, greed, items)
             self.waitingTrap = nil
             return destination
         end
+        local refuge
         if
             not self.goal
             or self.goal.id ~= goal.id
@@ -970,21 +1000,24 @@ return function(nav, greed, items)
             or not nav.line(obs.map, p, self.path[1], p.radius, door)
         then
             self.pathAt = obs.frame
-            self.path = nav.path(obs.map, p, destination, p.radius, 640, door)
+            self.path, refuge = nav.path(obs.map, p, destination, p.radius, 640, door)
         end
         if not self.path then
             local spatial = obs.map.timed
                 and nav.path(obs.map, p, destination, p.radius, 640, door, true)
-            if spatial then
+            if spatial and refuge then
+                self.path = refuge
+            elseif spatial then
                 self.waitingTrap = self.waitingTrap or obs.frame
                 self.stuckAt = obs.frame
                 if obs.frame - self.waitingTrap > 1200 then
                     return nil, "needs_manual"
                 end
                 return nav.approachTimed(obs.map, p, spatial, p.radius, door), "wait_for_trap"
+            else
+                self:block(goal.routeId or goal.id, obs.frame + 180)
+                return nil, "route_blocked"
             end
-            self:block(goal.routeId or goal.id, obs.frame + 180)
-            return nil, "route_blocked"
         end
         self.waitingTrap = nil
         while

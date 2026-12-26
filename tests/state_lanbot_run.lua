@@ -1,4 +1,4 @@
--- Two ordinary Isaac players. The fixture only joins and enables LANBot.
+-- Two ordinary co-op players. The fixture only joins and enables LANBot.
 -- All navigation, combat, inventory changes and floor transitions are native.
 local native, host, port = assert(_IsaacLan), _IsaacLanTest.host, _IsaacLanTest.port
 local bridge = assert(_IsaacLanModules["api/public"])
@@ -14,13 +14,50 @@ local settleMs, exitTimeoutMs, pulsePeriod, pulseFrames = 3000, 30000, 30, 5
 local renders, linked, chosen, active, done = 0, false, false, false, false
 local moves, firing, ticks, rooms, cleared = 0, 0, 0, 0, 0
 local stage, start, progress, outcome = 1
+local slowMs, pauses, lastPause = 30000, 0, nil
+local seed = assert(_IsaacLanTest.lanbotSeed)
+local characters = assert(_IsaacLanTest.lanbotCharacters)
+local function character(id)
+    return assert(PlayerType["PLAYER_" .. characters[id]:upper()])
+end
+local floorStart, floorRooms, floorCleared, splitStart, longestSplit = nil, 0, 0, nil, 0
+local function reportFloor(now)
+    if floorStart then
+        Isaac.DebugString(
+            ("LAN_NETWORK LANBOT_RUN FLOOR stage=%d ms=%d rooms=%d cleared=%d"):format(
+                stage,
+                now - floorStart,
+                rooms - floorRooms,
+                cleared - floorCleared
+            )
+        )
+    end
+end
 local terminal, endedAt, saveRequested
 local shots, hits, health, lastRoom = { 0, 0 }, { 0, 0 }, {}, {}
 local visited = {}
-local maxStall, splitTicks, deaths, spendEvents = 0, 0, 0, 0
-local lastDead, coins = {}, {}
+local maxStall, splitTicks, deaths = 0, 0, 0
+local lastDead, coins, keys, bombs = {}, {}, {}, {}
+local drops = { COINS = 0, KEYS = 0, BOMBS = 0 }
 local function report(line)
     Isaac.DebugString("LAN_NETWORK LANBOT_RUN " .. line)
+end
+local function observeBalance(name, previous, value, id, key, room)
+    if previous[id] and value < previous[id] then
+        drops[name] = drops[name] + 1
+        report(
+            ("%s slot=%d room=%s tick=%d from=%d to=%d shop=%s"):format(
+                name,
+                id - 1,
+                key,
+                ticks,
+                previous[id],
+                value,
+                tostring(room:GetType() == RoomType.ROOM_SHOP)
+            )
+        )
+    end
+    previous[id] = value
 end
 local function finish()
     if not done then
@@ -35,6 +72,18 @@ local function result(reason, ending)
     end
     outcome = reason
     if host then
+        reportFloor(native.api_info().nowMs)
+        report(
+            ("SUMMARY seed=%s longest_split_s=%.2f host=%s guest=%s key_drops=%d bomb_drops=%d stalls_30s=%d"):format(
+                seed,
+                longestSplit / ticksPerSecond,
+                characters[1],
+                characters[2],
+                drops.KEYS,
+                drops.BOMBS,
+                pauses
+            )
+        )
         report(
             ("RESULT outcome=%s cleared=%s stage=%d rooms=%d cleared_rooms=%d shots0=%d shots1=%d hits0=%d hits1=%d simulation_s=%.2f native_ending=%s max_stall_s=%.2f split_s=%.2f deaths=%d coin_drops=%d"):format(
                 reason,
@@ -51,7 +100,7 @@ local function result(reason, ending)
                 maxStall / 1000,
                 splitTicks / ticksPerSecond,
                 deaths,
-                spendEvents
+                drops.COINS
             )
         )
     end
@@ -107,13 +156,24 @@ local function observe()
         return
     end
     local level = game:GetLevel()
-    stage = level:GetStage()
+    if not floorStart or stage ~= level:GetStage() then
+        reportFloor(now)
+        floorStart, floorRooms, floorCleared = now, rooms, cleared
+        stage = level:GetStage()
+    end
     if not start then
         assert(stage == 1 and game.Difficulty == 0 and not game:IsGreedMode())
+        local actual = game:GetSeeds():GetStartSeedString():gsub(" ", "")
+        assert(actual == seed, "Unexpected native LANBOT run seed " .. actual)
+        report("SEED " .. actual)
         start, progress = now, now
     end
     ticks = ticks + 1
     maxStall = math.max(maxStall, now - progress)
+    if now - progress >= slowMs and lastPause ~= progress then
+        lastPause, pauses = progress, pauses + 1
+        report(("NO_PROGRESS stage=%d tick=%d"):format(stage, ticks))
+    end
     local firstRoom
     local positions, heads = native.rooms_positions(), native.rooms_heads()
     for slot = 0, 1 do
@@ -121,7 +181,7 @@ local function observe()
             local seat, id = tostring(slot), slot + 1
             local player = Isaac.GetPlayer(assert(heads[seat]))
             if ticks == 1 then
-                assert(player:GetPlayerType() == PlayerType.PLAYER_ISAAC)
+                assert(player:GetPlayerType() == character(id))
             end
             local hp = player:GetHearts() + player:GetSoulHearts()
             if health[id] and hp < health[id] then
@@ -134,29 +194,28 @@ local function observe()
             local key = stage .. ":" .. pos.dimension .. ":" .. index
             if firstRoom and firstRoom ~= key then
                 splitTicks = splitTicks + 1
+                splitStart = splitStart or ticks
+                longestSplit = math.max(longestSplit, ticks - splitStart + 1)
+            elseif firstRoom then
+                splitStart = nil
             end
             firstRoom = key
             local dead = player:IsDead() or player:IsCoopGhost()
             if dead and not lastDead[id] then
                 deaths = deaths + 1
-                report(("DEATH slot=%d room=%s tick=%d"):format(slot, key, ticks))
-            end
-            lastDead[id] = dead
-            local balance = player:GetNumCoins()
-            if coins[id] and balance < coins[id] then
-                spendEvents = spendEvents + 1
                 report(
-                    ("COINS slot=%d room=%s tick=%d from=%d to=%d shop=%s"):format(
+                    ("DEATH slot=%d room=%s tick=%d ghost=%s"):format(
                         slot,
                         key,
                         ticks,
-                        coins[id],
-                        balance,
-                        tostring(room:GetType() == RoomType.ROOM_SHOP)
+                        tostring(player:IsCoopGhost())
                     )
                 )
             end
-            coins[id] = balance
+            lastDead[id] = dead
+            observeBalance("COINS", coins, player:GetNumCoins(), id, key, room)
+            observeBalance("KEYS", keys, player:GetNumKeys(), id, key, room)
+            observeBalance("BOMBS", bombs, player:GetNumBombs(), id, key, room)
             local seen = visited[key]
             if not seen then
                 seen = { combat = not room:IsClear() }
@@ -233,7 +292,7 @@ function _IsaacLanFrame()
     assert(s.phase ~= phase.failed and s.phase ~= phase.waiting, s.error)
     if s.phase == phase.lobby and not chosen then
         chosen = true
-        _IsaacLanCommand("choose", "0:1")
+        _IsaacLanCommand("choose", character(host and 1 or 2) .. ":1")
     end
     if
         host
@@ -243,7 +302,7 @@ function _IsaacLanFrame()
         and s.ready0 == 1
         and s.ready1 == 1
     then
-        _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
+        _IsaacLanCommand("start", ("%s:0:%d:%d"):format(seed, character(1), character(2)))
     end
     local info = native.api_info()
     if host and start and not outcome and info.nowMs - start >= limitMs then
