@@ -27,6 +27,7 @@ return function(deps)
         return result
     end
     local health = deps.health({ policy = policy, damage = invoke })
+    local FLIGHT_BONUS_LIMIT = 1 -- Half a heart per opponent per throw.
     local function reset()
         run, epoch, owners, actors, credits, previous = nil, nil, {}, {}, {}, {}
         lastTick, pending, settling = nil, {}, nil
@@ -210,7 +211,19 @@ return function(deps)
         local group, limit = entry.group, health.limit(actor)
         local spent = group.spent[id] or 0
         local groupLimit = math.min(limit, entry.limit or limit)
-        value = math.min(value * entry.scale, math.max(0, groupLimit - spent))
+        local scaled = value * entry.scale
+        if group.flightAt == tick and entry.interval > policy.continuousInterval then
+            -- A quick crossing still benefits from the firing cycle. A blade
+            -- lingering at the apex cannot collect the bonus on every tick.
+            local used = group.flight[id] or 0
+            local extra = math.min(
+                FLIGHT_BONUS_LIMIT - used,
+                value * math.max(0, group.flightScale - entry.scale)
+            )
+            group.flight[id] = used + extra
+            scaled = scaled + extra
+        end
+        value = math.min(scaled, math.max(0, groupLimit - spent))
         group.spent[id] = spent + value
         credit.amount, credit.at = credit.amount + value, tick
         credits[id] = credit
@@ -453,8 +466,7 @@ return function(deps)
                             damage = entity.CollisionDamage,
                             mode = (knife or laser and not laser.OneHit) and "continuous" or "shot",
                             -- A thrown knife only crosses its target briefly.
-                            -- Price the firing cycle, while held blades keep
-                            -- the continuous-contact rate and burst limits.
+                            -- Keep the throw cadence for the passing-hit bonus.
                             interval = knife
                                     and knife:IsFlying()
                                     and math.max(
