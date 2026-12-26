@@ -441,6 +441,8 @@ print("PASS LANBOT campaign native lifecycle, both actor shots, exit retry and c
 -- Focused behavior diagnostics must also initialize in the Release sandbox
 -- without io/LuaDebug; a missing set of behavior results cannot finish as PASS.
 do
+    local types = { ENTITY_ATTACKFLY = 18 }
+    local callbacks = { MC_ENTITY_TAKE_DMG = 1, MC_PRE_NPC_UPDATE = 2, MC_POST_FIRE_TEAR = 3 }
     local env = setmetatable({
         _IsaacLanTest = { host = true, port = "30000" },
         _IsaacLan = {
@@ -454,11 +456,17 @@ do
         end,
         _IsaacLanBotCommand = function() end,
         Isaac = {
-            AddCallback = function() end,
+            AddCallback = function(_, id, fn, filter)
+                assert(id and type(fn) == "function")
+                if id == callbacks.MC_PRE_NPC_UPDATE then
+                    assert(filter == types.ENTITY_ATTACKFLY, "Expected an attack fly filter")
+                end
+            end,
             DebugString = function() end,
             ConsoleOutput = function() end,
         },
-        ModCallbacks = { MC_ENTITY_TAKE_DMG = 1 },
+        EntityType = types,
+        ModCallbacks = callbacks,
     }, {
         __index = function(_, key)
             if key ~= "io" then
