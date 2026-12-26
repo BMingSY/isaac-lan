@@ -114,12 +114,18 @@ def check_lockstep(
             r"lockstep_replay=LIVE slot=1 verified=(\d+) tick=(\d+)", logs["host"]
         )
         starts = re.findall(r"lockstep_replay=START from=(\d+)", logs["client"])
+        cold = re.findall(r"lockstep_replay=BEGIN slot=1 from=0 next=(\d+)", logs["host"])
         match = (
             len(host) == (2 if mismatch else 1)
             and len(guest) == (3 if mismatch else 2)
             and bool(guest[0])
-            and len(guest[0]) < len(host[0])
             and guest[0] == host[0][: len(guest[0])]
+            # A divergent cold replay can trigger a shared restore before the
+            # next digest. In that case require the host's advancing cursor.
+            and (
+                len(guest[0]) < len(host[0])
+                or (mismatch and len(cold) == 1 and int(cold[0]) > int(guest[0][-1][0]))
+            )
             and len(handoffs) == (1 if mismatch else 2)
             and all(int(check) < int(tick) and check in dict(host[0]) for check, tick in handoffs)
             and [tick for _, tick in handoffs]
