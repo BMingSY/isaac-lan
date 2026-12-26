@@ -31,6 +31,7 @@ std::string newPlayerIdentity() {
 }
 namespace {
 using Clock = std::chrono::steady_clock;
+constexpr std::uint8_t cinematicReadyCode = 1, cinematicReleaseCode = 2;
 struct ModRejected : std::runtime_error {
     ModRejected() : std::runtime_error("帧同步 Mod 校验失败") {}
 };
@@ -221,6 +222,7 @@ struct Session::Impl {
                 p->resetWorldCache(integrationEpoch);
                 p->sendingStage.reset();
                 p->floorAfterLoad.reset();
+                p->cinematicAfterLoad.reset();
                 p->checkpoint.reset();
                 p->preparingCheckpoint.reset();
                 p->loadingAt = Clock::now();
@@ -486,11 +488,9 @@ struct Session::Impl {
         lobbyDirty = false;
         updateMods(true);
     }
-    void finishReturn() {
-        if (!hosting || state != Phase::returning || (returnedMask & activeMask) != activeMask)
-            return;
-        // A disconnected/rejoining seat has no completed local run. It is not
-        // part of this barrier or the next lobby's compact, connected roster.
+    void finishInactiveSeats() {
+        // A seat still joining has no completed local run. Discard its pending
+        // transfer, but retain the identity until the lobby is compacted.
         for (unsigned slot = 1; slot < maxPlayers; ++slot)
             if (peers[slot] && !(activeMask & (1u << slot))) {
                 Writer finish(Message::finish);
@@ -503,6 +503,11 @@ struct Session::Impl {
                 remove(slot);
             }
         incoming.clear();
+    }
+    void finishReturn() {
+        if (!hosting || state != Phase::returning || (returnedMask & activeMask) != activeMask)
+            return;
+        finishInactiveSeats();
         resetRun();
         for (unsigned slot = 1; slot < maxPlayers; ++slot)
             if (!peers[slot]) {
@@ -542,14 +547,18 @@ struct Session::Impl {
         w.u64(checksum);
         return w;
     }
+    static Writer cinematicRelease(std::uint32_t epoch) {
+        Writer release(Message::cinematic);
+        release.u32(epoch);
+        release.u8(cinematicReleaseCode);
+        return release;
+    }
     void finishCinematic() {
         if (!hosting || !cinematicEpoch || (cinematicReadyMask & activeMask) != activeMask)
             return;
-        Writer release(Message::cinematic);
-        release.u32(*cinematicEpoch);
-        release.u8(2);
+        const auto release = cinematicRelease(*cinematicEpoch);
         for (unsigned i = 1; i < playerCount; ++i)
-            if (peers[i] && (!lockstep || (activeMask & (1u << i))))
+            if (peers[i] && (activeMask & (1u << i)))
                 peers[i]->sendMessage(release);
         cinematicEpoch.reset();
         progress = Clock::now();
@@ -806,6 +815,28 @@ struct Session::Impl {
         sendWelcome(p, slot);
         lobbyDirty = true;
     }
+    void engineReady(unsigned slot, Peer& p) {
+        if (p.floorAfterLoad) {
+            // Recreate the destination locally, even if the original party has
+            // already resumed. This peer cannot play or hold up that party yet.
+            p.beginStage(*p.floorAfterLoad);
+            if (p.floorAfterLoad->cinematic) {
+                p.cinematicAfterLoad = p.floorAfterLoad->epoch;
+                p.loadingAt = Clock::now();
+            }
+            p.floorAfterLoad.reset();
+        }
+        if (p.cinematicAfterLoad)
+            return;
+        p.ready = true;
+        p.loadingAt.reset();
+        p.inputAt = Clock::now();
+        if (p.rejoining && !lockstep) {
+            activeMask |= 1u << slot;
+            p.rejoining = false;
+            p.waiting = false;
+        }
+    }
     void message(unsigned slot, Reader& r) {
         const auto type = static_cast<Message>(r.u8());
         auto& p = *peers[slot];
@@ -929,8 +960,17 @@ struct Session::Impl {
             }
             if (type == Message::cinematic && state == Phase::running) {
                 const auto epoch = r.u32();
-                if (!cinematicEpoch || epoch != *cinematicEpoch || r.u8() != 1 ||
-                    !(activeMask & (1u << slot)))
+                if (r.u8() != cinematicReadyCode)
+                    throw std::runtime_error("Invalid cinematic readiness");
+                if (p.cinematicAfterLoad == epoch) {
+                    p.cinematicAfterLoad.reset();
+                    engineReady(slot, p);
+                    if (cinematicEpoch != epoch) {
+                        p.sendMessage(cinematicRelease(epoch));
+                        return;
+                    }
+                }
+                if (cinematicEpoch != epoch || !(activeMask & (1u << slot)))
                     throw std::runtime_error("Invalid cinematic readiness");
                 cinematicReadyMask |= 1u << slot;
                 finishCinematic();
@@ -983,10 +1023,7 @@ struct Session::Impl {
                                            : startSettings.firstTick) ||
                     (p.checkpoint && !p.loaded))
                     throw std::runtime_error("Invalid engine readiness");
-                p.ready = true;
-                p.loadingAt.reset();
                 p.checkpoint.reset();
-                p.inputAt = Clock::now();
                 p.hasInput = false;
                 p.inputSequence = 0;
                 p.inputEvents = {};
@@ -997,17 +1034,7 @@ struct Session::Impl {
                 // stream would make prediction reject new inputs until catch-up.
                 sequences[slot] = 0;
                 syncLatency[slot] = {};
-                // A slow loader may have an older floor checkpoint. Deliver
-                // the latest native floor event before its first live view.
-                if (p.floorAfterLoad) {
-                    p.beginStage(*p.floorAfterLoad);
-                    p.floorAfterLoad.reset();
-                }
-                if (p.rejoining && !lockstep) {
-                    activeMask |= 1u << slot;
-                    p.rejoining = false;
-                    p.waiting = false;
-                }
+                engineReady(slot, p);
                 return;
             }
             if (type == Message::lockstepInput && lockstep) {
@@ -1182,7 +1209,7 @@ struct Session::Impl {
         }
         if (type == Message::cinematic && state == Phase::running) {
             const auto epoch = r.u32();
-            if (!cinematicEpoch || epoch != *cinematicEpoch || r.u8() != 2 ||
+            if (!cinematicEpoch || epoch != *cinematicEpoch || r.u8() != cinematicReleaseCode ||
                 !(cinematicReadyMask & (1u << localSlot)))
                 throw std::runtime_error("Invalid cinematic release");
             cinematicEpoch.reset();
@@ -1445,7 +1472,7 @@ struct Session::Impl {
                     }
                     continue;
                 }
-                if (!p.ready)
+                if (!p.ready && !p.cinematicAfterLoad)
                     continue;
                 if (p.sendingStage) {
                     auto transfer = std::make_shared<ReliableTransfer>();
@@ -1756,7 +1783,7 @@ bool Session::cinematicReady() {
     else {
         Writer ready(Message::cinematic);
         ready.u32(*impl->cinematicEpoch);
-        ready.u8(1);
+        ready.u8(cinematicReadyCode);
         impl->peers[0]->sendMessage(ready);
     }
     return true;
@@ -1770,6 +1797,10 @@ bool Session::beginEnding(unsigned ending, const Progress& progress, bool comple
         return *impl->ending == ending && impl->endingCompleted == completed;
     impl->ending = ending;
     impl->endingCompleted = completed;
+    // Only recipients of the ending can acknowledge return or restart.
+    // A late checkpoint acknowledgement must not change that roster.
+    if (!lockstep())
+        impl->finishInactiveSeats();
     Writer w(Message::ending);
     w.u8(static_cast<std::uint8_t>(ending));
     w.u8(completed);
@@ -2232,9 +2263,9 @@ std::optional<IntegrationMessage> Session::takeLifecycle() {
     return impl->lifecycle.take();
 }
 bool Session::checkpoint(const Start& settings, std::uint32_t tick) {
-    if (!impl->hosting || impl->state != Phase::running || settings.snapshot.empty() ||
-        settings.snapshot.size() > maxSnapshotSize || tick != impl->committed ||
-        settings.rules != impl->runRules)
+    if (!impl->hosting || impl->state != Phase::running || impl->ending || impl->cinematicEpoch ||
+        settings.snapshot.empty() || settings.snapshot.size() > maxSnapshotSize ||
+        tick != impl->committed || settings.rules != impl->runRules)
         return false;
     impl->setStartSettings(settings.metadata());
     impl->startSettings.firstTick = tick;
@@ -2264,7 +2295,8 @@ bool Session::checkpoint(const Start& settings, std::uint32_t tick) {
     return true;
 }
 bool Session::checkpointNeeded() const {
-    if (lockstep() || !impl->hosting || impl->state != Phase::running)
+    if (lockstep() || !impl->hosting || impl->state != Phase::running || impl->ending ||
+        impl->cinematicEpoch)
         return false;
     return std::any_of(impl->peers.begin(), impl->peers.end(),
                        [](const auto& p) { return p && p->accepted && p->waiting; });

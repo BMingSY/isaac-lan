@@ -22,6 +22,7 @@ struct Peer : Socket {
     std::shared_ptr<const PreparedCheckpoint> checkpoint;
     bool checkpointQueued = false;
     std::optional<Stage> floorAfterLoad;
+    std::optional<std::uint32_t> cinematicAfterLoad;
     std::shared_ptr<const Stage> sendingStage;
     std::optional<WorldState> pending;
     std::unique_ptr<WorldDetail> pendingDetail;

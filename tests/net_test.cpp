@@ -2092,7 +2092,152 @@ void stageEvents() {
     std::puts("PASS native floor begin precedes new state; automatic return retains identity until "
               "a checkpoint is supplied");
 }
+void rejoinDuringBarrier() {
+    enum class Timing { waiting, loading, playing, first, ending, deathWaiting, deathLoading };
+    for (auto timing : {Timing::waiting, Timing::loading, Timing::playing, Timing::first,
+                        Timing::ending, Timing::deathWaiting, Timing::deathLoading}) {
+        Group g(3);
+        g.ready();
+        g.step(0);
+        auto& host = *g.peers[0];
+        auto& guest = *g.peers[1];
+        auto& online = *g.peers[2];
+        guest.close();
+        until([&] {
+            g.poll();
+            return host.connectedMask() == 5;
+        });
+        g.step(1);
+        require(guest.reconnect(), "Reconnecting seat rejected");
+        until([&] {
+            g.poll();
+            return guest.phase() == Phase::waiting;
+        });
+        auto load = [&] {
+            Start saved = host.settings();
+            saved.snapshot.resize(4096, 0x41);
+            require(host.checkpoint(saved, 2), "Rejoin checkpoint failed");
+            until([&] {
+                g.poll();
+                return guest.phase() == Phase::running;
+            });
+        };
+        if (timing != Timing::waiting && timing != Timing::deathWaiting)
+            load();
+        const bool death = timing == Timing::deathWaiting || timing == Timing::deathLoading;
+        if (timing == Timing::ending || death) {
+            // Queue readiness without polling the host. The ending is committed first.
+            if (timing != Timing::deathWaiting)
+                require(guest.ready(), "Late guest ready rejected");
+            require(host.beginEnding(death ? ending::gameOver : ending::firstCinematic),
+                    "Could not send ending");
+            until([&] {
+                g.poll();
+                return guest.phase() == Phase::closed;
+            });
+            require(host.connectedMask() == 5 && !guest.takeEnding(),
+                    "Late loader joined an ending it could not receive");
+            until([&] {
+                g.poll();
+                return online.takeEnding().has_value();
+            });
+            if (death) {
+                auto fresh = host.settings().metadata();
+                fresh.seed = "QWERTY12";
+                require(host.restart(fresh), "Missing seat blocked game-over restart");
+                until([&] {
+                    g.poll();
+                    return online.takeRestart();
+                });
+                require(host.ready() && online.ready(), "Active players could not start");
+                g.step(0);
+                require(guest.reconnect(), "Restart lost the disconnected player's identity");
+                until([&] {
+                    g.poll();
+                    return guest.phase() == Phase::waiting && host.checkpointNeeded();
+                });
+                continue;
+            }
+            require(online.returnToLobby() && host.returnToLobby(), "Ending return failed");
+            until([&] {
+                host.poll();
+                online.poll();
+                guest.poll();
+                return host.phase() == Phase::lobby && online.phase() == Phase::lobby;
+            });
+            require(host.players() == 2 && online.slot() == 1, "A nonparticipant blocked return");
+            continue;
+        }
+        Stage movie;
+        movie.epoch = 1;
+        movie.level = 13;
+        movie.type = 1;
+        movie.animation = 1;
+        movie.cinematic = 25;
+        require(host.beginStage(movie), "Cinematic start failed");
+        until([&] {
+            g.poll();
+            return online.takeStage() == movie;
+        });
+        if (timing == Timing::waiting) {
+            Start saved = host.settings();
+            saved.snapshot.resize(4096, 0x41);
+            require(!host.checkpointNeeded() && !host.checkpoint(saved, 2),
+                    "Started rejoin from an unfinished cinematic");
+        }
+        auto play = [&] {
+            require(guest.ready(), "Local engine readiness failed");
+            until([&] {
+                g.poll();
+                return guest.takeStage() == movie;
+            });
+            require(guest.cinematicActive() && host.connectedMask() == 5,
+                    "Loading seat admitted before its movie");
+        };
+        if (timing == Timing::playing || timing == Timing::first)
+            play();
+        if (timing == Timing::first) {
+            require(guest.cinematicReady(), "Early movie completion rejected");
+            until([&] {
+                g.poll();
+                return host.connectedMask() == 7;
+            });
+            require(guest.cinematicActive(), "Guest resumed before the party");
+        }
+        require(host.cinematicReady() && online.cinematicReady(), "Online party failed movie");
+        until([&] {
+            g.poll();
+            return !host.cinematicActive() && !online.cinematicActive();
+        });
+        if (timing != Timing::first) {
+            require(host.connectedMask() == 5, "Guest admitted before local movie");
+        }
+        if (timing == Timing::waiting) {
+            require(!guest.takeStage() && guest.phase() == Phase::waiting,
+                    "Unloaded guest received movie");
+            load();
+            require(guest.ready(), "Guest could not return after party resumed");
+        } else if (timing != Timing::first) {
+            if (timing == Timing::loading)
+                play();
+            require(guest.cinematicActive(), "Unfinished local movie released");
+            require(guest.cinematicReady(), "Late movie completion rejected");
+        }
+        until([&] {
+            g.poll();
+            return !guest.cinematicActive() && host.connectedMask() == 7;
+        });
+        const auto step = g.step(2);
+        g.publish(step.tick);
+        until([&] {
+            g.poll();
+            return guest.takeState().has_value();
+        });
+    }
+}
+
 void stageDuringRejoin() {
+    rejoinDuringBarrier();
     Group g(2);
     g.ready();
     g.step(0);
