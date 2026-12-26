@@ -362,7 +362,7 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 
 - [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避和跨房跟队。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
 - [帧同步重连](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py) 的 `--takeover` 在普通对局通过联机聊天和菜单键调整建房偏好、队友不透明度与断线托管，检查当前模式不变，并检查离线时角色仍在模拟中。
-- [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔和停发结束到首次观察到新确认帧的时间。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。
+- [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔和停发结束到首次观察到新确认帧的时间。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。弱网客机另报 `outside_stall_gap_ms` 和最长间隔的起止帧 `longest_outside_stall`，排除与中继停发时段及其两侧计时误差重叠的间隔。其余样本仍包含随机丢包、限速和积压影响。
 
 捕风捉影使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case chasing-shadows --record`。双端在地下室和积水房间核对两名玩家、普通敌人、Boss 的本体和地面阴影，并用金币核对拾取物。夹具跳过普通房间，验证妈腿和妈心的原生地洞、撒旦宝箱进入暗室，以及羔羊的奖杯。全队领奖后，用相同种子的普通局对照画面。离线用例 `bridge.chasing-shadows` 覆盖重复更新、恢复和退出时的效果清理。
 

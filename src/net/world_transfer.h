@@ -50,29 +50,33 @@ class WorldTransfer {
          receivingStable = false;
     Clock::time_point fullAt{}, baselineAt{}, sentAt{};
     WorldPacing pacing;
-    int minimumLatency = 0;
     int networkLatency = -1;
     unsigned sinceComparison = 0;
     std::optional<std::uint32_t> transportReceipt;
 
+    static constexpr auto receiptSlack = std::chrono::milliseconds(34);
+    static constexpr auto congestedInterval = std::chrono::milliseconds(100);
+    std::chrono::milliseconds roundTrip(int latency) const {
+        return std::chrono::milliseconds(std::max({0, latency, networkLatency}));
+    }
+    bool awaitingDelivery(const Cached& view) const {
+        return baseline && !view.reliable && view.complete && transportReceipt &&
+               view.tick > *transportReceipt;
+    }
     // A lost realtime view needs no retransmission. Keep the longer timeout for
     // bootstrap, reliable recovery and views the network has already decoded.
     // Use the last shard's send time, since a slow emission can span several RTTs.
     bool expired(const Cached& view, int latency, Clock::time_point now) const {
         if (now - view.started >= lostStateAge)
             return true;
-        if (!baseline || view.reliable || !view.complete || !transportReceipt ||
-            view.tick <= *transportReceipt)
-            return false;
         constexpr auto minimumWait = std::chrono::milliseconds(160);
-        constexpr auto jitter = std::chrono::milliseconds(34);
-        const auto rtt = std::chrono::milliseconds(std::max({0, latency, networkLatency}));
-        return now - view.transmitted >= std::clamp(2 * rtt + jitter, minimumWait, lostStateAge);
+        return awaitingDelivery(view) &&
+               now - view.transmitted >=
+                   std::clamp(2 * roundTrip(latency) + receiptSlack, minimumWait, lostStateAge);
     }
     bool throttled(int latency, Clock::time_point now) const {
         if (flight.empty())
             return false;
-        constexpr auto congestedInterval = std::chrono::milliseconds(100);
         constexpr auto receiptFloor = std::chrono::milliseconds(200);
         const auto wait = std::max(receiptFloor, 2 * std::chrono::milliseconds(latency));
         return now - flight.front().started > wait && now - sentAt < congestedInterval;
@@ -145,17 +149,29 @@ class WorldTransfer {
             return 0;
         return pacing.optionalBudget();
     }
-    bool roomForWorldBytes() const {
-        std::size_t total = 0, onPath = 0;
+    bool roomForWorldBytes(int latency, Clock::time_point now) const {
+        std::size_t total = 0, onPath = 0, outstanding = 0;
         for (const auto& view : flight) {
             total += view.wireBytes;
-            if (!transportReceipt || view.tick > *transportReceipt)
+            if (!transportReceipt || view.tick > *transportReceipt) {
                 onPath += view.wireBytes;
+                ++outstanding;
+            }
         }
         // Game-thread ACKs own the compression cache. Network receipts free only
         // the link budget, even when rendering delays the application receipt.
-        return total < maxInFlightBytes &&
-               (!transportReceipt || onPath < pacing.flightBudget(minimumLatency));
+        if (total >= maxInFlightBytes)
+            return false;
+        if (!transportReceipt || onPath < pacing.flightBudget(latency))
+            return true;
+        // A single lost view can occupy the entire path budget. After one
+        // round trip, probe with fresh gameplay instead of retiring its ACK.
+        // The probe itself fills the second slot. Burst and rate limits still
+        // apply, and decoded views waiting for application are not probes.
+        if (outstanding != 1 || !awaitingDelivery(flight.back()))
+            return false;
+        const auto delay = std::max(congestedInterval, roundTrip(latency) + receiptSlack);
+        return now - flight.back().transmitted >= delay;
     }
     bool permitDatagram(std::size_t bytes) {
         return pacing.consume(bytes, Clock::now());
@@ -219,10 +235,11 @@ class WorldTransfer {
             return false;
         if (!flight.empty() && expired(flight.front(), latency, now))
             return true;
-        return flight.size() < window(latency) && roomForWorldBytes() &&
+        return flight.size() < window(latency) && roomForWorldBytes(latency, now) &&
                cachedBytes() < maxCachedBytes;
     }
-    void delivered(std::uint32_t tick, std::uint64_t bytes, std::uint64_t milliseconds) {
+    void delivered(std::uint32_t tick, std::uint64_t bytes, std::uint64_t milliseconds,
+                   Clock::time_point now = Clock::now()) {
         if (transportReceipt && tick <= *transportReceipt)
             return;
         const auto found = std::find_if(flight.begin(), flight.end(), [&](const Cached& item) {
@@ -234,7 +251,6 @@ class WorldTransfer {
             view = &*baseline;
         if (!view)
             return;
-        const auto now = Clock::now();
         const auto ms = std::chrono::duration<double, std::milli>(now - view->transmitted).count();
         // Receipt is generated on the network thread before Lua applies the world.
         // A queued relay can delay these probes without changing ENet's smoothed RTT.
@@ -291,7 +307,6 @@ class WorldTransfer {
     }
     std::optional<Writer> next(StateCompression& codec, int minimumLatency,
                                Clock::time_point now = Clock::now()) {
-        this->minimumLatency = minimumLatency;
         if (!sending && pending) {
             // Reduce publication frequency when receipts fall behind. Keep
             // parity groups intact instead of throttling individual datagrams.
@@ -303,7 +318,8 @@ class WorldTransfer {
             while (!flight.empty() && expired(flight.front(), minimumLatency, now))
                 flight.pop_front();
             if (!pacing.ready(datagram::mtu, now) || flight.size() >= window(minimumLatency) ||
-                !roomForWorldBytes() || cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
+                !roomForWorldBytes(minimumLatency, now) ||
+                cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
                 return {};
             sending = std::move(pending);
             pending.reset();

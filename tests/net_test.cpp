@@ -4285,6 +4285,61 @@ void reliableReceive() {
         rejects([&] { receiver.floor(changed); }, "Mixed rewind metadata accepted");
     }
 }
+void worldLossProbe() {
+    using namespace std::chrono_literals;
+    StateCompression codec;
+    WorldTransfer sender;
+    sender.epoch(1);
+    sender.observeLatency(119);
+    const auto start = WorldTransfer::Clock::now();
+    auto offer = [&](unsigned tick, auto when, std::size_t bytes) {
+        WorldState view;
+        view.tick = view.revision = tick;
+        view.epoch = 1;
+        view.bytes = {1, 2, 3};
+        sender.publish(std::move(view));
+        require(sender.next(codec, 70, when).has_value(), "No view on an open path");
+        sender.accountWire(tick, bytes);
+        sender.transmitted(tick, when);
+    };
+    // Sustained queuing after a 70 ms base RTT lowers the path budget to two MTUs.
+    for (unsigned sample = 0; sample <= 12; ++sample) {
+        const auto time = start + sample * 150ms;
+        const auto tick = 703 + sample;
+        offer(tick, time, 2500);
+        sender.delivered(tick, (sample + 1) * 2500, sample * 150, time + (sample ? 119ms : 70ms));
+        require(sender.acknowledge(1, tick), "Missing applied view");
+    }
+    require(sender.bytesPerSecond() == WorldPacing::minimumRate, "Link did not reach its floor");
+    // Both data shards were lost. The parity shard alone cannot yield a receipt.
+    const auto sent = start + 2s;
+    offer(719, sent - 20ms, 2903);
+    sender.transmitted(719, sent);
+    require(!sender.acknowledge(1, 715) && !sender.canCapture(70, false, sent + 140ms),
+            "Repeated receipt or early shard allowed a premature probe");
+    require(!sender.canCapture(210, false, sent + 165ms), "Probe ignored the path latency");
+    require(sender.canCapture(70, false, sent + 165ms), "Single lost view stalled the path");
+    offer(725, sent + 165ms, 960);
+    require(sender.inFlightStates() == 2 && sender.acknowledgedRevision() == 715,
+            "Probe displaced the old receipt or the application baseline");
+    require(!sender.canCapture(70, false, sent + 267ms), "Another probe bypassed the path budget");
+    sender.delivered(725, 33460, 2200, sent + 270ms);
+    require(sender.canCapture(70, false, sent + 270ms) && sender.acknowledgedRevision() == 715,
+            "Transport receipt changed the baseline or failed to release the path");
+    require(sender.acknowledge(1, 719) && sender.acknowledge(1, 725),
+            "Late application receipts were lost after a probe");
+    offer(730, sent + 300ms, 2903);
+    sender.accountWire(730, 2903, true);
+    require(!sender.canCapture(70, false, sent + 490ms), "Probe bypassed a reliable transfer");
+    sender.delivered(730, 36363, 2420, sent + 495ms);
+    // No application ACK for 730 yet. It occupies cache but no path bytes.
+    offer(736, sent + 500ms, 2903);
+    require(sender.canCapture(70, false, sent + 670ms),
+            "A decoded view suppressed the next single-loss probe");
+    offer(741, sent + 670ms, 960);
+    require(sender.inFlightStates() == 3 && sender.acknowledgedRevision() == 725,
+            "Probe retired an unapplied reliable transfer");
+}
 void worldRecoveryWindow() {
     using namespace std::chrono_literals;
     StateCompression codec;
@@ -4770,6 +4825,7 @@ int main(int argc, char** argv) {
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},
          {"world-recovery-window", worldRecoveryWindow},
+         {"world-loss-probe", worldLossProbe},
          {"sampled-compression", sampledCompression},
          {"capture-demand", captureDemand},
          {"wire-compression", wireCompression},
