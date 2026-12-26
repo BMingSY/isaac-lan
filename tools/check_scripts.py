@@ -58,7 +58,9 @@ def main():
             special, ["motion", "floor-items", "mod-integrations", "shared-curses", "ascent-compat"]
         )
         subprocess.run([LUAC, "-p", str(special)], check=True)
-        build_special(special, ["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"])
+        build_special(
+            special, ["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed", "lanbot-run"]
+        )
         subprocess.run([LUAC, "-p", str(special)], check=True)
         build_special(special, ["greed", "greedier"])
         subprocess.run([LUAC, "-p", str(special)], check=True)

@@ -1,7 +1,8 @@
 """Combine character and side-route fixtures without restarting game processes."""
 
-from testing.lua import ROOT, factory, write_suite
+import math
 import re
+from testing.lua import ROOT, factory, write_suite
 
 
 CASES = ("lazarus", "poop", "knife", "hush")
@@ -88,6 +89,7 @@ DIAGNOSTICS = (
     "lanbot-campaign",
     "lanbot-spiders",
     "lanbot-greed",
+    "lanbot-run",
     "room-entry",
     "client-room-entry",
     "mother-controls",
@@ -201,6 +203,7 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "lanbot-campaign": "state_lanbot_campaign.lua",
             "lanbot-spiders": "state_lanbot_spiders.lua",
             "lanbot-greed": "state_lanbot_greed.lua",
+            "lanbot-run": "state_lanbot_run.lua",
             "room-entry": "state_room_entry.lua",
             "client-room-entry": "state_client_room_entry.lua",
             "mother-controls": "state_mother_controls.lua",
@@ -317,26 +320,62 @@ def lanbot_behavior_passed(checkpoints):
     )
 
 
-def lanbot_greed_result(checkpoints):
-    results = [
-        line.split("LANBOT_GREED RESULT ", 1)[1]
-        for line in checkpoints
-        if "LANBOT_GREED RESULT " in line
-    ]
-    if len(results) != 1:
-        raise ValueError("Expected exactly one authoritative LANBOT Greed result")
-    values = dict(word.split("=", 1) for word in results[0].split())
+def _attempt_values(checkpoints, marker):
+    records = [line.split(marker, 1)[1] for line in checkpoints if marker in line]
+    if len(records) != 1:
+        raise ValueError(f"Expected exactly one {marker.strip()} record")
+    tokens = records[0].split()
+    result = dict(token.split("=", 1) for token in tokens)
+    if len(tokens) != len(result):
+        raise ValueError(f"Duplicate field in {marker.strip()}")
+    return result
+
+
+def _attempt_result(checkpoints, marker):
+    values = _attempt_values(checkpoints, marker)
     if values.get("outcome") not in {"win", "death", "stalled", "timeout", "bot_error"}:
-        raise ValueError("Unknown LANBOT Greed outcome")
+        raise ValueError("Unknown LANBOT run outcome")
     won = values["outcome"] == "win"
     if values.get("cleared") != str(won).lower():
-        raise ValueError("Greed outcome disagrees with the cleared flag")
-    for name in ("stage", "wave", "shots0", "shots1", "hits0", "hits1"):
-        values[name] = int(values[name])
-    for name in ("wall_s", "simulation_s"):
-        values[name] = float(values[name])
+        raise ValueError("Run outcome disagrees with the cleared flag")
+    if values.get("native_ending") not in ("true", "false"):
+        raise ValueError("Invalid ending flag")
     values["cleared"] = won
-    values["native_ending"] = values.get("native_ending") == "true"
-    if won and (values["stage"] != 7 or not values["native_ending"]):
+    values["native_ending"] = values["native_ending"] == "true"
+    for key in ("stage", "shots0", "shots1", "hits0", "hits1"):
+        values[key] = int(values[key])
+        if values[key] < 0:
+            raise ValueError(f"Negative {key}")
+    values["simulation_s"] = float(values["simulation_s"])
+    if not math.isfinite(values["simulation_s"]) or values["simulation_s"] < 0:
+        raise ValueError("Invalid simulation time")
+    if won and not values["native_ending"]:
+        raise ValueError("A win requires a native ending")
+    return values
+
+
+def lanbot_greed_result(checkpoints):
+    values = _attempt_result(checkpoints, "LANBOT_GREED RESULT ")
+    values["wave"] = int(values["wave"])
+    values["wall_s"] = float(values["wall_s"])
+    if values["cleared"] and values["stage"] != 7:
         raise ValueError("Greed win requires a native final-floor ending")
+    return values
+
+
+def lanbot_run_result(host, client):
+    marker = "LANBOT_RUN RESULT "
+    if any(marker in line for line in client):
+        raise ValueError("Only the host can report the LANBOT run result")
+    values = _attempt_result(host, marker)
+    values["rooms"] = int(values["rooms"])
+    values["cleared_rooms"] = int(values["cleared_rooms"])
+    if values["stage"] < 1 or not 0 <= values["cleared_rooms"] <= values["rooms"]:
+        raise ValueError("Invalid floor or room counters")
+    for role, records in (("host", host), ("client", client)):
+        evidence = _attempt_values(records, "LANBOT_RUN PASS attempt observed ")
+        counts = {key: int(evidence[key]) for key in ("move_inputs", "shoot_inputs")}
+        if min(counts.values()) < 0 or values["cleared"] and min(counts.values()) == 0:
+            raise ValueError(f"Invalid LANBOT input counters on {role}")
+        values[role] = counts
     return values

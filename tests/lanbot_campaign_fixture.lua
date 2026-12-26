@@ -32,10 +32,23 @@ for _, host in ipairs({ true, false }) do
         }
     end
     local players, viewing = {}, false
+    local health, backs = { 6, 6 }, 0
     for slot = 0, 1 do
         local index = slot
         local methods = {
             ControllerIndex = slot + 1,
+            GetHearts = function()
+                return health[index + 1]
+            end,
+            GetPlayerType = function()
+                return 0
+            end,
+            GetCollectibleCount = function()
+                return 0
+            end,
+            GetSoulHearts = function()
+                return 0
+            end,
             EntityCollisionClass = 4,
             Visible = true,
             GetEntityFlags = function()
@@ -113,7 +126,9 @@ for _, host in ipairs({ true, false }) do
             return true
         end,
         test_gamepad = function(buttons)
-            if buttons == 4096 then
+            if buttons == 0x2000 then
+                backs = backs + 1
+            elseif buttons == 4096 then
                 assert(
                     host and stage == 11 and clear or scene == 3,
                     "Menu confirmation outside native terminal reward/ending"
@@ -150,6 +165,10 @@ for _, host in ipairs({ true, false }) do
         end,
     }
     local game = {
+        Difficulty = 0,
+        IsGreedMode = function()
+            return false
+        end,
         GetNumPlayers = function()
             return 2
         end,
@@ -160,6 +179,9 @@ for _, host in ipairs({ true, false }) do
             return {
                 GetStage = function()
                     return stage
+                end,
+                GetRoomByIdx = function(_, index)
+                    return { SafeGridIndex = index }
                 end,
                 GetCurrentRoomIndex = function()
                     return roomIndex
@@ -228,6 +250,7 @@ for _, host in ipairs({ true, false }) do
             return game
         end,
         Vector = vec,
+        PlayerType = { PLAYER_ISAAC = 0 },
         EntityType = {
             ENTITY_THE_LAMB = 273,
             ENTITY_ISAAC = 102,
@@ -328,6 +351,8 @@ for _, host in ipairs({ true, false }) do
             prepared = phase == 3,
         }
     end
+    local originalFrame, originalGate, originalInput =
+        env._IsaacLanFrame, native.net_gate, native.input_bot
     local scenario = assert(loadfile(root .. "/tests/state_lanbot_campaign.lua", "t", env))()
     local inspect, observations = scenario.done, scenario.observations
     local coverage, terminal, fights, firing =
@@ -435,6 +460,77 @@ for _, host in ipairs({ true, false }) do
     env._IsaacLanFrame()
     assert(inspect())
     assert(table.concat(messages, "\n"):find("PASS full LANBOT campaign", 1, true))
+
+    -- Replay the unassisted fixture in the same model. No scripted movement,
+    -- extra items, or "next" command may supply progress for this scenario.
+    scenario.cleanup()
+    for _, reason in ipairs({ "stalled", "death", "win", "timeout" }) do
+        env._IsaacLanFrame, native.net_gate = originalFrame, originalGate
+        assert(native.input_bot == originalInput)
+        moves, items, messages, nextCalls = {}, {}, {}, 0
+        stage, phase, scene, roomIndex, clear = 1, 3, 2, 84, false
+        clock, returned, backs, paused = 0, false, 0, false
+        health[1], health[2] = 6, 6
+        positions["0"].index, positions["1"].index = 84, 84
+        local run = assert(loadfile(root .. "/tests/state_lanbot_run.lua", "t", env))()
+        native.net_gate(nil, function() end)
+        env._IsaacLanFrame()
+        hooks[2]()
+        for slot = 0, 1 do
+            callbacks[1](nil, { SpawnerEntity = players[slot] })
+        end
+        health[1], clear = 5, true
+        hooks[2]()
+        clock, positions["1"].index = 60000, 83
+        hooks[2]()
+        -- Returning to a previously visited room does not extend the deadline.
+        clock, positions["1"].index = 120000, 84
+        hooks[2]()
+        assert(not run.done())
+        if reason == "win" then
+            stage = 11
+            hooks[2]()
+            callbacks[2](nil, false)
+        elseif reason == "death" then
+            callbacks[2](nil, true)
+            scene, clock = 3, clock + 3500
+            for _ = 1, 30 do
+                env._IsaacLanFrame()
+            end
+            assert(backs > 0 and not run.done())
+        elseif reason == "stalled" then
+            clock = 151000
+            hooks[2]()
+        else
+            clock = 1200000
+            env._IsaacLanFrame()
+        end
+        phase, scene = Phase.lobby, 1
+        env._IsaacLanFrame()
+        local text = table.concat(messages, "\n")
+        local expected = reason == "death" and 31 or reason == "timeout" and 2 or 1
+        local count = ("move_inputs=%d shoot_inputs=%d"):format(expected, expected)
+        assert(run.done() and text:find("PASS attempt observed " .. count, 1, true), text)
+        if host then
+            assert(
+                text:find(
+                    "RESULT outcome=" .. reason .. " cleared=" .. tostring(reason == "win"),
+                    1,
+                    true
+                ),
+                text
+            )
+            assert(text:find("shots0=1 shots1=1 hits0=1 hits1=0", 1, true), text)
+            if reason ~= "win" then
+                assert(text:find("rooms=2 cleared_rooms=1", 1, true), text)
+            end
+        else
+            assert(not text:find("RESULT", 1, true))
+        end
+        assert(not next(moves) and not next(items) and nextCalls == 0)
+        run.cleanup()
+        assert(native.input_bot == originalInput)
+    end
 end
 print("PASS LANBOT campaign native lifecycle, both actor shots, exit retry and cleanup guards")
 
