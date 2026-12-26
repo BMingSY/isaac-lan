@@ -50,7 +50,7 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
                 before_vy=0,
                 after_vx=velocity,
                 after_vy=0,
-                correction_step=0,
+                correction_step=0.25 if frame == 11 else 0.5 if frame == 22 else 0,
                 **(
                     {"edge": edge, "injected_ms": round(edge * 11 / 60 * 1000) - 9}
                     if injected
@@ -81,6 +81,9 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
         assert result["injection_to_preview_p95_ms"] == result["injection_to_preview_max_ms"] == 9
         assert result["reversals"] == result["reversals_with_visible_movement"] == 25
         assert result["max_injection_to_reversed_movement_ms"] > 9
+        assert result["max_reversal_correction_step"] == 0.25
+        assert result["max_release_correction_step"] == 0.5
+        assert result["max_reversal_drift"] > 0
         assert result["releases"] == 25
         assert result["max_release_frame_displacement"] > 0
         assert result["max_release_excess"] == 0

@@ -745,6 +745,7 @@ if(BUILD_TESTING)
         receive-isolation
         world-deltas
         world-detail
+        world-recovery-window
         sampled-compression
         capture-demand
         delivery-backpressure

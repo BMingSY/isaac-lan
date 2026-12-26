@@ -120,6 +120,63 @@ do
     local nextStep = coast:step(stop, 2, speed, dt).X - first
     assert(nextStep > 0 and nextStep <= first - origin.X, "Late position accelerated a release")
 end
+-- The host advanced further along the old heading than the local preview.
+-- A fresh release or reversal must not inherit that correction as thrust.
+for _, hz in ipairs({ 30, 60, 120 }) do
+    local step, run = 1 / hz, hz / 5
+    for _, held in ipairs({ stop, left }) do
+        local model = prediction.new(origin)
+        for frame = 1, run do
+            model:step(right, frame, speed, step)
+        end
+        local prior = model.display
+        local sample = model.pending[math.floor(run * 0.6)]
+        local late = sample.position + Vector(24, 0)
+        model:confirm(late, sample.sequence, sample.velocity, 1)
+        local reversedAt
+        for elapsed = 1, 2 * hz do
+            local sequence = run + elapsed
+            local visible = model:step(held, sequence, speed, step)
+            assert(model.correctionStep <= 120 * step + 0.00001)
+            if elapsed == 1 then
+                assert(model.correctionStep < 0.00001, "Old heading accelerated the input edge")
+            end
+            if held == left then
+                if reversedAt then
+                    assert(visible.X <= prior.X + 0.001, "Turn lead pulled the body back")
+                elseif visible.X < prior.X - 0.1 then
+                    reversedAt = (elapsed - 1) * step
+                end
+            end
+            if elapsed % 2 == 0 then
+                model:confirm(model.position, sequence, model.velocity, elapsed)
+                model:confirm(late, sample.sequence, sample.velocity, 1)
+            end
+            prior = visible
+        end
+        assert(held == stop or reversedAt and reversedAt <= 1 / 15, "Correction delayed reversal")
+        assert(
+            (model.display - model.position):LengthSquared() < 0.0001,
+            "Correction failed to converge after braking"
+        )
+    end
+end
+-- Braking cannot defer a perpendicular adjustment. A reset retires the
+-- previous heading even when movement immediately resumes into its offset.
+do
+    local model = prediction.new(origin)
+    for sequence = 1, 10 do
+        model:step(right, sequence, speed, dt)
+    end
+    local last = model.display
+    model:confirm(last + Vector(12, 8), 10, model.velocity, 10)
+    local nextPoint = model:step(stop, 11, speed, dt)
+    assert(nextPoint.Y > last.Y and nextPoint.X > last.X, "Braking held back side correction")
+    model:reset(origin, 11, stop)
+    model:confirm(origin + right * 12, 11, stop, 11)
+    assert(model:step(stop, 12, speed, dt).X > origin.X, "New room inherited braking")
+end
+print("PASS delayed braking, turn lead, perpendicular recovery and room reset")
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))
