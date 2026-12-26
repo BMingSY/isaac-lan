@@ -281,7 +281,8 @@ return function(env, modules)
             previous,
             waypoint and goal and goal.door,
             goal and goal.entering,
-            bot.task == "attack" and target or nil
+            bot.task == "attack" and target or nil,
+            goal and goal.task == "press_button"
         )
         bot.stats.candidates = candidates
         bot.previous = move

@@ -711,6 +711,76 @@ test("observed doors replace stale edges and failures belong to their source roo
     plan:observe(obs)
     assert(not next(plan.nodes["0:3"].edges))
 end)
+test("reach both buttons through spike corridors without touching a spike", function()
+    local function cross(delayedFrames)
+        local bot, source, obs, info = fixture()
+        local p, map = obs.actor, obs.map
+        map.x, map.y, map.width, map.height, map.zones = 40, 120, 15, 9, {}
+        p.x, p.y, p.radius = delayedFrames == 0 and 306 or 334, 400, 10
+        obs.controlDelay = 1 / 30 + delayedFrames / 60
+        obs.buttons, obs.clear = {}, false
+        for row = 0, 8 do
+            for col = 0, 14 do
+                local cell = row * map.width + col + 1
+                local pos = nav.position(map, cell)
+                local side = math.min(col, 14 - col)
+                local rock = side == 1 and row == 2 or side <= 2 and row == 3
+                map.walk[cell] = side > 0 and row > 0 and row < 8 and not rock
+                if side == 2 and row == 2 then
+                    pos.id = "plate:" .. cell
+                    obs.buttons[#obs.buttons + 1] = pos
+                elseif
+                    (col == 7 and (row == 1 or row == 4))
+                    or math.max(math.abs(side - 4), math.abs(row - 4)) == 1
+                then
+                    pos.radius, pos.spike = 19, true
+                    map.zones[#map.zones + 1] = pos
+                    obs.dangers[#obs.dangers + 1] = pos
+                end
+            end
+        end
+        bot.command("on")
+        local retain = math.sqrt(0.775)
+        local history = {}
+        for tick = 1, 600 do
+            info.nowMs = tick * 1000 / 60
+            bot.step(tick)
+            history[tick] = source.mask
+            local mask = history[tick - delayedFrames] or 0
+            assert(bot.state == "running" and mask & 240 == 0)
+            local dx = ((mask & 2) ~= 0 and 1 or 0) - ((mask & 1) ~= 0 and 1 or 0)
+            local dy = ((mask & 8) ~= 0 and 1 or 0) - ((mask & 4) ~= 0 and 1 or 0)
+            local scale = dx ~= 0 and dy ~= 0 and 0.7071 or 1
+            p.vx, p.vy =
+                p.vx * retain + dx * scale * p.speed * (1 - retain),
+                p.vy * retain + dy * scale * p.speed * (1 - retain)
+            local x, y = p.x + p.vx / 60, p.y + p.vy / 60
+            -- Walls stop the player. A spike is passable in-game and must not
+            -- be treated as a wall that can brake a bad turn.
+            if not nav.passable(map, x, p.y, p.radius) then
+                assert(nav.zonesAllow(map, x, p.y, p.radius), "Crossed a spike horizontally")
+                x, p.vx = p.x, 0
+            end
+            if not nav.passable(map, x, y, p.radius) then
+                assert(nav.zonesAllow(map, x, y, p.radius), "Crossed a spike vertically")
+                y, p.vy = p.y, 0
+            end
+            p.x, p.y = x, y
+            for i, button in ipairs(obs.buttons) do
+                if nav.distance(p, button) < 14 then
+                    table.remove(obs.buttons, i)
+                    break
+                end
+            end
+            if #obs.buttons == 0 then
+                return
+            end
+        end
+        error("Stalled before activating both buttons")
+    end
+    cross(0)
+    cross(9) -- 75 ms each way at 60 Hz.
+end)
 test("buttons are attempted before room clear and need actual activation", function()
     local plan, obs = planner.new(), snapshot()
     obs.clear = false
@@ -842,6 +912,8 @@ EntityType = {
     ENTITY_PROJECTILE = 9,
     ENTITY_FIREPLACE = 33,
     ENTITY_STONEHEAD = 42,
+    ENTITY_GAPING_MAW = 235,
+    ENTITY_BROKEN_GAPING_MAW = 236,
     ENTITY_STONEY = 302,
     ENTITY_EFFECT = 1000,
 }
@@ -2520,6 +2592,16 @@ test("cleared retracted spikes pass; unknown and active spikes still block", fun
     room.IsClear = isClear
     spike.State = 0
     assert(not nav.passable(observe.read(3, localInfo).map, 160, 160, 10))
+    spike.GetType = function()
+        return GridEntityType.GRID_SPIKES
+    end
+    obs = observe.read(4, localInfo)
+    local memory = { task = "press_button", style = "balanced" }
+    local p = obs.actor
+    p.x, p.y, p.radius, p.vx, p.vy = 200, 160, 10, 0, 0
+    assert(not combat.interrupt(obs, memory), "Avoided an adjacent spike while in a safe lane")
+    obs.dangers[2] = { x = 240, y = 160, radius = 4, vx = -300 }
+    assert(combat.interrupt(obs, memory).task == "evade", "Ignored incoming fire on a button route")
     room.GetGridEntity = getGrid
 end)
 test(
@@ -3064,25 +3146,33 @@ test("clear room and native ending ignore positive-health replica boss statues",
     assert(not obs.exit and obs.enemies[1].attackable, "An unfinished fight must remain active")
     room.IsClear, entities = original, {}
 end)
-test("a nearby Stoney cannot hold aim while a vulnerable enemy survives", function()
-    local stoney, enemy = fakeEntity(20), fakeEntity(20)
+test("invulnerable mechanisms do not distract from vulnerable targets", function()
+    local mechanism, enemy = fakeEntity(20), fakeEntity(20)
     local old = room.IsClear
     room.IsClear = function()
         return false
     end
-    stoney.Type, stoney.Position, stoney.CollisionDamage =
-        EntityType.ENTITY_STONEY, Vector(240, 160), 0
+    mechanism.Position, mechanism.CollisionDamage = Vector(240, 160), 0
     enemy.Position = Vector(200, 300)
-    entities = { stoney, enemy }
-    for _, authority in ipairs({ 0, 1 }) do
-        localInfo.authority = authority
-        enemy.IsVulnerableEnemy = function()
-            return authority == 1
+    for _, kind in ipairs({
+        EntityType.ENTITY_STONEY,
+        EntityType.ENTITY_GAPING_MAW,
+        EntityType.ENTITY_BROKEN_GAPING_MAW,
+    }) do
+        mechanism.Type = kind
+        for _, authority in ipairs({ 0, 1 }) do
+            localInfo.authority = authority
+            enemy.IsVulnerableEnemy = function()
+                return authority == 1
+            end
+            entities = { mechanism, enemy }
+            local view = assert(observe.read(201, localInfo))
+            local memory = { style = "balanced", targetId = view.enemies[1].id }
+            local target = assert(combat.focus(view, memory))
+            assert(target.y == 300 and #view.dangers == 1)
+            entities = { mechanism }
+            assert(not combat.focus(observe.read(202, localInfo), memory))
         end
-        local view = assert(observe.read(201, localInfo))
-        local memory = { style = "balanced", targetId = view.enemies[1].id }
-        local target = assert(combat.focus(view, memory))
-        assert(target.y == 300 and #view.dangers == 1, "A Stoney distracted the bot")
     end
     localInfo.authority, room.IsClear, entities = 0, old, {}
 end)

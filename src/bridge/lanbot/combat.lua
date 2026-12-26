@@ -19,6 +19,8 @@ return function(nav, hazards, items)
     local crowdSize = 3
     local aimTimeout, retryDelay = 240, 150
     local escapeHold = 8
+    local velocityRetention = 0.775
+    local coastLimit = 1 / (30 * (1 - velocityRetention))
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
@@ -120,8 +122,13 @@ return function(nav, hazards, items)
     function combat.interrupt(obs, memory, available)
         local p, settings = obs.actor, combat.styles[memory.style]
         local horizon = math.min(0.35, (obs.controlDelay or 1 / 30) + 0.14)
-        local coast = { x = p.x + p.vx * horizon, y = p.y + p.vy * horizon }
-        if hazards.risk(obs, p, coast, 0, horizon, settings) >= settings.risk then
+        local pressing = memory.task == "press_button"
+        -- With released input, velocity decays each tick. Extending the current
+        -- speed through the full network delay can falsely predict a spike hit
+        -- and cancel a safe turn. Still check threats for the whole horizon.
+        local coastTime = pressing and math.min(horizon, coastLimit) or horizon
+        local coast = { x = p.x + p.vx * coastTime, y = p.y + p.vy * coastTime }
+        if hazards.risk(obs, p, coast, 0, horizon, settings, pressing) >= settings.risk then
             memory.escapeUntil = obs.frame + escapeHold
         end
         if obs.frame < (memory.escapeUntil or 0) then
@@ -340,7 +347,7 @@ return function(nav, hazards, items)
         local x, y = boss.x + vx * horizon, boss.y + vy * horizon
         return nav.segmentDistance(p.x, p.y, boss.x, boss.y, x, y) < p.radius + boss.radius + margin
     end
-    function combat.move(obs, goal, style, previous, door, entering, target)
+    function combat.move(obs, goal, style, previous, door, entering, target, pressing)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
         local gx, gy = goal and goal.x - p.x or 0, goal and goal.y - p.y or 0
@@ -397,7 +404,7 @@ return function(nav, hazards, items)
             holdY = ((hold & 8) ~= 0 and 1 or 0) - ((hold & 4) ~= 0 and 1 or 0)
             scale = holdX ~= 0 and holdY ~= 0 and 0.7071 or 1
             local dt = math.min(1 / 60, delay - elapsed)
-            local retain = 0.775 ^ (dt * 30)
+            local retain = velocityRetention ^ (dt * 30)
             startVx = startVx * retain + holdX * scale * p.speed * (1 - retain)
             startVy = startVy * retain + holdY * scale * p.speed * (1 - retain)
             local nextX, nextY = startX + startVx * dt, startY + startVy * dt
@@ -458,7 +465,7 @@ return function(nav, hazards, items)
             local progressX, progressY = state.progressX, state.progressY
             local time = state.time
             for _ = 1, steps do
-                local dt, retain = 1 / 30, 0.775
+                local dt, retain = 1 / 30, velocityRetention
                 vx = vx * retain + (arrived and 0 or direction[1]) * p.speed * (1 - retain)
                 vy = vy * retain + (arrived and 0 or direction[2]) * p.speed * (1 - retain)
                 local nextX, nextY = x + vx * dt, y + vy * dt
@@ -567,7 +574,8 @@ return function(nav, hazards, items)
                         { x = nextX, y = nextY },
                         time,
                         time + dt,
-                        settings
+                        settings,
+                        pressing
                     )
                 x, y, time = nextX, nextY, time + dt
                 if not arrived and not reached then
@@ -679,8 +687,8 @@ return function(nav, hazards, items)
             end
             evaluated = evaluated + 1
         end
-        if obs.clear and goal and best == 0 and nav.distance(p, goal) > 8 then
-            -- A fast actor near shop products can have a safe short step but
+        if (obs.clear or pressing) and goal and best == 0 and nav.distance(p, goal) > 8 then
+            -- A fast actor in a narrow aisle can have a safe short step but
             -- no safe sustained direction. Verify that step AND its full coast
             -- with released input, then reconsider on the next render frame.
             -- This does not shorten hazard checks or allow crossing a guard.

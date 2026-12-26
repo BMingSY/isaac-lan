@@ -499,18 +499,19 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         local disabled = result.clear and spikes and spikes.Timeout < 0
                         local safeFor = timed and terrain:spikes(index, grid.State, tick, disabled)
                             or 0
-                        map.zones[#map.zones + 1] = {
+                        local zone = {
                             id = "spikes:" .. index,
+                            spike = true,
                             x = pos.X,
                             y = pos.Y,
                             radius = 19,
                             timed = timed,
                             safeFor = safeFor,
                         }
+                        map.zones[#map.zones + 1] = zone
                         map.timed = map.timed or timed
                         if safeFor <= 0 then
-                            result.dangers[#result.dangers + 1] =
-                                { x = pos.X, y = pos.Y, radius = 19 }
+                            result.dangers[#result.dangers + 1] = zone
                         end
                     end
                 end
@@ -583,10 +584,12 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         and not friendly(e)
                     then
                         local targetable = (e:GetEntityFlags() & EntityFlag.FLAG_NO_TARGET) == 0
-                        -- Replicas cannot use vulnerability to filter Stoney.
-                        -- Keep its body in view without locking aim on it.
+                        -- Replica collision flags cannot identify invulnerable
+                        -- mechanisms. Track their bodies but never lock aim on them.
                         value.attackable = targetable
                             and e.Type ~= EntityType.ENTITY_STONEY
+                            and e.Type ~= EntityType.ENTITY_GAPING_MAW
+                            and e.Type ~= EntityType.ENTITY_BROKEN_GAPING_MAW
                             and not e:IsInvincible()
                             and (info.authority == 0 or e:IsVulnerableEnemy())
                         value.boss = e:IsBoss()
