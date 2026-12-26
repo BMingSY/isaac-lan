@@ -76,15 +76,65 @@ local function separatePair(spawns, routes)
     spawns[2], spawns[right] = spawns[right], spawns[2]
 end
 
+-- A locked encounter may leave the starting room on a tiny island. Prefer
+-- that area only when it fits the seats. Count mutually reachable ordinary
+-- rooms, so a one-way exit cannot provide another usable spawn.
+local function spawnArea(center, spawns, candidates, connections, routes, paths)
+    local reached = paths(center).distances
+    local complete = true
+    for _, start in ipairs(spawns) do
+        if not reached[start] or not routes[start].distances[center] then
+            complete = false
+            break
+        end
+    end
+    if complete then
+        return reached
+    end
+    local incoming, checked = {}, {}
+    for source, doors in pairs(connections) do
+        for _, target in ipairs(doors) do
+            if target >= 0 then
+                incoming[target] = incoming[target] or {}
+                table.insert(incoming[target], source)
+            end
+        end
+    end
+    local function component(start, forward)
+        local back = paths(start, incoming).distances
+        local area, count = {}, 0
+        for _, index in ipairs(candidates) do
+            if forward[index] and back[index] and index ~= center then
+                checked[index], area[index] = true, true
+                count = count + 1
+            end
+        end
+        return area, count
+    end
+    local best, size = component(center, reached)
+    if size < #spawns then
+        for _, index in ipairs(candidates) do
+            if index ~= center and not checked[index] then
+                local area, count = component(index, paths(index).distances)
+                if count > size then
+                    best, size = area, count
+                end
+            end
+        end
+    end
+    return best
+end
+
 return function(layout, candidates, connections, rooms, deps)
     local rules, enums = deps.rules, deps.enums
-    local function paths(start)
+    local function paths(start, edges)
+        edges = edges or connections
         local distances, parents, queue = { [start] = 0 }, {}, { start }
         local head = 1
         while head <= #queue do
             local index = queue[head]
             head = head + 1
-            for _, target in ipairs(connections[index] or {}) do
+            for _, target in ipairs(edges[index] or {}) do
                 local room = rooms[target]
                 local kind = room and room.Data.Type
                 if
@@ -109,27 +159,25 @@ return function(layout, candidates, connections, rooms, deps)
     end
     if not layout.zones then
         -- A corner can be isolated by a secret room or a locked encounter.
-        -- Substitute the closest unused ordinary room in the starting area.
+        -- Substitute the closest unused ordinary room in the selected area.
         if rooms[rules.center] then
-            local connected = paths(rules.center).distances
+            local connected =
+                spawnArea(rules.center, spawns, candidates, connections, routes, paths)
             local width = rules.width
             for seat, start in ipairs(spawns) do
-                if not connected[start] or not routes[start].distances[rules.center] then
-                    local best, gap, route
+                if not connected[start] then
+                    local best, gap
                     for _, index in ipairs(candidates) do
-                        if connected[index] and not routes[index] and index ~= rules.center then
+                        if connected[index] and not routes[index] then
                             local d = math.abs(index % width - start % width)
                                 + math.abs(index // width - start // width)
                             if not gap or d < gap then
-                                local path = paths(index)
-                                if path.distances[rules.center] then
-                                    best, gap, route = index, d, path
-                                end
+                                best, gap = index, d
                             end
                         end
                     end
                     if best then
-                        spawns[seat], routes[best], routes[start] = best, route, nil
+                        spawns[seat], routes[best], routes[start] = best, paths(best), nil
                     end
                 end
             end

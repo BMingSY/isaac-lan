@@ -268,4 +268,42 @@ do
     local final = layout.zones[#rules.zoneSizes]
     assert(routes[2].distances[final] and routes[86].distances[final])
 end
+-- The only doors out of the starting room lead to the two reserved bosses.
+-- A small side branch and a one-way exit do not fit all eight contestants.
+do
+    local edges = { [84] = { 83, 85 }, [83] = { 84 }, [85] = { 84 }, [0] = { 1 }, [1] = { 0 } }
+    local candidates = { 0, 1, 2, 84 }
+    edges[2] = {}
+    for index = 13, 23 do
+        candidates[#candidates + 1] = index
+        edges[index] = {}
+        if index > 13 then
+            table.insert(edges[index], index - 1)
+            table.insert(edges[index - 1], index)
+        end
+    end
+    table.insert(edges[15], 2)
+    local rooms = {}
+    for index in pairs(edges) do
+        local boss = index == 83 or index == 85
+        rooms[index] =
+            { Data = { Type = boss and enums.room.ROOM_BOSS or enums.room.ROOM_DEFAULT } }
+    end
+    local layout = { spawns = { 0, 1, 2, 13, 14, 16, 22, 23 }, players = 8 }
+    local routes = locations(layout, candidates, edges, rooms, {
+        rules = rules,
+        enums = enums,
+        random = function(low)
+            return low
+        end,
+    })
+    local target = layout.zones[#rules.zoneSizes]
+    local seen = {}
+    for _, start in ipairs(layout.spawns) do
+        assert(not seen[start] and start >= 13 and start <= 23, "Stranded or overlapping spawn")
+        assert(routes[start].distances[target], "Final room not reachable from surviving area")
+        seen[start] = true
+    end
+    assert(not seen[target] and not routes[0] and not routes[1] and not routes[2])
+end
 print("PASS resource quotas, native rooms, safe routes, random circles and repeated planning")
