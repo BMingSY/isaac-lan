@@ -30,7 +30,7 @@ return function(root)
             local sx, sy = s.x, s.y
             s.x, s.y = s.x + s.vx / fps, s.y + s.vy / fps
             s.remaining = s.remaining - 1
-            if hit(sx, sy, s, x, y, target) then
+            if target.attackable ~= false and hit(sx, sy, s, x, y, target) then
                 hits = hits + 1
                 table.remove(shots, i)
             elseif s.remaining <= 0 or s.x < 60 or s.x > 580 or s.y < 140 or s.y > 420 then
@@ -52,6 +52,7 @@ return function(root)
         local radians = math.atan(target.y - origin.y, target.x - origin.x) + angle
         return math.cos(radians) * velocity, math.sin(radians) * velocity
     end
+    local boss = dofile(root .. "/tests/offline/boss_combat.lua")(fps, aim, shot)
     return function(kind, latency, seed, stationary, timing)
         local world = arena(latency, stationary, timing)
         local p = world.player
@@ -75,17 +76,18 @@ return function(root)
         local firstHit, limit = 0, 12 * fps
         local dashPeriod, dashFrames, dashSpeed = 86, 37, 410
         local volleyPeriod, spread = 32, 0.37
+        local stepBoss, cycles, contacts = nil, 0, 0
         if kind == "strafe" then
             enemy.vy = (seed % 2 == 0 and 1 or -1) * (86 + seed % 5 * 12)
             enemy.y = 190 + seed * 23 % 180
         elseif kind == "dash" then
             enemy.threat = 2
             enemy.chaseSpeed = p.speed * 0.6
-        else
-            assert(kind == "barrage")
+        elseif kind ~= "barrage" then
+            stepBoss = boss(kind, seed, world, enemy, shots)
         end
         local function capture()
-            local hazards = { enemy }
+            local hazards = enemy.contact and { enemy } or {}
             for _, s in ipairs(shots) do
                 hazards[#hazards + 1] = s
             end
@@ -108,6 +110,10 @@ return function(root)
                 elseif phase == dashFrames then
                     enemy.vx, enemy.vy = 0, 0
                 end
+            elseif stepBoss then
+                if stepBoss(frame) then
+                    cycles = cycles + 1
+                end
             elseif (frame + seed * 7) % volleyPeriod == 0 then
                 for i = -1, 1 do
                     local vx, vy = aim(enemy, p, 345 + i * 35, i * spread)
@@ -116,9 +122,13 @@ return function(root)
             end
             world.physical(enemy, enemy.vx, enemy.vy, 1 / fps)
             local incoming = fly(shots, px, py, p)
-            if frame >= nextHit and (incoming > 0 or hit(ex, ey, enemy, px, py, p)) then
+            local contact = enemy.contact and hit(ex, ey, enemy, px, py, p)
+            if frame >= nextHit and (incoming > 0 or contact) then
                 p.health = p.health - 1
                 nextHit = frame + invulnerability
+                if contact then
+                    contacts = contacts + 1
+                end
             end
             local hits = fly(tears, ex, ey, enemy)
             if hits > 0 and firstHit == 0 then
@@ -139,6 +149,10 @@ return function(root)
                     { "cleared", cleared },
                     { "died", p.health == 0 },
                 }
+                if stepBoss then
+                    result[#result + 1] = { "boss_attacks", cycles }
+                    result[#result + 1] = { "contact_damage", contacts }
+                end
                 if timing then
                     result[#result + 1] =
                         { "decision_us", math.floor(world.decisionTime * 1e6 + 0.5) }

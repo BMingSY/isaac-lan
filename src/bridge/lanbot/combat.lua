@@ -22,6 +22,7 @@ return function(nav, hazards, items)
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
+    local bossRangeFraction, landingClearance = 0.9, 1.75
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
     local function crowding(obs, point)
@@ -148,6 +149,11 @@ return function(nav, hazards, items)
     function combat.goal(obs, target, style, available, previous)
         local p, settings = obs.actor, combat.styles[style]
         local distance = math.max(p.radius + target.radius + 18, p.range * settings.distance)
+        -- Against a lone contact boss allow time to sidestep its first rush.
+        -- Keep normal lanes during volleys, with adds, and for melee swings.
+        if target.boss and target.contact and not p.melee and #obs.dangers == 1 then
+            distance = math.max(distance, p.range * bossRangeFraction)
+        end
         local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
         -- range outside the room must not prevent approaching a corner enemy.
@@ -306,6 +312,26 @@ return function(nav, hazards, items)
         end
         local contact = contacts > 0
         local surrounded = contacts >= crowdSize and not obs.clear and not door
+        -- A harmless, untargetable boss can resume contact at its current
+        -- position. While idle, move off its footprint and line up a shot.
+        local restingBoss, nearest
+        if not obs.clear and not goal and not target and not door then
+            for _, enemy in ipairs(obs.enemies) do
+                if
+                    enemy.boss
+                    and not enemy.hidden
+                    and not enemy.attackable
+                    and not enemy.contact
+                then
+                    local distance = nav.distance(p, enemy)
+                    if
+                        distance <= p.range + enemy.radius and (not nearest or distance < nearest)
+                    then
+                        restingBoss, nearest = enemy, distance
+                    end
+                end
+            end
+        end
         local projectilePressure = #obs.dangers > contacts
         local delay = math.max(0, (obs.controlDelay or 1 / 30) - 1 / 30)
         local startX, startY, startVx, startVy = p.x, p.y, p.vx, p.vy
@@ -504,6 +530,16 @@ return function(nav, hazards, items)
             if obs.squad and not obs.clear and goal and not door then
                 score = score + movementPenalty * crowding(obs, state)
             end
+            if restingBoss then
+                local space = p.radius
+                    + restingBoss.radius
+                    + settings.margin
+                    + obs.map.step * landingClearance
+                local dx = math.abs(state.x - restingBoss.x)
+                local dy = math.abs(state.y - restingBoss.y)
+                score = score
+                    + (math.min(dx, dy) + math.abs(math.max(dx, dy) - space)) * distanceWeight
+            end
             if surrounded then
                 score = score + escapeCost(obs, state, settings)
             end
@@ -564,7 +600,8 @@ return function(nav, hazards, items)
                 evaluated = evaluated + 1
             end
         end
-        local launch = p.tearSpeed and { x = startX, y = startY, vx = startVx, vy = startVy }
+        local launch = p.tearSpeed
+            and { x = startX, y = startY, vx = startVx, vy = startVy, opening = restingBoss }
         return best, bestScore, evaluated, launch
     end
     function combat.aimed(obs, target)
@@ -624,10 +661,46 @@ return function(nav, hazards, items)
         end
     end
     local swingHold, releaseFrames, directFallback = 3, 3, 24
+    local turnFrames, stalledChargeFrames = 2, 30
+    local function readyToRelease(p, frame, button, memory)
+        local hold = memory.charging
+        local weapon = p.weapon or p.melee
+        if not hold or hold.weapon ~= weapon then
+            hold = { weapon = weapon, since = frame }
+            memory.charging = hold
+        end
+        if p.melee then
+            return frame - hold.since >= swingHold
+        end
+        -- Release fires along the last held direction. Give a changed lane
+        -- one full input sample before sending neutral.
+        if hold.button ~= button then
+            hold.button, hold.turned = button, frame
+        end
+        local progress = p.chargeProgress
+        if progress and progress < 1 and progress ~= hold.progress then
+            hold.progress, hold.since = progress, frame
+        end
+        if frame - hold.turned < turnFrames then
+            return false
+        end
+        if not progress then
+            return frame - hold.since >= p.charge
+        end
+        -- A client can still see the previous shot's full meter. Only a
+        -- fresh cycle can shorten the timer. Bound the wait if the meter stalls.
+        return (progress >= 1 and hold.progress ~= nil)
+            or frame - hold.since >= math.max(stalledChargeFrames, p.charge)
+    end
     function combat.shoot(obs, target, memory, launch)
         local aimed, button = combat.aimed(obs, target)
         if not target or not target.attackable then
             memory.charging, memory.releasing = nil, nil
+            -- Ordinary tears can already be in flight when the boss lands.
+            -- Never consume a charge or override a vulnerable target for this.
+            if not target and launch and launch.opening then
+                return intercept(obs, launch.opening, launch) or 0
+            end
             return 0
         end
         local p = obs.actor
@@ -662,10 +735,7 @@ return function(nav, hazards, items)
             return 0
         end
         memory.releasing = nil
-        if not memory.charging then
-            memory.charging = obs.frame
-        end
-        if obs.frame - memory.charging >= (p.charge or swingHold) and aimed then
+        if readyToRelease(p, obs.frame, button, memory) and aimed then
             memory.charging = nil
             memory.releasing = obs.frame + releaseFrames
             return 0 -- Span a 30 Hz capture; a one-render release can be lost.

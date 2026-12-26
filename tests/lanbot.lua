@@ -795,8 +795,8 @@ EntityType = {
 PlayerType = { PLAYER_AZAZEL = 7 }
 WeaponType = {
     WEAPON_TEARS = 1,
-    WEAPON_BRIMSTONE = 4,
-    WEAPON_KNIFE = 3,
+    WEAPON_BRIMSTONE = 2,
+    WEAPON_KNIFE = 4,
     WEAPON_TECH_X = 9,
     WEAPON_BONE = 10,
     WEAPON_SPIRIT_SWORD = 11,
@@ -1452,6 +1452,72 @@ local function fakeEntity(kind, flags)
     end
     return e
 end
+test("a visible boss can signal a landing, hidden bodies cannot", function()
+    local boss = fakeEntity(20)
+    boss.IsBoss = function()
+        return true
+    end
+    boss.IsInvincible = boss.IsBoss
+    boss.CollisionDamage = 0
+    entities = { boss }
+    local function observeBoss()
+        local obs = assert(observe.read(1, localInfo))
+        local enemy = obs.enemies[1]
+        assert(enemy.boss and not enemy.attackable and not enemy.contact and #obs.dangers == 0)
+        return enemy
+    end
+    assert(not observeBoss().hidden)
+    boss.Visible = false
+    assert(observeBoss().hidden)
+    boss.Visible = true
+    boss.GetEntityFlags = function()
+        return EntityFlag.FLAG_NO_TARGET
+    end
+    assert(observeBoss().hidden)
+    entities = {}
+end)
+test("idle bots sidestep the landing but reserve charged shots and prioritize adds", function()
+    local bot, source, obs = fixture()
+    local boss = {
+        id = "boss",
+        boss = true,
+        radius = 30,
+        x = 160,
+        y = 160,
+        contact = false,
+        attackable = false,
+    }
+    obs.clear, obs.enemies, obs.actor.tearSpeed = false, { boss }, 300
+    bot.command("mode hold")
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(source.mask & 15 ~= 0, "Waited under the landing point")
+    boss.x = 280
+    bot.step(3)
+    assert(source.mask & 240 == 32, "Missed a clear lane before landing")
+    obs.shotLine = function()
+        return false
+    end
+    bot.step(4)
+    assert(source.mask & 240 == 0)
+    obs.shotLine = function()
+        return true
+    end
+    obs.actor.tearSpeed, obs.actor.charge = nil, 30
+    bot.step(5)
+    assert(source.mask & 240 == 0)
+    obs.actor.tearSpeed, obs.actor.charge = 300, nil
+    obs.enemies[2] = { id = "add", attackable = true, x = 160, y = 60, radius = 10 }
+    bot.step(6)
+    assert(source.mask & 240 == 64 and bot.targetId == "add")
+    obs.enemies[2], boss.hidden = nil, true
+    bot.step(7)
+    assert(source.mask == 0)
+    boss.hidden, obs.clear = false, true
+    bot.step(8)
+    assert(source.mask == 0 and bot.state == "running")
+end)
 test("dense outgoing fire cannot displace a shot on a collision course", function()
     entities = {}
     for i = 1, 96 do
@@ -1544,6 +1610,137 @@ test("player drift changes the predicted crossing, not charge controls", functio
         p.HasWeaponType = nil
         assert(actor.charge and not actor.melee and not actor.tearSpeed)
     end
+end)
+test("charge weapons release on the primary slot of the accepted view", function()
+    local pose = dofile(root .. "/src/bridge/sync/weapon_pose.lua")
+    local p, info = roster[2], {}
+    for key, value in pairs(localInfo) do
+        info[key] = value
+    end
+    local target = { id = "enemy", x = 340, y = 160, radius = 10, attackable = true }
+    local kind, bytes
+    p.HasWeaponType = function(_, weapon)
+        return weapon == kind or weapon == WeaponType.WEAPON_TEARS
+    end
+    p.GetSprite = function()
+        return p
+    end
+    native.actor_pose = function(sprite)
+        assert(info.authority == 1, "Used a client's predicted charge")
+        assert(sprite == p and viewed)
+        return bytes
+    end
+    local reader = modules["lanbot/observe"](
+        native,
+        bridge,
+        nav,
+        modules["lanbot/terrain"],
+        modules["lanbot/items"],
+        function(player)
+            return { x = player.Position.X, y = player.Position.Y, vx = 0, vy = 0 }, bytes
+        end,
+        nil,
+        pose
+    )
+    local function shoot(memory, frame, charge, limit, primary)
+        local record = ">I4ffffI4"
+        bytes = string.pack(">BBI4I4fB", 0, 0, 0, 0, 0, 1)
+            .. string.pack(record, kind, 0, p.MaxFireDelay, 1, 1, 0)
+            .. string.pack(">B", 1)
+            .. string.pack(record, primary or kind, 0, p.MaxFireDelay, charge, limit, 0)
+            .. string.pack(">BBB", 0, 0, 0)
+        info.tick = frame
+        return combat.shoot(assert(reader.read(frame, info)), target, memory)
+    end
+    for authority = 0, 1 do
+        info.authority = authority
+        for _, case in ipairs({
+            { kind = WeaponType.WEAPON_BRIMSTONE, limit = 32, delay = 32 },
+            { kind = WeaponType.WEAPON_KNIFE, limit = 40, delay = 10, recovery = 20 },
+            { kind = WeaponType.WEAPON_TECH_X, limit = 30, delay = 10 },
+        }) do
+            kind, p.MaxFireDelay = case.kind, case.delay
+            local memory, limit = {}, case.limit
+            for tick = 0, limit - 1 do
+                assert(shoot(memory, 1 + 2 * tick, tick, limit) == 32, "Released a partial charge")
+            end
+            local full = 1 + 2 * limit
+            assert(shoot(memory, full, limit, limit) == 0, "Kept holding a fully charged weapon")
+            assert(shoot(memory, full + 2, limit, limit) == 0)
+            assert(shoot(memory, full + 3, limit, limit) == 32)
+            assert(shoot(memory, full + 6, limit, limit) == 32, "Reused a full charge")
+            local resume = full + 8
+            for tick = 0, case.recovery or 0 do
+                assert(
+                    shoot(memory, resume + 2 * tick, 0, limit) == 32,
+                    "Ignored the knife's return"
+                )
+            end
+            resume = resume + 2 * (case.recovery or 0)
+            assert(shoot(memory, resume + 2, 1, limit) == 32)
+            assert(shoot(memory, resume + 2 * limit - 2, limit - 1, limit) == 32)
+            assert(shoot(memory, resume + 2 * limit, limit, limit) == 0, "Missed the next cycle")
+        end
+        local modified = {}
+        assert(shoot(modified, 1, 0, 6.5) == 32 and shoot(modified, 15, 7, 6.5) == 0)
+        local stalled = {}
+        assert(shoot(stalled, 1, 10, 30) == 32 and shoot(stalled, 121, 10, 30) == 0)
+        for _, limit in ipairs({ 0, -1 }) do
+            local memory = {}
+            assert(shoot(memory, 1, 0, limit) == 32)
+            assert(shoot(memory, 67, 0, limit) == 0, "Lost the fire-delay fallback")
+        end
+        local memory = {}
+        assert(shoot(memory, 1, 0, 2, WeaponType.WEAPON_TEARS) == 32)
+        assert(shoot(memory, 6, 2, 2, WeaponType.WEAPON_TEARS) == 32, "Read a different weapon")
+        assert(shoot(memory, 67, 2, 2, WeaponType.WEAPON_TEARS) == 0)
+    end
+    p.GetSprite, p.HasWeaponType, native.actor_pose = nil, nil, nil
+end)
+test("room entry drops the old charge and waits for a fresh cycle", function()
+    local bot, source, obs = fixture()
+    obs.clear = false
+    obs.enemies = { { id = "enemy", x = 340, y = 160, radius = 10, attackable = true } }
+    obs.actor.weapon, obs.actor.charge, obs.actor.chargeProgress = WeaponType.WEAPON_KNIFE, 80, 0.8
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(source.mask & 32 ~= 0)
+    obs.room, obs.actor.chargeProgress = "0:2", 1
+    bot.step(3)
+    assert(source.mask == 0)
+    bot.step(4)
+    bot.step(6)
+    assert(source.mask & 32 ~= 0, "The old room's charge leaked into a new shot")
+    obs.actor.chargeProgress = 0.5
+    bot.step(7)
+    obs.actor.chargeProgress = 1
+    bot.step(8)
+    assert(source.mask & 240 == 0, "Failed to release the new room's attack")
+end)
+test("a charged attack follows a new lane before release and resets on weapon change", function()
+    local obs, memory = snapshot(), {}
+    local right = { id = "a", x = 340, y = 160, radius = 10, attackable = true }
+    local above = { id = "b", x = 160, y = 60, radius = 10, attackable = true }
+    obs.actor.charge, obs.actor.weapon = 30, WeaponType.WEAPON_KNIFE
+    assert(combat.shoot(obs, right, memory) == 32)
+    obs.frame = 31
+    assert(combat.shoot(obs, above, memory) == 64, "Released in the old direction")
+    obs.frame = 32
+    assert(combat.shoot(obs, above, memory) == 64)
+    obs.frame = 33
+    obs.shotLine = function()
+        return false
+    end
+    assert(combat.shoot(obs, above, memory) == 64, "Released into cover")
+    obs.frame, obs.shotLine = 34, snapshot().shotLine
+    assert(combat.shoot(obs, above, memory) == 0)
+    obs.frame = 37
+    assert(combat.shoot(obs, right, memory) == 32)
+    obs.frame, obs.actor.weapon = 67, WeaponType.WEAPON_TECH_X
+    assert(combat.shoot(obs, right, memory) == 32, "New weapon inherited the old timer")
+    obs.frame = 97
+    assert(combat.shoot(obs, right, memory) == 0)
 end)
 test("sword and bone users close to striking distance and release between swings", function()
     local p = roster[2]

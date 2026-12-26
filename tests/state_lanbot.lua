@@ -14,6 +14,17 @@ local fireDamage
 local plates, spawned, results = {}, {}, {}
 local targetStart, targetDuration = 2650, 240
 local target, targetOrigin, targetHits, targetShots, targetSpeed
+local weaponTrials = {
+    { name = "brimstone", item = CollectibleType.COLLECTIBLE_BRIMSTONE },
+    { name = "tech-x", item = CollectibleType.COLLECTIBLE_TECH_X },
+    { name = "knife", item = CollectibleType.COLLECTIBLE_MOMS_KNIFE },
+}
+local weaponStart, weaponTicks = targetStart + targetDuration + 10, 180
+local weaponInterval = weaponTicks + 30 -- Let the previous weapon finish releasing.
+local weaponEnd = weaponStart + #weaponTrials * weaponInterval
+local fullyCharged, cycles, firstRelease
+local bossEnd = weaponEnd + 240
+local boss, bossShots
 local trace = host and io and assert(io.open("./lan-test-digest-lanbot.csv", "w"))
 if trace then
     trace:write("time_ms,tick,room,x,y,health,damage\n")
@@ -105,7 +116,7 @@ function _IsaacLanFrame()
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
     native.test_gamepad(0)
-    if s.verified >= targetStart + targetDuration + 20 and not done then
+    if s.verified >= bossEnd + 20 and not done then
         done = true
         command("off")
         if trace then
@@ -124,7 +135,7 @@ function _IsaacLanFrame()
             end
             file:close()
         end
-        local passed = not host or #results == 12
+        local passed = not host or #results == 13 + #weaponTrials
         if host then
             for _, result in ipairs(results) do
                 passed = passed and result.passed
@@ -578,6 +589,72 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 )
             )
             target = nil
+            clean()
+        elseif t >= weaponStart and t < weaponEnd then
+            local elapsed = t - weaponStart
+            local trial = weaponTrials[1 + elapsed // weaponInterval]
+            local tick = elapsed % weaponInterval
+            if tick == 0 then
+                clean()
+                fullyCharged, cycles, firstRelease = false, 0, nil
+                local mid = room:GetCenterPos()
+                player.Position, player.Velocity = mid - Vector(100, 0), Vector.Zero
+                player:AddCollectible(trial.item, 0, false)
+                target = Isaac.Spawn(
+                    EntityType.ENTITY_ATTACKFLY,
+                    0,
+                    0,
+                    mid + Vector(90, 0),
+                    Vector.Zero,
+                    nil
+                )
+                target.MaxHitPoints, target.HitPoints = 1000, 1000
+                room:SetClear(false)
+                command("on")
+            elseif tick == weaponTicks - 1 then
+                local loss = target.MaxHitPoints - target.HitPoints
+                check(
+                    trial.name,
+                    loss > 0 and cycles >= 2,
+                    ("full_releases=%d first_release=%d damage=%.1f"):format(
+                        cycles,
+                        firstRelease or -1,
+                        loss
+                    )
+                )
+                target = nil
+                player:RemoveCollectible(trial.item)
+                clean()
+            elseif tick < weaponTicks then
+                local pose = _IsaacLanModules["sync/weapon_pose"]
+                local w = pose.read(assert(native.actor_pose(player:GetSprite())))[pose.primarySlot]
+                if w and w.chargeLimit > 0 then
+                    if w.charge >= w.chargeLimit then
+                        fullyCharged = true
+                    elseif fullyCharged then
+                        firstRelease = firstRelease or tick
+                        cycles = cycles + 1
+                        fullyCharged = false
+                    end
+                end
+            end
+        elseif t == weaponEnd then
+            clean()
+            local mid = room:GetCenterPos()
+            player.Position, player.Velocity = mid - Vector(130, 0), Vector.Zero
+            boss =
+                Isaac.Spawn(EntityType.ENTITY_MONSTRO, 0, 0, mid + Vector(110, 0), Vector.Zero, nil)
+            boss.MaxHitPoints, boss.HitPoints = 1000, 1000
+            bossShots = tears
+            room:SetClear(false)
+            command("on")
+        elseif t == bossEnd then
+            local loss = boss.MaxHitPoints - boss.HitPoints
+            check(
+                "boss",
+                boss:IsBoss() and tears > bossShots and loss > 0,
+                "shots=" .. (tears - bossShots) .. " damage=" .. loss
+            )
             clean()
         end
     end, collect, restore, present, beginFloor)

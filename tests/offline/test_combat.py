@@ -34,6 +34,20 @@ def test_barrage_does_not_pin_the_bot_out_of_range(lua):
     assert fight["cleared"] and fight["damage"] == 0, fight
 
 
+def test_boss_charge_leaves_room_to_dodge_and_return_fire(lua):
+    fight = dict(lua.call("bot_combat_reset", "boss-charge", 0, 1, False))
+    assert fight["cleared"] and fight["boss_attacks"] > 0, fight
+    assert fight["damage"] == 0, fight
+
+
+def test_boss_slam_moves_off_shadow_then_resumes_attack_with_delay(lua):
+    idle = dict(lua.call("bot_combat_reset", "boss-slam", 75, 7, True))
+    fight = dict(lua.call("bot_combat_reset", "boss-slam", 75, 7, False))
+    assert idle["died"] and idle["contact_damage"] == idle["boss_attacks"], idle
+    assert fight["cleared"] and fight["boss_attacks"] > 0, fight
+    assert fight["contact_damage"] == 0 and fight["damage"] < idle["damage"], fight
+
+
 def test_dash_benchmark_counts_actual_hits():
     output = subprocess.check_output(
         [

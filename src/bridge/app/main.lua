@@ -405,7 +405,8 @@ local function observer(view)
         _IsaacLanState.actorPose,
         function()
             return status
-        end
+        end,
+        _IsaacLanModules["sync/weapon_pose"]
     )
 end
 local observation = observer(integration)

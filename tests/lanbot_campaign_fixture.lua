@@ -466,6 +466,7 @@ do
             ConsoleOutput = function() end,
         },
         EntityType = types,
+        CollectibleType = {},
         ModCallbacks = callbacks,
     }, {
         __index = function(_, key)
