@@ -1,7 +1,11 @@
 return function(env, modules)
     local nav = modules["lanbot/navigation"]
-    local combat =
-        modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav), modules["lanbot/items"])
+    local combat = modules["lanbot/combat"](
+        nav,
+        modules["lanbot/hazards"](nav),
+        modules["lanbot/items"],
+        modules["lanbot/pvp"]
+    )
     local planner = modules["lanbot/planner"](nav, modules["lanbot/greed"], modules["lanbot/items"])
     local bot = {
         state = "off",
@@ -227,7 +231,7 @@ return function(env, modules)
             and (not obs.clear or obs.squad and obs.leader and obs.leader.room == obs.room)
             and combat.interrupt(obs, bot, function(id)
                 return bot.plan:available(id, frame)
-            end)
+            end, target)
         local kite = not goal
             and not interrupt
             and not breaking

@@ -21,6 +21,7 @@ flowchart LR
 | [planner.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/planner.lua)、[navigation.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/navigation.lua) | 连通图、目标、预算与有界 A* |
 | [terrain.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/terrain.lua)、[hazards.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/hazards.lua) | 地形、周期机关和连续碰撞预测 |
 | [combat.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/combat.lua) | 站位、短时轨迹评分、射击与受阻恢复 |
+| [pvp.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/pvp.lua) | 同房交火时的目标权重、射线遮挡与短距离撤步 |
 | [greed.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/greed.lua)、[items.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/items.lua) | 贪婪阶段、购物预算与道具分配 |
 | [royale.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/royale.lua) | 吃鸡生存阶段的同房对手、泪弹来源、搜敌与守圈、胜者出口 |
 | [automation_input.h](https://github.com/BMingSY/isaac-lan/blob/main/src/core/automation_input.h) 与版本输入后端 | 输入来源、边沿、过期释放和预测共用 |
@@ -31,7 +32,9 @@ flowchart LR
 
 房主将两类托管输入合入同一模拟帧。帧同步客机重放确认帧中的输入。网络在线名单只包含真人。玩法可见的队伍包含大厅机器人，投票、连接和个人通关奖励按真人席位处理。
 
-吃鸡挑战中，各席位独立选择目标，不共享射击位置或分配资源。生存阶段仅将同房、同维度的可见存活对手列为目标，按当前视图的发射者和父实体识别对手泪弹。单挑时，使用普通泪弹的机器人会缩短射击距离，减少对手躲避的时间。多名敌人同时在场时沿用常规射程。淘汰、等待自动传送或切换阶段时清空旧输入。
+吃鸡挑战中，各席位独立选择目标，不共享射击位置或分配资源。生存阶段仅将同房、同维度的可见存活对手列为目标，按当前视图的发射者和父实体识别对手泪弹。同时面对多个对手席位时，远程角色降低被遮挡目标的优先级，优先攻击已经瞄准、剩余半心或一颗心的对手。站位须保留对当前目标的射线，优先利用障碍挡住其他对手。射线判断只用于选点，实际移动仍检查弹幕、地形和禁入区域。
+
+单挑时，普通泪弹通常会缩短射击距离。剩余一颗心及以下时，机器人优先躲弹和获取能安全抵达的免费治疗。在圈内面对近距离对手或多方向火力时，远程角色可短暂撤步（`retreat`），单挑先等到有射击机会再撤步。撤步时仍可还击，路线失效或对方转为可击倒的低血量单一目标时结束撤步。淘汰、等待自动传送或切换阶段时清空旧输入和战斗目标。
 
 吃鸡的 `run` 和 `explore` 使用已观察的房门和当前安全区规划路线。探索条件相近时优先向圈中心移动。圈内分支搜完后，优先回访最久未到的可达房间，离开两秒内不将该房间选作回访目标。圈外优先回圈。进入最后一个安全房间并清场后，机器人在中央或相邻可通行位置守候（`guard_circle`）。
 

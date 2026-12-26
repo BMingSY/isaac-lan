@@ -1,4 +1,4 @@
-return function(nav, hazards, items)
+return function(nav, hazards, items, createPvp)
     local combat = {}
     combat.styles = {
         aggressive = { risk = 1900, margin = 5, distance = 0.55 },
@@ -45,8 +45,10 @@ return function(nav, hazards, items)
         end
         return 1 - nearest / clearance
     end
+    local pvp = createPvp(nav, items, directions)
     function combat.target(obs, style, previous, ignored)
         local target, best
+        local competing = pvp.crossfire(obs)
         for _, enemy in ipairs(obs.enemies) do
             if enemy.attackable then
                 local distance = nav.distance(obs.actor, enemy)
@@ -57,21 +59,26 @@ return function(nav, hazards, items)
                 if ignored == enemy.id then
                     score = score + 1000
                 end
-                if enemy.health and enemy.health <= (obs.actor.damage or 0) then
-                    score = score - 55
-                end
-                local dx, dy = enemy.x - obs.actor.x, enemy.y - obs.actor.y
-                local closing = dx * (enemy.vx or 0) + dy * (enemy.vy or 0) < 0
-                if closing and distance < obs.actor.radius + enemy.radius + 60 then
-                    score = score - 125
-                elseif obs.assignments then
-                    local covering = obs.assignments.targets[enemy.id] or 0
-                    score = score + math.min(maxTargetCost, covering * sharedTargetCost)
+                local aimed = combat.aimed(obs, enemy)
+                if competing and enemy.rival then
+                    score = score + pvp.targetCost(obs, enemy, aimed)
+                else
+                    if enemy.health and enemy.health <= (obs.actor.damage or 0) then
+                        score = score - 55
+                    end
+                    local dx, dy = enemy.x - obs.actor.x, enemy.y - obs.actor.y
+                    local closing = dx * (enemy.vx or 0) + dy * (enemy.vy or 0) < 0
+                    if closing and distance < obs.actor.radius + enemy.radius + 60 then
+                        score = score - 125
+                    elseif obs.assignments then
+                        local covering = obs.assignments.targets[enemy.id] or 0
+                        score = score + math.min(maxTargetCost, covering * sharedTargetCost)
+                    end
                 end
                 if enemy.id == previous then
                     score = score - 40
                 end
-                if combat.aimed(obs, enemy) then
+                if aimed then
                     score = score - 100
                 end
                 if not best or score < best then
@@ -120,7 +127,7 @@ return function(nav, hazards, items)
     end
     -- Interrupt long routes briefly. Keeping the movement scorer in charge
     -- of the escape preserves delayed inputs, pits, traps and shop guards.
-    function combat.interrupt(obs, memory, available)
+    function combat.interrupt(obs, memory, available, target)
         local p, settings = obs.actor, combat.styles[memory.style]
         local horizon = math.min(0.35, (obs.controlDelay or 1 / 30) + 0.14)
         local pressing = memory.task == "press_button"
@@ -136,22 +143,28 @@ return function(nav, hazards, items)
             return { task = "evade" }
         end
         if p.health <= items.criticalHealth and (not obs.clear or obs.squad) then
-            local best, distance
+            local battle = obs.royale and obs.royale.survival and not obs.royale.outside
+            local function safe(point)
+                local time = horizon + nav.distance(p, point) / p.speed
+                return available(point.id)
+                    and nav.line(obs.map, p, point, p.radius)
+                    and (not battle or not pvp.crossesRival(obs, point))
+                    and hazards.risk(obs, p, point, 0, time, settings) < settings.risk * 0.05
+            end
+            local best, distance = nil, items.recoveryRange
             for _, item in ipairs(obs.pickups) do
-                if item.heal and not item.paid and not item.reserved and available(item.id) then
+                if item.heal and not item.paid and not item.reserved then
                     local d = nav.distance(p, item)
-                    if
-                        d < (distance or items.recoveryRange)
-                        and nav.line(obs.map, p, item, p.radius)
-                        and hazards.risk(obs, p, item, 0, d / p.speed + horizon, settings)
-                            < settings.risk * 0.05
-                    then
+                    if d < distance and safe(item) then
                         best, distance = item, d
                     end
                 end
             end
             if best then
                 return { task = "recover", x = best.x, y = best.y, id = best.id }
+            end
+            if battle then
+                return pvp.retreat(obs, memory.focus, target, safe, combat.aimed)
             end
         end
     end
@@ -196,10 +209,18 @@ return function(nav, hazards, items)
         end
         -- Two players can sidestep ordinary tears indefinitely at the
         -- usual PvE distance. Close only in a duel, keeping dodge priority.
-        if target.rival and #obs.enemies == 1 and p.tearSpeed and not p.homing then
+        local defensive = pvp.defensive(p, target)
+        if
+            not defensive
+            and target.rival
+            and #obs.enemies == 1
+            and p.tearSpeed
+            and not p.homing
+        then
             local close = math.max(p.radius + target.radius + 18, p.tearSpeed * duelFlightTime)
             distance = math.min(distance, close)
         end
+        local exposed = target.rival and pvp.crossfire(obs)
         local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
         -- range outside the room must not prevent approaching a corner enemy.
@@ -228,10 +249,18 @@ return function(nav, hazards, items)
                 if
                     (not available or available(goal.id))
                     and nav.passable(obs.map, goal.x, goal.y, p.radius)
-                    and obs.shotLine(goal, target)
                     and (not score or value < score)
+                    and obs.shotLine(goal, target)
                 then
-                    best, score = goal, value
+                    if exposed then
+                        value = value + pvp.exposure(obs, goal, target.seat)
+                    end
+                    if defensive then
+                        value = value + math.max(0, distance - range)
+                    end
+                    if not score or value < score then
+                        best, score = goal, value
+                    end
                 end
             end
         end
