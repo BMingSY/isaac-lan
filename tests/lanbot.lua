@@ -1546,6 +1546,24 @@ test("a fast actor can dodge inside a pocket without leaving the walkable area",
     local move = combat.move(obs, nil, "balanced", 0)
     assert(move & 12 ~= 0, "Rejected all lateral steps because they end at a wall")
 end)
+test("shorter crossing lanes preserve spacing against charges and bosses", function()
+    local obs = snapshot()
+    obs.actor.tearSpeed = 300
+    local enemy =
+        { id = "runner", x = 335, y = 160, vx = 0, vy = 0, radius = 15, attackable = true }
+    local function range()
+        return nav.distance(enemy, assert(combat.goal(obs, enemy, "balanced")))
+    end
+    local still = range()
+    enemy.vy = 110
+    assert(range() < still)
+    enemy.vx = -200
+    assert(range() == still)
+    enemy.vx, enemy.vy = 0, obs.actor.speed
+    assert(range() == still)
+    enemy.vy, enemy.boss = 110, true
+    assert(range() == still)
+end)
 test("ordinary tears catch a crossing target without bypassing range or cover", function()
     local p = roster[2]
     p.ShotSpeed = 1
@@ -1565,6 +1583,26 @@ test("ordinary tears catch a crossing target without bypassing range or cover", 
         return false
     end
     assert(combat.shoot(obs, target, {}) == 0)
+end)
+test("dodging an incoming volley waits for sideways drift to settle before shooting", function()
+    local obs, memory = snapshot(), { style = "balanced" }
+    local target = { id = "shooter", x = 350, y = 160, radius = 15, attackable = true }
+    obs.actor.tearSpeed = 300
+    obs.clear, obs.enemies = false, { target }
+    obs.dangers = { { x = 280, y = 160, vx = -250, vy = 0, radius = 5 } }
+    obs.actor.vy = 180
+    local function shoot()
+        local focused = combat.focus(obs, memory)
+        local _, _, _, launch = combat.move(obs, nil, memory.style, 0)
+        return combat.shoot(obs, focused, memory, launch)
+    end
+    assert(shoot() == 0, "Fired on alignment despite lateral drift")
+    obs.frame, obs.actor.vy = 2, 0
+    assert(shoot() == 32, "Failed to exploit a clear shot against a stationary enemy")
+    obs.frame, obs.actor.vy = 3, 180
+    assert(shoot() == 0)
+    obs.frame = 33
+    assert(shoot() == 32, "Persistent drift starved direct shots")
 end)
 test("fast turns get direct shots if no reliable interception opens", function()
     local obs, memory = snapshot(), { style = "balanced" }

@@ -22,6 +22,7 @@ return function(nav, hazards, items)
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
+    local crossingRangeWeight = 0.5
     local bossRangeFraction, landingClearance = 0.9, 1.75
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
@@ -155,6 +156,18 @@ return function(nav, hazards, items)
             distance = math.max(distance, p.range * bossRangeFraction)
         end
         local best, score
+        -- Shorten tear flight against a crossing target before it can turn.
+        -- Don't close on an incoming charge or chase a faster enemy.
+        if p.tearSpeed and not target.boss then
+            local horizontal = math.abs(target.x - p.x) >= math.abs(target.y - p.y)
+            local lateral = math.abs(horizontal and (target.vy or 0) or (target.vx or 0))
+            local along = math.abs(horizontal and (target.vx or 0) or (target.vy or 0))
+            if lateral > along and lateral < p.speed then
+                local lead = p.range * lateral / p.tearSpeed
+                distance =
+                    math.max(p.radius + target.radius + 18, distance - lead * crossingRangeWeight)
+            end
+        end
         -- Try all four firing lanes and shorter lanes near walls. A preferred
         -- range outside the room must not prevent approaching a corner enemy.
         for i, direction in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
@@ -553,9 +566,19 @@ return function(nav, hazards, items)
                     local range = nav.distance(state, target)
                     -- With commands still in flight leave space to turn before
                     -- the next volley. Don't impose this on urgent escapes.
-                    local near = delay > 0 and p.range * settings.distance or 0
+                    local preferred = p.range * settings.distance
+                    local near = delay > 0 and preferred or 0
                     local excess = math.max(0, range - p.range, near - range)
-                    score = score + math.min(maxRangePenalty, excess * distanceWeight)
+                    local cost = excess * distanceWeight
+                    if p.tearSpeed and not target.boss then
+                        -- A safe corner can still leave every firing lane out
+                        -- of reach. Favor positions near either axis at the
+                        -- preferred range, regardless of the current waypoint.
+                        local across =
+                            math.min(math.abs(state.x - target.x), math.abs(state.y - target.y))
+                        cost = cost + across + math.abs(range - preferred)
+                    end
+                    score = score + math.min(maxRangePenalty, cost)
                 end
             end
             return score
@@ -601,7 +624,14 @@ return function(nav, hazards, items)
             end
         end
         local launch = p.tearSpeed
-            and { x = startX, y = startY, vx = startVx, vy = startVy, opening = restingBoss }
+            and {
+                x = startX,
+                y = startY,
+                vx = startVx,
+                vy = startVy,
+                opening = restingBoss,
+                underFire = projectilePressure,
+            }
         return best, bestScore, evaluated, launch
     end
     function combat.aimed(obs, target)
@@ -715,9 +745,17 @@ return function(nav, hazards, items)
                     end
                     return shot
                 end
-                -- A turning target can invalidate a constant-velocity estimate.
+                -- Dodging can carry tears past even a stationary target.
                 -- Keep occasional direct shots if no intercept opens up.
-                if aimed and focus and ((target.vx or 0) ~= 0 or (target.vy or 0) ~= 0) then
+                if
+                    aimed
+                    and focus
+                    and (
+                        (target.vx or 0) ~= 0
+                        or (target.vy or 0) ~= 0
+                        or launch and launch.underFire and not target.boss
+                    )
+                then
                     focus.directAt = focus.directAt or obs.frame + directFallback
                     if obs.frame < focus.directAt then
                         return 0

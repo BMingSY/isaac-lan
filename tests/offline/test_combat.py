@@ -21,11 +21,25 @@ def test_delayed_aim_intercepts_a_strafing_target(lua):
     assert fight == dict(lua.call("bot_combat_reset", "strafe", 75, 1, False))
 
 
+@pytest.mark.parametrize("latency, seed", [(0, 9), (75, 29)])
+def test_closes_distance_on_strafing_enemies_before_they_turn(lua, latency, seed):
+    fight = dict(lua.call("bot_combat_reset", "strafe", latency, seed, False))
+    assert fight["cleared"] and fight["damage"] == 0, fight
+
+
 def test_dodges_barrage_while_returning_fire(lua):
     idle = dict(lua.call("bot_combat_reset", "barrage", 75, 7, True))
     active = dict(lua.call("bot_combat_reset", "barrage", 75, 7, False))
     assert idle["died"] and not idle["cleared"] and idle["shots"] == 0, idle
     assert active["cleared"] and active["damage"] < idle["damage"], active
+
+
+@pytest.mark.parametrize("latency, seed", [(0, 2), (75, 16)])
+def test_barrage_dodge_returns_to_a_firing_lane(lua, latency, seed):
+    # The bot used to survive by circling a corner, landing too few shots to clear.
+    fight = dict(lua.call("bot_combat_reset", "barrage", latency, seed, False))
+    assert fight["cleared"] and fight["damage"] <= 1, fight
+    assert fight["hits"] >= 5 and fight["shots"] <= 2 * fight["hits"], fight
 
 
 def test_barrage_does_not_pin_the_bot_out_of_range(lua):
