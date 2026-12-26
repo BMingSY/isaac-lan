@@ -209,6 +209,7 @@ local actions = {
     bot_session = bot.session,
     bot_rooms_reset = botRooms.reset,
     bot_rooms_step = botRooms.step,
+    bot_combat_reset = dofile(root .. "/tests/offline/combat.lua")(root),
     bot_chasers_reset = chasers.reset,
     bot_chasers_step = chasers.step,
     state_init = function()

@@ -21,6 +21,7 @@ return function(nav, hazards, items)
     local escapeHold = 8
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
+    local distanceWeight, maxRangePenalty = 2, 320
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
     local function crowding(obs, point)
@@ -104,6 +105,9 @@ return function(nav, hazards, items)
             end
         else
             focus.since = obs.frame
+        end
+        if focus.id ~= target.id then
+            focus.directAt = nil
         end
         focus.id, focus.health = target.id, target.health
         memory.focus = focus
@@ -290,7 +294,7 @@ return function(nav, hazards, items)
         end
         return (minimumTurns - open) * settings.risk * cornerPenalty
     end
-    function combat.move(obs, goal, style, previous, door, entering)
+    function combat.move(obs, goal, style, previous, door, entering, target)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
         local gx, gy = goal and goal.x - p.x or 0, goal and goal.y - p.y or 0
@@ -302,6 +306,7 @@ return function(nav, hazards, items)
         end
         local contact = contacts > 0
         local surrounded = contacts >= crowdSize and not obs.clear and not door
+        local projectilePressure = #obs.dangers > contacts
         local delay = math.max(0, (obs.controlDelay or 1 / 30) - 1 / 30)
         local startX, startY, startVx, startVy = p.x, p.y, p.vx, p.vy
         local holdX = ((previous & 2) ~= 0 and 1 or 0) - ((previous & 1) ~= 0 and 1 or 0)
@@ -418,7 +423,7 @@ return function(nav, hazards, items)
                     then
                         return nil
                     end
-                    if contact or obs.clear then
+                    if obs.clear or #obs.dangers > 0 then
                         -- Solid walls stop the blocked axis. A protected exit
                         -- or active trap above still invalidates the movement.
                         -- Clear-room turns next to products must not reject a
@@ -503,7 +508,19 @@ return function(nav, hazards, items)
                 score = score + escapeCost(obs, state, settings)
             end
             if goal then
-                score = score + nav.distance({ x = state.progressX, y = state.progressY }, goal) * 2
+                score = score
+                    + nav.distance({ x = state.progressX, y = state.progressY }, goal)
+                        * distanceWeight
+                -- Under fire, prefer dodges which leave the target in range.
+                -- The capped cost is far below even one imminent collision.
+                if projectilePressure and target then
+                    local range = nav.distance(state, target)
+                    -- With commands still in flight leave space to turn before
+                    -- the next volley. Don't impose this on urgent escapes.
+                    local near = delay > 0 and p.range * settings.distance or 0
+                    local excess = math.max(0, range - p.range, near - range)
+                    score = score + math.min(maxRangePenalty, excess * distanceWeight)
+                end
             end
             return score
         end
@@ -547,7 +564,8 @@ return function(nav, hazards, items)
                 evaluated = evaluated + 1
             end
         end
-        return best, bestScore, evaluated
+        local launch = p.tearSpeed and { x = startX, y = startY, vx = startVx, vy = startVy }
+        return best, bestScore, evaluated, launch
     end
     function combat.aimed(obs, target)
         if not target or not target.attackable then
@@ -569,16 +587,76 @@ return function(nav, hazards, items)
         local button = horizontal and (dx < 0 and 16 or 32) or (dy < 0 and 64 or 128)
         return aimed, button, clear, distance, across
     end
-    function combat.shoot(obs, target, memory)
+    -- Ordinary tears inherit lateral motion and only forward axial motion.
+    -- The player velocity here is in coordinates per second, not native ticks.
+    local maxForecast, inheritedPerSpeed, aimPadding = 0.85, 0.6 / 300, 8
+    local function intercept(obs, target, launch)
+        local p = obs.actor
+        local vx, vy = target.vx or 0, target.vy or 0
+        local delay = (obs.controlDelay or 1 / 30) + (obs.age or 0)
+        local dx, dy = target.x + vx * delay - launch.x, target.y + vy * delay - launch.y
+        local horizontal = math.abs(dx) >= math.abs(dy)
+        local along, across = horizontal and dx or dy, horizontal and dy or dx
+        local sign = along < 0 and -1 or 1
+        local inherited = p.tearSpeed * inheritedPerSpeed
+        local forward = sign * (horizontal and launch.vx or launch.vy) * inherited
+        local closing = p.tearSpeed + math.max(0, forward) - sign * (horizontal and vx or vy)
+        if closing <= 0 then
+            return
+        end
+        local lateral = (horizontal and vy or vx)
+            - (horizontal and launch.vy or launch.vx) * inherited
+        local flight = math.abs(along) / closing
+        if
+            flight > maxForecast
+            or math.abs(across + lateral * flight) >= target.radius + aimPadding
+        then
+            return
+        end
+        local hit = {
+            x = target.x + vx * (delay + flight),
+            y = target.y + vy * (delay + flight),
+            radius = target.radius,
+            attackable = true,
+        }
+        if nav.distance(launch, hit) <= p.range + target.radius and obs.shotLine(launch, hit) then
+            return horizontal and (sign < 0 and 16 or 32) or (sign < 0 and 64 or 128)
+        end
+    end
+    local swingHold, releaseFrames, directFallback = 3, 3, 24
+    function combat.shoot(obs, target, memory, launch)
         local aimed, button = combat.aimed(obs, target)
         if not target or not target.attackable then
             memory.charging, memory.releasing = nil, nil
             return 0
         end
         local p = obs.actor
-        if not p.charge then
+        if not p.charge and not p.melee then
             memory.charging, memory.releasing = nil, nil
+            local focus = memory.focus
+            if p.tearSpeed and not target.breakable and not target.clearable then
+                local shot = intercept(obs, target, launch or p)
+                if shot then
+                    if focus then
+                        focus.directAt = nil
+                    end
+                    return shot
+                end
+                -- A turning target can invalidate a constant-velocity estimate.
+                -- Keep occasional direct shots if no intercept opens up.
+                if aimed and focus and ((target.vx or 0) ~= 0 or (target.vy or 0) ~= 0) then
+                    focus.directAt = focus.directAt or obs.frame + directFallback
+                    if obs.frame < focus.directAt then
+                        return 0
+                    end
+                    focus.directAt = nil
+                end
+            end
             return aimed and button or 0
+        end
+        if p.melee and not aimed then
+            memory.charging = nil
+            return 0
         end
         if memory.releasing and obs.frame < memory.releasing then
             return 0
@@ -587,9 +665,9 @@ return function(nav, hazards, items)
         if not memory.charging then
             memory.charging = obs.frame
         end
-        if obs.frame - memory.charging >= p.charge and aimed then
+        if obs.frame - memory.charging >= (p.charge or swingHold) and aimed then
             memory.charging = nil
-            memory.releasing = obs.frame + 3
+            memory.releasing = obs.frame + releaseFrames
             return 0 -- Span a 30 Hz capture; a one-render release can be lost.
         end
         return button

@@ -5,6 +5,46 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
     local contactWorld, contactRoom, contactSpeeds = nil, nil, {}
     local claimWorld, claimRoom, claims = nil, nil, {}
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
+    local maxDangers, threatHorizon = 64, 1 / 3
+    local meleeReach, baseTearSpeed = 72, 300
+    local function closestApproach(p, danger, age, horizon)
+        if danger.bx then
+            return nav.segmentDistance(p.x, p.y, danger.x, danger.y, danger.bx, danger.by)
+        end
+        local vx, vy = danger.vx or 0, danger.vy or 0
+        local x, y = danger.x + vx * age, danger.y + vy * age
+        local endX, endY = x + vx * horizon, y + vy * horizon
+        return math.min(
+            nav.segmentDistance(p.x, p.y, x, y, endX, endY),
+            nav.segmentDistance(p.x, p.y, x, y, endX - p.vx * horizon, endY - p.vy * horizon)
+        )
+    end
+    local function trimDangers(obs)
+        local dangers = obs.dangers
+        if #dangers <= maxDangers then
+            return
+        end
+        -- A fast receding projectile must not crowd out an approaching one.
+        -- Rank once, considering both a stopped player and continued motion.
+        for i, danger in ipairs(dangers) do
+            danger.clearance = closestApproach(
+                obs.actor,
+                danger,
+                obs.age,
+                obs.controlDelay + threatHorizon
+            ) - danger.radius
+            danger.order = i
+        end
+        table.sort(dangers, function(a, b)
+            if a.clearance == b.clearance then
+                return a.order < b.order
+            end
+            return a.clearance < b.clearance
+        end)
+        for i = #dangers, maxDangers + 1, -1 do
+            dangers[i] = nil
+        end
+    end
     local function entity(e)
         return {
             id = tostring(e.InitSeed) .. ":" .. e.Type .. ":" .. e.Variant,
@@ -178,6 +218,17 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 or player:HasCollectible(CollectibleType.COLLECTIBLE_CHOCOLATE_MILK)
             then
                 p.charge = math.max(30, math.ceil((player.MaxFireDelay + 1) * 6))
+            elseif
+                player:HasWeaponType(WeaponType.WEAPON_BONE)
+                or player:HasWeaponType(WeaponType.WEAPON_SPIRIT_SWORD)
+            then
+                p.melee, p.range, p.homing = true, math.min(meleeReach, p.range), false
+            elseif
+                not p.homing
+                and player:HasWeaponType(WeaponType.WEAPON_TEARS)
+                and player.ShotSpeed > 0
+            then
+                p.tearSpeed = player.ShotSpeed * baseTearSpeed
             end
             local origin = room:GetGridPosition(0)
             local level = game:GetLevel()
@@ -698,26 +749,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 end
             end
             contactSpeeds = nextSpeeds -- Bound history to enemies still in this view.
-            table.sort(result.dangers, function(a, b)
-                local function distance(danger)
-                    if danger.bx then
-                        return nav.segmentDistance(
-                            p.x,
-                            p.y,
-                            danger.x,
-                            danger.y,
-                            danger.bx,
-                            danger.by
-                        )
-                    end
-                    return nav.distance(p, danger)
-                        - math.sqrt((danger.vx or 0) ^ 2 + (danger.vy or 0) ^ 2) / 3
-                end
-                return distance(a) - a.radius < distance(b) - b.radius
-            end)
-            while #result.dangers > 64 do
-                table.remove(result.dangers)
-            end
+            trimDangers(result)
             table.sort(result.pickups, function(a, b)
                 return a.id < b.id
             end)

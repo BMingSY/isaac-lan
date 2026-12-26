@@ -1,6 +1,7 @@
 -- Pure numeric, continuous collision prediction shared by aim and movement.
 return function(nav)
     local hazards = {}
+    local meleeBuffer = 16
     local function segments(ax, ay, bx, by, cx, cy, dx, dy)
         local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
         local cross = ux * vy - uy * vx
@@ -48,6 +49,11 @@ return function(nav)
                     local speed = danger.chaseSpeed or obs.actor.speed * 0.6
                     local reaction = (obs.controlDelay or 1 / 30) + age
                     local padding = speed * (0.3 + reaction) + 40
+                    if obs.actor.melee and danger.attackable then
+                        -- Keep the reaction margin and the full collision penalty.
+                        -- Long-range pursuit pressure alone would prevent a swing.
+                        padding = math.min(padding, meleeBuffer + speed * reaction)
+                    end
                     local pressure = math.max(0, 1 - (distance - radius) / padding)
                     value = value + settings.risk * 0.05 * pressure * pressure
                 end

@@ -92,6 +92,15 @@ Hypothesis 还会运行缓存失败样例和缩减步骤，上述预算不是精
 .deps/checks/bin/python tools/check_scripts.py
 ```
 
+[LANBot 战斗基准](https://github.com/BMingSY/isaac-lan/blob/main/tools/benchmark_lanbot.py) 使用普通泪弹对付横向移动靶（`strafe`）、冲刺敌人（`dash`）和三向弹幕（`barrage`）。默认组合种子 1、7、19 与单向延迟 0、75 ms，共 18 局。用相同夹具和参数对照两版输出。离线房间按 60 Hz 移动、30 Hz 观测，观测与输入的延迟分别向上取整到移动帧。每局最多 12 秒，只有泪弹实际击中目标才计入命中，存活并击败目标才算清房。模拟未覆盖原生武器特效和完整 Boss 行为。
+
+```sh
+python3 tools/benchmark_lanbot.py
+python3 tools/benchmark_lanbot.py --scenario strafe --latency-ms 75 --seed 1 --seed 7 --timing
+```
+
+JSON 按场景和延迟分组。先比较清房数、死亡数和受伤量，再比较命中率及成功清房的平均帧数。逐局记录首次命中帧、移动受阻帧和方向切换次数。可选的 `--timing` 统计 Lua 决策与夹具观测的 CPU 时间，逐局为总微秒数，分组为每次决策的平均微秒数。此数值受机器和运行环境影响。
+
 安装器的定向回归为 `tests/test_linux_installer.py`、`tests/test_windows_installer.py` 和 `tests/test_tools.py`。Windows 脚本测试使用 Windows 临时目录、检查器替身与真实 Windows PowerShell，覆盖安装／补回缺失 DLL／卸载、文件占用、损坏清单和失败恢复，不启动游戏；它在 Windows CI 中运行，在有 `powershell.exe` 的 WSL 中也可随 pytest 执行，其他 Linux 环境跳过。WSL 同样将占用／替换用例放在 Windows 文件系统上，另以 Linux 临时目录覆盖 UNC 路径。仅需 Python 标准库的 Windows 入口为 `python tests/test_windows_installer.py`。原生游戏版本校验仍由原生测试和 [check_installer.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_installer.py) 覆盖。
 
 自动更新的直接回归为可移植的 `runtime.extension-update-*`、Windows 的 `app.extension-loader`，以及 `tests/test_workshop_release.py`、`tests/test_extension_package.py` 和 `tests/test_ctest_bundle.py`。覆盖数字版本排序、完整复制、重复启动、离线缓存、损坏与不兼容载荷回退、手动安装基线、归属与隔离边界、真实 SHA-256、版本目录动态加载和实际模块路径；Windows 用例只加载合成 DLL，不启动游戏。启动集成的实机检查需在隔离安装中核对首次迁移、工坊源新版而 `mods` 副本旧版时采用更新、下次启动和缓存启动，确认 `startup_extension` 与双方构建指纹；该检查不替代基础联机验收。更新来源及失败契约见[原生扩展更新](https://github.com/BMingSY/isaac-lan/blob/main/docs/extension-updates.md)。
@@ -360,7 +369,7 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 
 ## 开发专项入口
 
-- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避和跨房跟队。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
+- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避、移动目标射击和跨房跟队。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
 - [帧同步重连](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py) 的 `--takeover` 在普通对局通过联机聊天和菜单键调整建房偏好、队友不透明度与断线托管，检查当前模式不变，并检查离线时角色仍在模拟中。
 - [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔和停发结束到首次观察到新确认帧的时间。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。弱网客机另报 `outside_stall_gap_ms` 和最长间隔的起止帧 `longest_outside_stall`，排除与中继停发时段及其两侧计时误差重叠的间隔。其余样本仍包含随机丢包、限速和积压影响。
 
