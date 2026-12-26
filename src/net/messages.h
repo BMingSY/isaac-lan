@@ -102,25 +102,29 @@ inline RunRules readRules(Reader& r) {
     return value;
 }
 // Starts and rejoin waits carry the original roster, including disconnected seats.
-inline void writeCharacters(Writer& w, std::span<const std::uint16_t> characters) {
-    if (characters.size() < 2 || characters.size() > maxPlayers)
+inline void writeCharacters(Writer& w, std::span<const std::uint16_t> characters, unsigned humans) {
+    if (!humans || humans > characters.size() || characters.size() > maxPlayers)
         throw std::runtime_error("Invalid character roster");
     w.u8(characters.size());
+    w.u8(humans);
     for (const auto character : characters)
         w.u16(character);
 }
-inline unsigned readCharacters(Reader& r, std::array<std::uint16_t, maxPlayers>& characters) {
+inline unsigned readCharacters(Reader& r, std::array<std::uint16_t, maxPlayers>& characters,
+                               unsigned& humans) {
     const unsigned count = r.u8();
-    if (count < 2 || count > maxPlayers)
+    const unsigned seats = r.u8();
+    if (!seats || seats > count || count > maxPlayers)
         throw std::runtime_error("Invalid character roster");
     for (auto& character : std::span(characters).first(count))
         character = r.u16();
     std::fill(characters.begin() + count, characters.end(), 0);
+    humans = seats;
     return count;
 }
 struct StartEnvelope {
     Start settings;
-    unsigned players = 0;
+    unsigned players = 0, humans = 0;
     std::string run;
     std::uint32_t epoch = 0;
     std::size_t size = 0;
@@ -131,7 +135,7 @@ inline StartEnvelope readStart(Reader& r) {
     value.settings.rules = readRules(r);
     value.settings.seed = r.string();
     value.settings.difficulty = r.u8();
-    value.players = readCharacters(r, value.settings.characters);
+    value.players = readCharacters(r, value.settings.characters, value.humans);
     value.settings.progress = r.progress();
     value.run = r.string();
     value.epoch = r.u32();

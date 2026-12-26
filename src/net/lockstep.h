@@ -164,7 +164,8 @@ class Lockstep {
         w.blob({reinterpret_cast<const std::uint8_t*>(frame.action.data()), frame.action.size()});
         return w;
     }
-    void receive(Reader& r, std::string_view run, unsigned players, std::uint32_t next) {
+    void receive(Reader& r, std::string_view run, unsigned players, unsigned bots,
+                 std::uint32_t next) {
         if (r.string() != run || confirmed.size() >= maxBuffered)
             throw std::runtime_error("Unexpected lockstep frame");
         Confirmed value{{}, r.u64()};
@@ -173,6 +174,7 @@ class Lockstep {
         frame.connected = r.u8();
         frame.assisted = r.u8();
         if (!(frame.connected & 1) || (frame.connected & frame.assisted) ||
+            (frame.assisted & bots) != bots ||
             (frame.connected | frame.assisted) >= (1u << players))
             throw std::runtime_error("Invalid lockstep roster");
         frame.tick = next + confirmed.size();

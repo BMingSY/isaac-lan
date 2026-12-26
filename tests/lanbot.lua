@@ -2960,7 +2960,7 @@ test("Greed bounds a shop that cannot be reached and its following loot phase", 
     assert(flow.phase == "gather" and flow.reason == "loot_unreachable")
 end)
 test("takeover uses independent seats, releases on reconnect and respects disable", function()
-    local active, created = {}, 0
+    local active, created, modes = {}, 0, {}
     local info = { active = 1, authority = 1, runId = "one" }
     local service = dofile(root .. "/src/bridge/lanbot/takeover.lua")({
         info = function()
@@ -2970,7 +2970,9 @@ test("takeover uses independent seats, releases on reconnect and respects disabl
             created = created + 1
             return {
                 command = function(command)
-                    assert(command == "mode hold" or command == "on")
+                    if command ~= "on" then
+                        modes[slot] = command
+                    end
                     active[slot] = true
                 end,
                 step = function(frame)
@@ -2997,5 +2999,15 @@ test("takeover uses independent seats, releases on reconnect and respects disabl
     assert(created == 4)
     service.configure(false)
     assert(not next(active) and service.step(6, 1, 2) == "")
+    local keys, mask = service.step(7, 1, 3, 4)
+    assert(mask == 4 and keys:byte(1) == 0 and keys:byte(2) == 4 and modes[2] == "mode follow")
+    service.configure(true)
+    keys, mask = service.step(8, 1, 3, 4)
+    assert(mask == 6 and modes[1] == "mode hold" and modes[2] == "mode follow")
+    info.challenge = 1
+    keys, mask = service.step(9, 1, 3, 4)
+    assert(mask == 4 and not active[1] and active[2])
+    service.step(10, 1, 3, 0)
+    assert(not next(active))
 end)
 print("lanbot: " .. count .. " checks passed")

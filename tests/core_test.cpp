@@ -1669,7 +1669,7 @@ Archive sample(unsigned players = 4) {
 }
 
 void archiveRoundTrip() {
-    for (unsigned players = 2; players <= maxPlayers; ++players) {
+    for (unsigned players = 1; players <= maxPlayers; ++players) {
         for (unsigned difficulty = 0; difficulty <= 3; ++difficulty) {
             auto value = sample(players);
             value.settings.difficulty = static_cast<std::uint8_t>(difficulty);
@@ -1681,7 +1681,13 @@ void archiveRoundTrip() {
                 value.settings.progress->earned.counters[104] = seats;
             }
             value.mode = players % 2 ? isaac::SyncMode::lockstep : isaac::SyncMode::state;
+            value.roster =
+                PlayerRoster{IdentitySource::localFile, {std::string(32, 'a')}, players - 1};
+            auto stored = Archive::decode(value.encodeForStorage());
+            require(stored.roster == value.roster && stored.locations.size() == players,
+                    "Stored bot seats displaced the original host");
             const auto decoded = Archive::decode(value.encode());
+            require(!decoded.roster, "Checkpoint leaked private identities");
             require(decoded.mode == value.mode && decoded.fingerprint == value.fingerprint &&
                         decoded.settings.seed == value.settings.seed &&
                         decoded.settings.difficulty == value.settings.difficulty &&
@@ -2065,7 +2071,7 @@ void archiveIntegrity() {
 }
 
 void archiveSettings() {
-    for (unsigned players : {0u, 1u, maxPlayers + 1}) {
+    for (unsigned players : {0u, maxPlayers + 1}) {
         const auto value = sample(players);
         rejects([&] { Archive::decode(value.encode()); }, "Invalid saved roster accepted");
     }

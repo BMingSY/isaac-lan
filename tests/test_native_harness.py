@@ -851,6 +851,7 @@ return {
         "greed",
         "endings",
         "lanbot",
+        "lobby_bots",
         "lanbot_campaign",
         "lanbot_spiders",
         "lanbot_greed",
@@ -870,6 +871,7 @@ return {
     [
         (["greed", "greedier"], False),
         (["greed", "greedier", "endings"], True),
+        (["lobby-solo", "lobby-companion", "lobby-bots"], False),
         (["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"], False),
         (["campaign", "ascent-compat"], False),
         (["local-hud", "guest-visuals", "character-revival"], False),

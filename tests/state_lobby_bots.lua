@@ -1,0 +1,128 @@
+-- One isolated host per process in the solo case. The mixed case uses both
+-- processes for a real join, with the same host-driven input and save exit.
+local native, config = _IsaacLan, _IsaacLanTest
+local frame, phase = _IsaacLanFrame, native.net_phases()
+local solo = config.soloMode ~= nil
+local hosting = config.host or solo
+local bots = config.route == "lobby-solo" and 0 or 1
+local humans = solo and 1 or 2
+local renders, linked, chosen, started, done = 0, false, false, false, false
+local placed, followed, saving, resuming
+local port = assert(tonumber(config.port)) + (config.host and 0 or 1)
+local function actor(slot)
+    return Isaac.GetPlayer(assert(native.rooms_heads()[tostring(slot)]))
+end
+local gate = native.net_gate
+native.net_gate = function(capture, update, ...)
+    return gate(capture, function(tick, ...)
+        update(tick, ...)
+        if bots == 0 or tick < 60 or not native.rooms_ready() then
+            return
+        end
+        local leader, bot = actor(0), actor(humans)
+        if not placed then
+            local center = Game():GetRoom():GetCenterPos()
+            leader.Position, bot.Position = center - Vector(120, 0), center + Vector(120, 0)
+            leader.Velocity, bot.Velocity = Vector.Zero, Vector.Zero
+            placed = tick
+        elseif leader.Position:Distance(bot.Position) < 130 then
+            followed = true
+        end
+        assert(followed or tick < placed + 300, "LANBot did not approach host")
+    end, ...)
+end
+function _IsaacLanFrame()
+    renders = renders + 1
+    if not linked and renders >= (config.host and 300 or 420) then
+        linked = true
+        if hosting then
+            _IsaacLanCommand("host", solo and (port .. " " .. config.soloMode) or port)
+            if bots > 0 then
+                _IsaacLanCommand("bots", { 0, 0 })
+                _IsaacLanCommand("bots", { 0 })
+            end
+        else
+            _IsaacLanCommand("join", "127.0.0.1:" .. config.port)
+        end
+        Isaac.DebugString("LAN_NETWORK MENU_READY")
+    end
+    local status = frame()
+    assert(status.phase ~= phase.failed, status.error)
+    if saving then
+        if
+            status.scene == 1
+            and status.phase == phase.idle
+            and not status.prepared
+            and status.draining == 0
+        then
+            local count, _, _, mode, _, stored = native.net_saved_info()
+            assert(
+                count == humans + bots and mode == config.soloMode and #stored == bots,
+                "Saved bot roster missing"
+            )
+            _IsaacLanCommand("host_saved", port .. " " .. mode)
+            chosen, started, saving, resuming = false, false, false, true
+            placed, followed = nil, nil
+        end
+        return status
+    end
+    if status.phase == phase.lobby and not chosen then
+        chosen = true
+        _IsaacLanCommand("choose", "0:1")
+    end
+    if
+        hosting
+        and not started
+        and status.phase == phase.lobby
+        and status.players == humans + bots
+        and status.ready0 == 1
+        and (humans == 1 or status.ready1 == 1)
+    then
+        assert(status.botCount == bots and (bots == 0 or status["ready" .. humans] == 1))
+        started = true
+        if resuming then
+            _IsaacLanCommand("resume")
+        else
+            _IsaacLanCommand("start", "HGQRLGKP:0" .. string.rep(":0", humans + bots))
+        end
+    end
+    local info = native.api_info()
+    if
+        status.phase == phase.running
+        and status.prepared
+        and info.ready == 1
+        and status.verified > 60
+    then
+        assert(status.players == humans + bots and status.botCount == bots)
+        assert(status.connected == (1 << humans) - 1)
+        assert(info.connected == (1 << status.players) - 1 and info.bots == bots << humans)
+        assert(actor(0) and Game():GetNumPlayers() == status.players)
+        if status.verified > 185 and (not hosting or bots == 0 or followed) then
+            if solo and not resuming then
+                saving = true
+                assert(native.net_command(native.net_commands().saveExit))
+            else
+                done = true
+            end
+            Isaac.DebugString(
+                "LAN_NETWORK SIDE "
+                    .. config.route
+                    .. " humans="
+                    .. humans
+                    .. " bots="
+                    .. bots
+                    .. " resumed="
+                    .. tostring(resuming == true)
+                    .. " followed="
+                    .. tostring(followed)
+            )
+        end
+    end
+    return status
+end
+return {
+    done = function()
+        return done
+    end,
+    cleanup = function() end,
+}

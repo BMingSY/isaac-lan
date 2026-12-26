@@ -447,8 +447,11 @@ local takeover = native.menu_settings
             }, _IsaacLanModules)
         end,
     })
-function _IsaacLanTakeover(tick, connected, players)
-    return takeover and takeover.step(tick, connected, players) or ""
+function _IsaacLanTakeover(tick, connected, players, bots)
+    if takeover then
+        return takeover.step(tick, connected, players, bots)
+    end
+    return "", 0
 end
 local chatLimits = native.chat_limits()
 local emotes = native.emote_count and native.emote_count() or 0
@@ -781,6 +784,9 @@ function _IsaacLanSaveSetting(key, value)
     return true, warning
 end
 local steamSaved
+local function setBots(characters)
+    assert(native.net_bots(table.unpack(characters)), "房间已满或角色不可用")
+end
 function _IsaacLanCommand(action, value)
     if action == "host" or action == "host_saved" then
         bot.reset()
@@ -800,7 +806,11 @@ function _IsaacLanCommand(action, value)
                 mode or ""
             )
         )
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
+        local _, bots
+        savedPlayers, savedOptions, savedModeError, _, _, bots = native.net_saved_info()
+        if action == "host_saved" and bots and #bots > 0 then
+            setBots(bots)
+        end
         assert(
             native.net_configure_options(mode and savedOptions or native.menu_room_options()),
             "无法载入房间规则"
@@ -835,6 +845,8 @@ function _IsaacLanCommand(action, value)
         steamSaved = operation == "create" and (value == "state" or value == "lockstep")
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
+    elseif action == "bots" then
+        setBots(value)
     elseif action == "room_options" then
         assert(native.net_configure_options(assert(tonumber(value))), "无法修改房间规则")
         assert(
@@ -857,7 +869,7 @@ function _IsaacLanCommand(action, value)
             "种子无效，请输入八位有效种子或留空随机生成"
         )
         assert(
-            #characters >= 2
+            #characters >= 1
                 and native.net_start(seed, tonumber(difficulty), table.unpack(characters))
         )
     elseif action == "retry_save" then
@@ -896,7 +908,10 @@ function _IsaacLanFrame()
         and game:GetRoom():IsClear()
     status = native.net_poll(_IsaacLanFingerprint, clear)
     if status.steamCreated then
-        local _, options = native.net_saved_info()
+        local _, options, _, _, _, bots = native.net_saved_info()
+        if steamSaved and bots and #bots > 0 then
+            setBots(bots)
+        end
         assert(
             native.net_configure_options(steamSaved and options or native.menu_room_options()),
             "无法载入房间规则"

@@ -94,7 +94,7 @@ return function(deps, wire)
             value.sequence, value.nonce = outputSequence, nonce
             local bytes = wire.encodeOutput(value)
             for slot = 1, info.players - 1 do
-                if (info.connected & (1 << slot)) ~= 0 and receives(slot) then
+                if (info.connected & ~(info.bots or 0) & (1 << slot)) ~= 0 and receives(slot) then
                     send(slot, bytes)
                 end
             end
@@ -306,7 +306,7 @@ return function(deps, wire)
             value.sequence, value.nonce = outputSequence, nonce
             local info, bytes = deps.info(), wire.encodeEmote(value)
             for slot = 1, info.players - 1 do
-                if (info.connected & (1 << slot)) ~= 0 then
+                if (info.connected & ~(info.bots or 0) & (1 << slot)) ~= 0 then
                     send(slot, bytes)
                 end
             end

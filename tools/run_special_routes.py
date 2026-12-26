@@ -122,7 +122,7 @@ def main():
     if delivery_limits is not None:
         (output / "delivery-limits.json").write_text(json.dumps(delivery_limits, indent=2) + "\n")
     script = output / "suite.lua"
-    build(script, cases, first_floor=args.first_floor)
+    build(script, cases, first_floor=args.first_floor, lockstep=args.lockstep)
     protected = ProtectedLabs(labs, output, roles=("host", "client"))
     command = engine_command(
         labs,

@@ -163,7 +163,7 @@ bool startRewind(std::span<const std::uint8_t> bytes) {
     for (auto& value : checkpoint.counters)
         value = r.u32();
     const auto count = r.u8();
-    if (count < 2 || count > lan::maxPlayers || slot >= count)
+    if (!count || count > lan::maxPlayers || slot >= count)
         return false;
     for (unsigned i = 0; i < count; ++i) {
         rooms::SavedLocation p{static_cast<int>(r.u32()), static_cast<int>(r.u32()),

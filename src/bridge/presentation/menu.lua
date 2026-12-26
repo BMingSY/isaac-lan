@@ -451,6 +451,7 @@ function _IsaacLanMenuRender(
     end
     local rulesPage = ruleCount ~= nil
     local listPage = ui.page == "steamList"
+        or ui.page == "bots"
         or ui.page == "settings"
         or #rows > 9
         or rulesPage
@@ -458,6 +459,7 @@ function _IsaacLanMenuRender(
         or ui.page == "modSettings"
     local heading = message(
         ui.page == "settings" and "设置"
+            or ui.page == "bots" and "LANBot"
             or ui.page == "filters" and "筛选"
             or ui.page == "presets" and "规则预设"
             or modes and "联机模式"
@@ -674,6 +676,7 @@ function _IsaacLanMenuRender(
     if page == ui.page then
         ui.modFocus = rows[ui.selection] and rows[ui.selection].modKey or nil
     end
+    local humans = count - (status.botCount or 0)
     if not modes and count > 4 then
         for i = 0, count - 1 do
             local x, y = 198 + (i % 2) * 132, 30 + (i // 2) * 50
@@ -681,8 +684,8 @@ function _IsaacLanMenuRender(
             if phase == Phase.lobby and status["random" .. i] then
                 id = characters.random
             end
-            local label = phase == Phase.lobby
-                    and (status["ready" .. i] == 1 and "已准备" or "选择中")
+            local label = i >= humans and "LANBot"
+                or phase == Phase.lobby and (status["ready" .. i] == 1 and "已准备" or "选择中")
                 or ((status.connected or 0) & (1 << i) ~= 0 and "在线" or "等待归队")
             text(
                 "P" .. (i + 1) .. "  " .. character(id),
@@ -716,7 +719,9 @@ function _IsaacLanMenuRender(
                     end
                     assets.marks:Render(pos(x + 65, y + 26))
                 end
-                if phase == Phase.lobby and status["ready" .. i] == 1 then
+                if i >= humans then
+                    centered("LANBot", x + 63, y + 78, 10, ink)
+                elseif phase == Phase.lobby and status["ready" .. i] == 1 then
                     assets.ready(origin, x, y)
                     centered(message("已准备"), x + 63, y + 78, 10, ink)
                 else

@@ -25,9 +25,10 @@ local deps = {
     end,
     hide = function() end,
 }
+local choices, challenges = { 0, 1, 2 }, {}
 local function byLabel()
     local result = {}
-    for _, row in ipairs(model.rows(ui, status, {}, {}, deps)) do
+    for _, row in ipairs(model.rows(ui, status, choices, challenges, deps)) do
         result[row.label .. (row.value and "  " .. row.value or "")] = row
     end
     return result
@@ -113,6 +114,8 @@ deps.settings = dofile(root .. "/src/bridge/presentation/settings.lua")(
 )
 other.pingMs = nil
 status.steamAvailable = true
+assert(not byLabel()["设置"])
+byLabel()["局域网联机"].action()
 byLabel()["设置"].action()
 assert(ui.page == "settings")
 byLabel()["建房同步模式  状态同步"].change(1)
@@ -126,6 +129,8 @@ assert(ui.settingKey == "chat.toggle_key" and not deps.settings.apply(ui, ui.set
 assert(ui.errorText ~= "" and values[ui.settingKey] == "192")
 assert(deps.settings.apply(ui, ui.settingKey, "119") and ui.errorText == "")
 ui.editing = nil
+byLabel()["返回"].action()
+assert(ui.page == "lan")
 byLabel()["返回"].action()
 byLabel()["Steam 联机"].action()
 byLabel()["按存档建房 · 帧同步"].action()
@@ -154,3 +159,36 @@ assert(action == "room_options" and tonumber(value) == 10)
 model.back(ui)
 status.hosting = 0
 assert(not byLabel()["规则预设"])
+
+ui.page, ui.seed, ui.difficulty = "lan", "", 0
+status.hosting, status.players, status.ready0, status.eligible0 = 1, 1, 1, true
+deps.character = function(id)
+    return "Character " .. id
+end
+deps.native.max_players = 8
+status.choice0 = 0
+assert(byLabel()["开始游戏"].enabled)
+byLabel()["开始游戏"].action()
+assert(action == "start" and value == "RANDOM:0:0:0:0:0")
+challenges["1"] = { requiredPlayers = 2, character = 1, name = "Challenge", id = 1 }
+status.challenge = 1
+assert(not byLabel()["需要 2 名玩家"].enabled)
+byLabel()["LANBot"].action()
+byLabel()["添加 LANBot"].action()
+assert(action == "bots" and value[1] == 1)
+status.players, status.botCount, status.choice1 = 2, 1, 1
+status.ready1, status.eligible1 = 1, true
+assert(not byLabel()["P2  Character 1"].enabled)
+status.challenge = 0
+byLabel()["P2  Character 1"].change(-1)
+assert(action == "bots" and value[1] == 0)
+byLabel()["移除 P2"].action()
+assert(action == "bots" and #value == 0)
+status.players, status.choice7 = 8, 1
+byLabel()["添加 LANBot"].action()
+assert(ui.errorText == "房间已满")
+status.players = 2
+byLabel()["返回"].action()
+assert(ui.page == "lan" and byLabel()["开始游戏"].enabled)
+status.hosting = 0
+assert(not byLabel()["LANBot"])

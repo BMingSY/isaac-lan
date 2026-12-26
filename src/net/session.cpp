@@ -69,7 +69,9 @@ struct Session::Impl {
     std::array<std::string, maxPlayers> identities;
     LobbyAccess localAccess;
     std::array<LobbyAccess, maxPlayers> access;
-    unsigned localSlot = 0, playerCount = 1, activeMask = 1;
+    unsigned localSlot = 0, playerCount = 1, humanCount = 1, activeMask = 1;
+    // Human seats precede host-controlled seats. Only humans own connections.
+    std::vector<std::uint16_t> botCharacters;
     std::uint16_t boundPort = 0;
     std::shared_ptr<ListenerPipe> listener;
     std::array<std::unique_ptr<Peer>, maxPlayers> peers;
@@ -279,7 +281,7 @@ struct Session::Impl {
     bool sendSideChannel(Message type, SideChannel& channel, std::size_t limit,
                          unsigned destination, const std::string& bytes) {
         const bool chat = type == Message::communication;
-        if (destination >= playerCount || bytes.empty() || bytes.size() > limit ||
+        if (destination >= humanCount || bytes.empty() || bytes.size() > limit ||
             (state != Phase::lobby && state != Phase::running &&
              !(chat && state == Phase::waiting)))
             return false;
@@ -400,7 +402,10 @@ struct Session::Impl {
             }
         }
     }
-    void lobby() {
+    unsigned botMask() const {
+        return (1u << playerCount) - (1u << humanCount);
+    }
+    void arrangeLobby() {
         unsigned next = 1;
         for (unsigned i = 1; i < maxPlayers; ++i)
             if (peers[i] && peers[i]->accepted) {
@@ -408,8 +413,19 @@ struct Session::Impl {
                     swapLobbySeats(i, next);
                 ++next;
             }
-        playerCount = next;
-        activeMask = (1u << playerCount) - 1;
+        humanCount = next;
+        playerCount = humanCount + botCharacters.size();
+        activeMask = (1u << humanCount) - 1;
+        for (unsigned i = humanCount; i < maxPlayers; ++i) {
+            identities[i].clear();
+            if (i < playerCount) {
+                access[i] = localAccess;
+                choices[i] = {botCharacters[i - humanCount], true};
+            } else {
+                access[i] = {};
+                choices[i] = {};
+            }
+        }
         for (unsigned i = 0; i < playerCount; ++i) {
             auto& choice = choices[i];
             const auto previous = choice.character;
@@ -428,10 +444,14 @@ struct Session::Impl {
         for (unsigned i = 0; i < playerCount; ++i)
             if (!allowed || !access[i].allowsChoice(choices[i]))
                 choices[i].ready = false;
-        for (unsigned i = 1; i < playerCount; ++i) {
+    }
+    void lobby() {
+        arrangeLobby();
+        for (unsigned i = 1; i < humanCount; ++i) {
             Writer w(Message::lobby);
             w.u8(playerCount);
             w.u8(i);
+            w.u8(humanCount);
             w.u32(rulesRevision);
             writeRules(w, runRules);
             for (const auto& value : std::span(access).first(playerCount))
@@ -489,7 +509,7 @@ struct Session::Impl {
         writeRules(w, value.rules);
         w.string(value.seed);
         w.u8(value.difficulty);
-        writeCharacters(w, std::span(value.characters).first(playerCount));
+        writeCharacters(w, std::span(value.characters).first(playerCount), humanCount);
         w.progress(value.progress);
         w.string(integrationRun);
         w.u32(lockstep ? lockstep->history.startEpoch : integrationEpoch);
@@ -545,7 +565,7 @@ struct Session::Impl {
         integration.queue.clear();
         setStartSettings(std::move(settings));
         startSettings.firstTick = 0;
-        activeMask = (1u << playerCount) - 1;
+        activeMask = (1u << humanCount) - 1;
         startSettings.connected = activeMask;
         if (startSettings.snapshot.empty())
             broadcast(startMessage(Message::start, startSettings));
@@ -571,7 +591,7 @@ struct Session::Impl {
     Writer lockstepWait() const {
         Writer wait(Message::lockstepWait);
         wait.string(integrationRun);
-        writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
+        writeCharacters(wait, std::span(startSettings.characters).first(playerCount), humanCount);
         return wait;
     }
     void recoverLockstep() {
@@ -628,7 +648,7 @@ struct Session::Impl {
         lockstep->replay[slot].emplace(cursor);
         Writer replay(Message::lockstepReplay);
         replay.string(integrationRun);
-        writeCharacters(replay, std::span(startSettings.characters).first(playerCount));
+        writeCharacters(replay, std::span(startSettings.characters).first(playerCount), humanCount);
         replay.u32(cursor);
         replay.u32(nextConsume);
         replay.u8(resume);
@@ -691,18 +711,21 @@ struct Session::Impl {
     void receiveReplay(Reader& r) {
         const auto run = r.string();
         decltype(startSettings.characters) characters{};
-        const auto count = readCharacters(r, characters);
+        unsigned humans;
+        const auto count = readCharacters(r, characters, humans);
         const auto cursor = r.u32();
         const auto target = r.u32();
         const auto resume = r.u8();
         r.finish();
-        if (cursor > target || !validPlayerIdentity(run) || localSlot >= count ||
+        if (cursor > target || !validPlayerIdentity(run) || localSlot >= humans ||
             (resume ? (resume != 1 || state != Phase::running || run != integrationRun ||
-                       count != playerCount || characters != startSettings.characters ||
+                       count != playerCount || humans != humanCount ||
+                       characters != startSettings.characters ||
                        cursor != nextConsume + lockstep->buffered())
                     : (state != Phase::lobby || cursor)))
             throw std::runtime_error("Invalid replay origin");
         playerCount = count;
+        humanCount = humans;
         startSettings.characters = characters;
         integrationRun = run;
         lockstep->replayTarget = target;
@@ -750,6 +773,7 @@ struct Session::Impl {
         requireMods(p);
         identities[slot] = id;
         access[slot] = declaredAccess;
+        choices[slot] = {};
         p.accepted = true;
         if (!rulesAvailable(runRules)) {
             for (auto& choice : choices)
@@ -1116,7 +1140,7 @@ struct Session::Impl {
             return;
         }
         if (lockstep && type == Message::lockstepFrame && state == Phase::running && localReady) {
-            lockstep->receive(r, integrationRun, playerCount, nextConsume);
+            lockstep->receive(r, integrationRun, playerCount, botMask(), nextConsume);
             progress = Clock::now();
             return;
         }
@@ -1164,13 +1188,14 @@ struct Session::Impl {
                 p.loadingAt.reset();
                 state = Phase::lobby;
             }
-            playerCount = r.u8();
-            localSlot = r.u8();
+            const auto players = r.u8(), seat = r.u8(), humans = r.u8();
+            if (humans > players || players > maxPlayers || !seat || seat >= humans)
+                throw std::runtime_error("Invalid lobby");
+            playerCount = players;
+            localSlot = seat;
+            humanCount = humans;
             rulesRevision = r.u32();
             runRules = readRules(r);
-            if (playerCount < 2 || playerCount > maxPlayers || !localSlot ||
-                localSlot >= playerCount)
-                throw std::runtime_error("Invalid lobby");
             for (auto& value : std::span(access).first(playerCount))
                 value = r.access();
             for (unsigned slot = 0; slot < playerCount; ++slot)
@@ -1179,29 +1204,32 @@ struct Session::Impl {
             std::fill(choices.begin() + playerCount, choices.end(), Choice{});
             if (access[localSlot] != localAccess)
                 throw std::runtime_error("Lobby changed local profile access");
-            activeMask = (1u << playerCount) - 1;
+            activeMask = (1u << humanCount) - 1;
             return;
         }
         if (lockstep && type == Message::lockstepWait &&
             (state == Phase::lobby || state == Phase::running)) {
             const auto run = r.string();
             decltype(startSettings.characters) characters{};
-            const auto count = readCharacters(r, characters);
-            if (!validPlayerIdentity(run) || localSlot >= count ||
-                (state == Phase::running && (run != integrationRun || count != playerCount ||
-                                             characters != startSettings.characters)))
+            unsigned humans;
+            const auto count = readCharacters(r, characters, humans);
+            if (!validPlayerIdentity(run) || localSlot >= humans ||
+                (state == Phase::running &&
+                 (run != integrationRun || count != playerCount || humans != humanCount ||
+                  characters != startSettings.characters)))
                 throw std::runtime_error("Invalid lockstep recovery roster");
             startSettings.characters = characters;
             integrationRun = run;
             playerCount = count;
+            humanCount = humans;
             state = Phase::waiting;
             localReady = false;
             return;
         }
         if (!lockstep && type == Message::waitFloor) {
-            playerCount = readCharacters(r, startSettings.characters);
+            playerCount = readCharacters(r, startSettings.characters, humanCount);
             failure = r.string();
-            if (localSlot >= playerCount)
+            if (localSlot >= humanCount)
                 throw std::runtime_error("Invalid waiting roster");
             state = Phase::waiting;
             localReady = false;
@@ -1214,7 +1242,7 @@ struct Session::Impl {
             const bool restarting = type == Message::restart;
             const auto previousEpoch = integrationEpoch;
             auto envelope = readStart(r);
-            if (envelope.players != playerCount)
+            if (envelope.players != playerCount || envelope.humans != humanCount)
                 throw std::runtime_error("Start roster does not match the lobby");
             auto value = std::move(envelope.settings);
             if (lockstep && lockstep->replaying && state == Phase::lobby &&
@@ -1232,10 +1260,10 @@ struct Session::Impl {
             snapshotSize = envelope.size;
             snapshotChecksum = envelope.checksum;
             if (value.seed.size() != 8 || value.difficulty > 3 || !(value.connected & 1) ||
-                value.connected >= (1u << playerCount) ||
+                value.connected >= (1u << humanCount) ||
                 snapshotSize > maxSnapshotSize + StateCompression::headerSize)
                 throw std::runtime_error("Invalid start state");
-            if ((lockstep && (value.connected != (1u << playerCount) - 1 || value.firstTick)) ||
+            if ((lockstep && (value.connected != (1u << humanCount) - 1 || value.firstTick)) ||
                 !localAccess.allowsRules(value.rules, mode(), snapshotSize != 0) ||
                 !localAccess.allowsCharacter(value.characters[localSlot], snapshotSize != 0) ||
                 (value.rules.character != 65535 &&
@@ -1429,10 +1457,10 @@ struct Session::Impl {
                     }
                     r.finish();
                     const auto found =
-                        std::find(identities.begin() + 1, identities.begin() + playerCount, id);
+                        std::find(identities.begin() + 1, identities.begin() + humanCount, id);
                     if (!validPlayerIdentity(id) ||
                         (p.pipe->remoteAccount && accountIdentity(p.pipe->remoteAccount) != id) ||
-                        found == identities.begin() + playerCount)
+                        found == identities.begin() + humanCount)
                         throw std::runtime_error("Only original players can rejoin");
                     const auto i = static_cast<unsigned>(found - identities.begin());
                     if (peers[i] || (activeMask & (1u << i)))
@@ -1467,7 +1495,8 @@ struct Session::Impl {
                 } else {
                     q.waiting = true;
                     Writer wait(Message::waitFloor);
-                    writeCharacters(wait, std::span(startSettings.characters).first(playerCount));
+                    writeCharacters(wait, std::span(startSettings.characters).first(playerCount),
+                                    humanCount);
                     wait.string("");
                     q.sendMessage(wait);
                 }
@@ -1555,13 +1584,14 @@ const std::shared_ptr<DatagramRoute>& Session::route() const {
 std::span<const std::string> Session::accountSeats() const {
     if (!impl->hosting || !impl->route)
         return {};
-    return std::span(impl->identities).subspan(1, impl->playerCount - 1);
+    return std::span(impl->identities).subspan(1, impl->humanCount - 1);
 }
 PlayerRoster Session::playerRoster() const {
     if (!impl->hosting)
         return {};
     return {impl->route ? IdentitySource::steamAccount : IdentitySource::localFile,
-            {impl->identities.begin(), impl->identities.begin() + impl->playerCount}};
+            {impl->identities.begin(), impl->identities.begin() + impl->humanCount},
+            botCount()};
 }
 bool Session::canReconnect() const {
     return !lockstep() || impl->lockstep->reconnectable;
@@ -1612,6 +1642,7 @@ bool Session::resumeLockstep() {
     impl->integrationEpoch = old.integrationEpoch;
     impl->activeMask = old.activeMask;
     impl->playerCount = old.playerCount;
+    impl->humanCount = old.humanCount;
     impl->localSlot = old.localSlot;
     impl->localReady = impl->initialStarted = true;
     impl->verified = old.verified;
@@ -1809,7 +1840,8 @@ void Session::poll() {
                     unsigned slot = 1;
                     while (slot < maxPlayers && impl->peers[slot])
                         ++slot;
-                    if (slot < maxPlayers && impl->state == Phase::lobby)
+                    if (slot < maxPlayers - impl->botCharacters.size() &&
+                        impl->state == Phase::lobby)
                         impl->peers[slot] = std::move(peer);
                 }
             }
@@ -1867,7 +1899,7 @@ void Session::poll() {
                                 return;
                             if (impl->hosting || impl->state != Phase::running ||
                                 value.epoch != impl->integrationEpoch ||
-                                value.connected >= (1u << impl->playerCount) ||
+                                value.connected >= (1u << impl->humanCount) ||
                                 value.pauseOwner >= impl->playerCount ||
                                 (impl->verified && value.tick <= *impl->verified))
                                 throw std::runtime_error("Unexpected decoded world state");
@@ -2009,14 +2041,14 @@ void Session::abort(const std::string& reason) {
 }
 Session::StartResult Session::tryStart(const Start& settings,
                                        const std::optional<PlayerRoster>& savedRoster) {
-    if (!impl->hosting || impl->state != Phase::lobby || impl->playerCount < 2 ||
+    if (!impl->hosting || impl->state != Phase::lobby || !impl->playerCount ||
         settings.seed.size() != 8 || settings.difficulty > 3 ||
         settings.snapshot.size() > maxSnapshotSize || settings.rules != impl->runRules ||
         !impl->rulesAvailable(settings.rules, !settings.snapshot.empty()))
         return StartResult::unavailable;
     for (unsigned i = 1; i < maxPlayers; ++i)
-        if ((i < impl->playerCount && (!impl->peers[i] || !impl->peers[i]->accepted)) ||
-            (i >= impl->playerCount && impl->peers[i]))
+        if ((i < impl->humanCount && (!impl->peers[i] || !impl->peers[i]->accepted)) ||
+            (i >= impl->humanCount && impl->peers[i]))
             return StartResult::unavailable;
     if (impl->choicesRequired)
         for (unsigned i = 0; i < impl->playerCount; ++i)
@@ -2028,6 +2060,8 @@ Session::StartResult Session::tryStart(const Start& settings,
     if (savedRoster) {
         if (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount))
             return StartResult::unavailable;
+        if (savedRoster->bots != botCount())
+            return StartResult::originalParty;
         const auto steam = savedRoster->source == IdentitySource::steamAccount;
         if (steam != static_cast<bool>(impl->route))
             return steam ? StartResult::steamRequired : StartResult::directRequired;
@@ -2036,7 +2070,7 @@ Session::StartResult Session::tryStart(const Start& settings,
     }
     for (unsigned i = 0; i < impl->playerCount; ++i) {
         auto seat = i;
-        if (savedRoster) {
+        if (savedRoster && i < impl->humanCount) {
             const auto found = std::ranges::find(savedRoster->players, impl->identities[i]);
             if (found == savedRoster->players.end())
                 return StartResult::originalParty;
@@ -2053,16 +2087,18 @@ Session::StartResult Session::tryStart(const Start& settings,
     // The reliable lobby assignment precedes the checkpoint on the same connection.
     if (savedRoster && !std::equal(savedRoster->players.begin(), savedRoster->players.end(),
                                    impl->identities.begin())) {
-        for (unsigned seat = 1; seat < impl->playerCount; ++seat) {
+        for (unsigned seat = 1; seat < impl->humanCount; ++seat) {
             const auto found =
                 std::find(impl->identities.begin() + seat,
-                          impl->identities.begin() + impl->playerCount, savedRoster->players[seat]);
+                          impl->identities.begin() + impl->humanCount, savedRoster->players[seat]);
             const auto index = static_cast<unsigned>(found - impl->identities.begin());
             if (index != seat)
                 impl->swapLobbySeats(seat, index);
         }
-        impl->lobby();
+        impl->lobbyDirty = true;
     }
+    if (impl->lobbyDirty)
+        impl->lobby();
     impl->startRun(std::move(runId), settings);
     return StartResult::started;
 }
@@ -2092,7 +2128,7 @@ bool Session::restart(const Start& settings) {
     impl->integrationRun = newPlayerIdentity();
     impl->setStartSettings(settings);
     impl->startSettings.firstTick = 0;
-    impl->startSettings.connected = lockstep() ? (1u << impl->playerCount) - 1 : impl->activeMask;
+    impl->startSettings.connected = lockstep() ? (1u << impl->humanCount) - 1 : impl->activeMask;
     impl->resetRun();
     if (lockstep())
         impl->lockstep->history.startEpoch = impl->integrationEpoch;
@@ -2202,6 +2238,26 @@ bool Session::publishChoicePreview(std::uint16_t character, std::uint32_t previe
         impl->peers[0]->sendMessage(w);
     }
     impl->publishedPreview = value;
+    return true;
+}
+unsigned Session::botCount() const {
+    return impl->playerCount - impl->humanCount;
+}
+unsigned Session::botMask() const {
+    return impl->botMask();
+}
+bool Session::configureBots(std::span<const std::uint16_t> characters) {
+    if (!impl->hosting || impl->state != Phase::lobby || characters.size() >= maxPlayers)
+        return false;
+    const auto peers = std::ranges::count_if(impl->peers, [](const auto& peer) { return !!peer; });
+    if (1 + peers + characters.size() > maxPlayers || std::ranges::any_of(characters, [&](auto id) {
+            return !impl->localAccess.allowsCharacter(id);
+        }))
+        return false;
+    impl->botCharacters.assign(characters.begin(), characters.end());
+    impl->choicesRequired = true;
+    impl->arrangeLobby();
+    impl->lobbyDirty = true;
     return true;
 }
 bool Session::configureRules(const RunRules& rules) {
@@ -2404,6 +2460,7 @@ std::optional<Frame> Session::take(bool stable, SupplyInputs supply) {
             frame->commands = impl->commands;
             impl->commands = {};
             impl->activeMask = frame->connected;
+            frame->assisted = botMask();
             if (supply)
                 supply(*frame);
             const auto& packet =
@@ -2472,6 +2529,7 @@ std::optional<Frame> Session::take(bool stable, SupplyInputs supply) {
             impl->peers[i]->consumeEdges(frame.inputs[i], frame.inputRooms[i]);
         impl->latest[i].triggered = 0;
     }
+    frame.assisted = botMask();
     if (supply)
         supply(frame);
     impl->progress = Clock::now();

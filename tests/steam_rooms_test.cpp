@@ -537,7 +537,11 @@ void lockstepLobby() {
                 "Steam room kept stale challenge metadata");
     };
     challenge(true);
+    platform.now += std::chrono::seconds(1);
+    rooms.poll({"version", "fingerprint"}, true, {}, nullptr, true, 2);
+    require(platform.data[roomId]["il_members"] == "4", "Room browser did not count bot seats");
     challenge(false);
+    require(platform.data[roomId]["il_members"] == "2", "Room browser kept removed bots");
     const std::array seats{accountIdentity(friendId)};
     rooms.poll({"version", "fingerprint"}, false, seats, nullptr);
     require(platform.data[roomId]["il_open"] == "rejoin," + seats[0] + ",",

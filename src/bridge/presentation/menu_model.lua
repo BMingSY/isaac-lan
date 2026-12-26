@@ -125,7 +125,12 @@ return function(Phase, Command, endpoint, characters, text)
     local function back(ui)
         if
             ui.settingsReturn
-            and (ui.page == "settings" or ui.page == "filters" or ui.page == "presets")
+            and (
+                ui.page == "settings"
+                or ui.page == "filters"
+                or ui.page == "presets"
+                or ui.page == "bots"
+            )
         then
             local parent = ui.settingsReturn
             ui.page, ui.selection, ui.listScroll = parent.page, parent.index, parent.scroll
@@ -289,6 +294,49 @@ return function(Phase, Command, endpoint, characters, text)
             row(text("返回"), function()
                 back(ui)
             end)
+        elseif panel and ui.page == "bots" and phase == Phase.lobby and host then
+            local bots = {}
+            local humans = count - (status.botCount or 0)
+            local fixed = challenge
+                and challenge.character ~= UNRESTRICTED_CHARACTER
+                and challenge.character
+            for slot = humans, count - 1 do
+                bots[#bots + 1] = status["choice" .. slot]
+            end
+            row(text("添加 LANBot"), function()
+                if count >= deps.native.max_players then
+                    ui.errorText = text("房间已满")
+                    return
+                end
+                bots[#bots + 1] = fixed or characterChoices[1]
+                command("bots", bots)
+            end, #characterChoices > 0)
+            if #bots > 0 then
+                row(text("移除 P%d", count), function()
+                    table.remove(bots)
+                    command("bots", bots)
+                end)
+            end
+            for index, id in ipairs(bots) do
+                local function change(delta)
+                    if fixed or #characterChoices == 0 then
+                        return
+                    end
+                    for n, candidate in ipairs(characterChoices) do
+                        if candidate == id then
+                            bots[index] = characterChoices[(n - 1 + delta) % #characterChoices + 1]
+                            command("bots", bots)
+                            return
+                        end
+                    end
+                end
+                row("P" .. (humans + index) .. "  " .. deps.character(id), function()
+                    change(1)
+                end, not fixed and #characterChoices > 1, change)
+            end
+            row(text("返回"), function()
+                back(ui)
+            end)
         elseif panel and ui.page == "presets" and rulesEditable then
             panel.presets(row, deps.options, command)
             row(text("返回"), function()
@@ -335,7 +383,6 @@ return function(Phase, Command, endpoint, characters, text)
                     end
                 end)
             end
-            entry("设置", "settings")
             row(text("返回"), function()
                 deps.hide()
             end)
@@ -625,7 +672,7 @@ return function(Phase, Command, endpoint, characters, text)
                 ruleEntry()
                 local required = challenge and challenge.requiredPlayers or 0
                 local enough = required == 0 or required == count
-                local allReady = count >= 2 and enough
+                local allReady = count >= 1 and enough
                 for i = 0, count - 1 do
                     allReady = allReady
                         and status["ready" .. i] == 1
@@ -646,7 +693,7 @@ return function(Phase, Command, endpoint, characters, text)
                     end,
                     allReady
                 )
-                if not challenge and (status.savedPlayers or 0) >= 2 then
+                if not challenge and (status.savedPlayers or 0) > 0 then
                     if status.savedModeError then
                         row(text("继续上次联机"), function() end, false)
                         rows[#rows].disabledReason = text(status.savedModeError)
@@ -683,6 +730,8 @@ return function(Phase, Command, endpoint, characters, text)
             end
             if not host then
                 ruleEntry()
+            else
+                entry("LANBot", "bots")
             end
             entry("设置", "settings")
             if #settings > 0 then

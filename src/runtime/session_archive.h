@@ -14,7 +14,7 @@ struct Archive {
     std::vector<rooms::SavedLocation> locations;
     std::vector<std::uint8_t> game;
     std::optional<PlayerRoster> roster;
-    static constexpr std::string_view currentFormat = "IsaacLAN/save/11";
+    static constexpr std::string_view currentFormat = "IsaacLAN/save/12";
     static constexpr unsigned legacyCharacters = 4;
     // Checkpoints are delivered to all peers. Keep reconnect identities on the host.
     std::vector<std::uint8_t> encode() const {
@@ -30,7 +30,7 @@ struct Archive {
   private:
     std::vector<std::uint8_t> encode(const PlayerRoster* owners, std::string_view build) const {
         Writer w(Message::snapshot);
-        if (locations.size() < 2 || locations.size() > maxPlayers)
+        if (locations.empty() || locations.size() > maxPlayers)
             throw std::runtime_error("Invalid saved player count");
         if (owners && !owners->valid(locations.size()))
             throw std::runtime_error("Invalid saved player identities");
@@ -62,6 +62,7 @@ struct Archive {
         }
         if (owners) {
             w.u8(static_cast<std::uint8_t>(owners->source));
+            w.u8(owners->bots);
             for (const auto& id : owners->players)
                 w.string(id);
         }
@@ -85,14 +86,15 @@ struct Archive {
         if (r.u8() != static_cast<unsigned>(Message::snapshot))
             throw std::runtime_error("Unsupported saved session");
         const auto format = r.string();
+        const bool hasMetadata = format == currentFormat || format == "IsaacLAN/save/11";
         if (format != "IsaacLAN/save/3" && format != "IsaacLAN/save/4" &&
             format != "IsaacLAN/save/5" && format != "IsaacLAN/save/6" &&
             format != "IsaacLAN/save/7" && format != "IsaacLAN/save/8" &&
-            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10" && format != currentFormat)
+            format != "IsaacLAN/save/9" && format != "IsaacLAN/save/10" && !hasMetadata)
             throw std::runtime_error("Unsupported saved session");
         Archive out;
         bool hasRoster = format == "IsaacLAN/save/10";
-        if (format == currentFormat) {
+        if (hasMetadata) {
             out.mode = static_cast<SyncMode>(r.u8());
             const auto rosterFlag = r.u8();
             if ((out.mode != SyncMode::state && out.mode != SyncMode::lockstep) || rosterFlag > 1)
@@ -108,8 +110,7 @@ struct Archive {
         out.settings.rules.difficulty = r.u8();
         const auto transient = r.u8();
         out.settings.rules.transient = transient != 0;
-        const bool personalAwards =
-            format == "IsaacLAN/save/9" || hasRoster || format == currentFormat;
+        const bool personalAwards = format == "IsaacLAN/save/9" || hasRoster || hasMetadata;
         const bool expanded = format == "IsaacLAN/save/8" || personalAwards;
         if (format == "IsaacLAN/save/6" || format == "IsaacLAN/save/7" || expanded)
             out.settings.rules.options = roomOptions::normalize(r.u64());
@@ -120,9 +121,11 @@ struct Archive {
         if (transient > 1 || !out.settings.rules.valid() ||
             !roomOptions::valid(out.settings.rules.options))
             throw std::runtime_error("Invalid saved run rules");
+        const unsigned minimumPlayers = format == currentFormat ? 1 : 2;
         const unsigned characterCount = expanded ? r.u8() : legacyCharacters;
-        if (expanded && (characterCount < (personalAwards ? 2u : legacyCharacters + 1) ||
-                         characterCount > maxPlayers))
+        if (expanded &&
+            (characterCount < (personalAwards ? minimumPlayers : legacyCharacters + 1) ||
+             characterCount > maxPlayers))
             throw std::runtime_error("Invalid saved player count");
         for (unsigned i = 0; i < std::max(legacyCharacters, characterCount); ++i)
             out.settings.characters[i] = r.u16();
@@ -137,8 +140,9 @@ struct Archive {
             out.settings.progress->earned = {};
         }
         const auto players = r.u8();
-        if (players < 2 || players > characterCount || (expanded && players != characterCount) ||
-            out.settings.seed.size() != 8 || out.settings.difficulty > 3)
+        if (players < minimumPlayers || players > characterCount ||
+            (expanded && players != characterCount) || out.settings.seed.size() != 8 ||
+            out.settings.difficulty > 3)
             throw std::runtime_error("Invalid saved session settings");
         for (unsigned i = 0; i < players; ++i) {
             rooms::SavedLocation p{static_cast<int>(r.u32()), static_cast<int>(r.u32()),
@@ -152,7 +156,11 @@ struct Archive {
         if (hasRoster) {
             auto& owners = out.roster.emplace();
             owners.source = static_cast<IdentitySource>(r.u8());
-            for (unsigned i = 0; i < players; ++i)
+            if (format == currentFormat)
+                owners.bots = r.u8();
+            if (owners.bots >= players)
+                throw std::runtime_error("Invalid saved bot count");
+            for (unsigned i = 0; i < players - owners.bots; ++i)
                 owners.players.push_back(r.string());
             if (!owners.valid(players))
                 throw std::runtime_error("Invalid saved player identities");

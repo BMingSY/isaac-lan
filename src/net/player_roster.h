@@ -19,10 +19,13 @@ struct PlayerRoster {
     IdentitySource source = IdentitySource::localFile;
     // Slot zero is the host. UDP identities are private reconnect credentials.
     std::vector<std::string> players;
+    // Bots occupy the last seats and never own reconnect credentials.
+    unsigned bots = 0;
 
     bool valid(std::size_t count) const {
         if ((source != IdentitySource::localFile && source != IdentitySource::steamAccount) ||
-            players.size() != count || count < 2 || count > party::maxPlayers)
+            players.empty() || players.size() > count || count > party::maxPlayers ||
+            bots != count - players.size())
             return false;
         for (auto it = players.begin(); it != players.end(); ++it)
             if (!validPlayerIdentity(*it) || std::find(players.begin(), it, *it) != it)

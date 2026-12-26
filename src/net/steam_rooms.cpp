@@ -553,7 +553,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     updatePresence(!inLobby);
 }
 void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
-                 Logger log, bool challenge) {
+                 Logger log, bool challenge, unsigned bots) {
     const auto now = clockNow();
     logger = log;
     if (identity.valid() &&
@@ -607,7 +607,8 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
             if (challenge != publishedChallenge &&
                 api.set(api.match, lobby, challengeKey, challenge ? "1" : "0"))
                 publishedChallenge = challenge;
-            int members = api.members(api.match, lobby);
+            const int members =
+                std::min<int>(maxPlayers, api.members(api.match, lobby) + static_cast<int>(bots));
             if (members != publishedMembers &&
                 api.set(api.match, lobby, membersKey, std::to_string(members).c_str()))
                 publishedMembers = members;

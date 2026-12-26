@@ -671,7 +671,7 @@ void updateReplica(const backend::Call& original) {
         // A returning client may still have its actor parked according to the
         // checkpoint roster. The readiness event admits this local controller
         // before a deferred native floor event can name its player object.
-        rooms::setConnected(session->connectedMask() | (1u << session->slot()));
+        rooms::setConnected(session->partyMask() | (1u << session->slot()));
         view.floorEpoch = transition->epoch;
         inputLatency = {};
         // Native Forget Me Now, five-pip rooms and R Key update Seeds before
@@ -716,7 +716,7 @@ void updateReplica(const backend::Call& original) {
         return;
     lan::Frame presentation;
     presentation.players = session->players();
-    presentation.connected = session->connectedMask();
+    presentation.connected = session->partyMask();
     input::apply(presentation, view.authoritative.has_value());
     {
         pause_menu::FocusPauseScope focusPause(executableImage);
@@ -753,14 +753,15 @@ void supplyInputs(lan::Frame& frame) {
         lua.pushInteger(state, frame.tick);
         lua.pushInteger(state, frame.connected);
         lua.pushInteger(state, frame.players);
-        if (!lua.pcall(state, 3, 1, 0, 0, nullptr)) {
+        lua.pushInteger(state, frame.assisted);
+        if (!lua.pcall(state, 4, 2, 0, 0, nullptr)) {
             size_t length = 0;
-            const auto buttons = lua.toString(state, -1, &length);
+            const auto buttons = lua.toString(state, -2, &length);
             if (absent && buttons && length + 1 == frame.players) {
-                frame.assisted = absent;
+                frame.assisted |= absent & lua.toInteger(state, -1, nullptr);
                 const auto at = rooms::captureLocations();
                 for (unsigned slot = 1; slot < frame.players; ++slot) {
-                    if (!(absent & (1u << slot)))
+                    if (!(frame.assisted & (1u << slot)))
                         continue;
                     auto& input = standIns[slot];
                     if (!(lastAssisted & (1u << slot)))
@@ -922,7 +923,7 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
     consumedInputSequences = session->inputSequences();
     const auto simulated = frame.connected | frame.assisted;
     const auto arrivals = simulated & ~rooms::connected();
-    rooms::setConnected(simulated, frame.assisted);
+    rooms::setConnected(simulated, frame.assisted & ~session->botMask());
     rooms::protectArrivals(arrivals);
     if (lockstep())
         currentTick = frame.tick;
@@ -971,7 +972,8 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
         !(frame.connected & (1u << input::menuOwner())))
         resumePause = true;
     if (remoteShooting())
-        compat::challenges::rotateShooting(frame.inputs, frame.players, frame.connected);
+        compat::challenges::rotateShooting(frame.inputs, frame.players,
+                                           frame.connected | session->botMask());
     frame.connected = simulated;
     input::apply(frame);
     const int top = lua.getTop(state);
@@ -1202,7 +1204,7 @@ int poll(lua_State* L) {
     steamRooms.poll({ISAAC_LAN_VERSION, lan::runtimeFingerprint(fingerprint, luaVersion)},
                     !session || session->phase() == lan::Phase::lobby,
                     session ? session->accountSeats() : std::span<const std::string>{}, logger,
-                    session && session->rules().id != 0);
+                    session && session->rules().id != 0, session ? session->botCount() : 0);
     if (backend::clearFileSelectSteamInvite(steamRooms.invited()) && logger)
         logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
@@ -1337,6 +1339,7 @@ int poll(lua_State* L) {
     integer("modUncheckedSlots", mods.unchecked);
     integer("players", session ? session->players() : 0);
     integer("connected", session ? session->connectedMask() : 0);
+    integer("botCount", session ? session->botCount() : 0);
     integer("firstTick", session ? session->settings().firstTick : 0);
     integer("draining", retiring.size());
     integer("restarting", restartState.exiting);
@@ -1488,7 +1491,8 @@ int integrationInfo(lua_State* L) {
     integer("menuPaused", active && view.gated && backend::pause() != 0);
     integer("slot", session ? session->slot() : 0);
     integer("players", session ? session->players() : 0);
-    integer("connected", session ? session->connectedMask() : 0);
+    integer("connected", session ? session->partyMask() : 0);
+    integer("bots", session ? session->botMask() : 0);
     integer("worldEpoch", view.floorEpoch);
     integer("challenge",
             active ? challengeCatalog.localId(session->settings().rules, sessionMode()) : 0);
@@ -1567,8 +1571,8 @@ int restartSession(lua_State* L) {
         settings.seed = seed;
         settings.snapshot.clear();
         settings.progress = readProgress();
-        ok = challengePartyReady(settings.rules, session->connectedMask()) &&
-             session->restart(settings);
+        ok =
+            challengePartyReady(settings.rules, session->partyMask()) && session->restart(settings);
         if (ok)
             pollRestart();
     }
@@ -1824,8 +1828,7 @@ int start(lua_State* L) {
     }
     lan::Start settings;
     settings.rules = session->rules();
-    if (!validRules(settings.rules) ||
-        !challengePartyReady(settings.rules, session->connectedMask())) {
+    if (!validRules(settings.rules) || !challengePartyReady(settings.rules, session->partyMask())) {
         lua.pushBoolean(L, false);
         return 1;
     }
@@ -1855,6 +1858,18 @@ int start(lua_State* L) {
         }
     }
     lua.pushBoolean(L, session->start(settings));
+    return 1;
+}
+int configureBots(lua_State* L) {
+    const auto count = lua.getTop(L);
+    std::array<std::uint16_t, lan::maxPlayers> characters{};
+    bool valid = session && count >= 0 && static_cast<unsigned>(count) < lan::maxPlayers;
+    for (int i = 0; i < count && valid; ++i) {
+        const auto id = lua.checkInteger(L, i + 1);
+        valid = id >= 0 && id <= 65535;
+        characters[i] = static_cast<std::uint16_t>(id);
+    }
+    lua.pushBoolean(L, valid && session->configureBots(std::span(characters).first(count)));
     return 1;
 }
 int choose(lua_State* L) {
@@ -2221,7 +2236,7 @@ int restoreRooms(lua_State* L) {
     }
     const bool ok = rooms::restoreLocations(saves.resumingArchive->locations);
     if (ok) {
-        rooms::setConnected(session->connectedMask());
+        rooms::setConnected(session->partyMask());
         saves.resumingArchive.reset();
     }
     lua.pushBoolean(L, ok);
@@ -2235,14 +2250,19 @@ int savedInfo(lua_State* L) {
         lua.pushString(L, error);
         return 3;
     }
-    if (!session && saved && !saved->settings.rules.transient &&
-        save::supportsFormat(saved->game)) {
+    if (saved && !saved->settings.rules.transient && save::supportsFormat(saved->game)) {
         lua.pushBoolean(L, false);
         lua.pushString(L, saved->mode == SyncMode::lockstep ? "lockstep" : "state");
         lua.pushString(L, !saved->roster                                               ? ""
                           : saved->roster->source == lan::IdentitySource::steamAccount ? "steam"
                                                                                        : "lan");
-        return 5;
+        const auto bots = saved->roster ? saved->roster->bots : 0;
+        lua.createTable(L, bots, 0);
+        for (unsigned i = 0; i < bots; ++i) {
+            lua.pushInteger(L, saved->settings.characters[saved->locations.size() - bots + i]);
+            lua.rawSetI(L, -2, i + 1);
+        }
+        return 6;
     }
     return 2;
 }
@@ -2261,7 +2281,7 @@ lan::Archive captureCheckpoint() {
     if (archive.locations.size() != session->players())
         throw std::runtime_error("Cannot capture every player's floor location");
     for (unsigned slot = 1; slot < archive.locations.size(); ++slot)
-        if (!(session->connectedMask() & (1u << slot)))
+        if (!(session->partyMask() & (1u << slot)))
             archive.locations[slot] = archive.locations[0];
     if (!rooms::withCheckpointRoster([&] { archive.game = save::capture(executableImage); }) ||
         archive.game.empty())
@@ -2331,7 +2351,7 @@ void afterExit(bool save) {
         if (host && !save && !saves.exitingTransient)
             SessionStore(path).discard();
         if (host && save && !saves.exitingTransient) {
-            if (!saves.exitingArchive || saves.exitingArchive->locations.size() < 2)
+            if (!saves.exitingArchive || saves.exitingArchive->locations.empty())
                 throw std::runtime_error("No room state to save");
             saves.exitingArchive->game = save::encode(executableImage);
             if (saves.exitingArchive->game.empty())
@@ -2541,8 +2561,7 @@ bool startingPartyHasCharacter(int kind) {
     if (!session || view.gated || session->phase() != lan::Phase::running)
         return false;
     for (unsigned slot = 0; slot < session->players(); ++slot)
-        if ((session->connectedMask() & (1u << slot)) &&
-            session->settings().characters[slot] == kind)
+        if ((session->partyMask() & (1u << slot)) && session->settings().characters[slot] == kind)
             return true;
     return false;
 }
@@ -2848,7 +2867,7 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
                            isaac::lua::Symbol::type,        isaac::lua::Symbol::ref,
                            isaac::lua::Symbol::unref,       isaac::lua::Symbol::rawGetI,
                            isaac::lua::Symbol::rawSetI,     isaac::lua::Symbol::pcall,
-                           isaac::lua::Symbol::toBoolean}))
+                           isaac::lua::Symbol::toBoolean,   isaac::lua::Symbol::toInteger}))
         return false;
     luaVersion = version;
     auto function = [&](const char* name, LuaFunction fn) {
@@ -2883,6 +2902,7 @@ bool bind(lua_State* L, HMODULE module, isaac::lua::Version version) {
     function("net_challenge", selectChallenge);
     function("net_finish_challenge", finishChallenge);
     function("net_start", start);
+    function("net_bots", configureBots);
     function("net_choose", choose);
     function("net_choose_random", chooseRandom);
     function("net_engine_start", startEngine);

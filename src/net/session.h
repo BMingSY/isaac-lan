@@ -131,6 +131,13 @@ class Session {
     unsigned slot() const;
     unsigned players() const;
     unsigned connectedMask() const;
+    unsigned botCount() const;
+    unsigned botMask() const;
+    // Active gameplay seats excluding temporary stand-ins for absent humans.
+    unsigned partyMask() const {
+        return connectedMask() | botMask();
+    }
+    bool configureBots(std::span<const std::uint16_t> characters);
     bool isHost() const;
     ModStatus modStatus() const;
     const std::optional<ModDifference>& modFailure() const;

@@ -81,7 +81,7 @@ class Rooms {
     bool available();
     bool ownsLobby(Id id) const;
     void poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
-              Logger log, bool challenge = false);
+              Logger log, bool challenge = false, unsigned bots = 0);
     SyncMode creationMode() const {
         return hostMode;
     }

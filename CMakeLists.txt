@@ -774,6 +774,7 @@ if(BUILD_TESTING)
         room-commands
         input-rooms
         lobby
+        lobby-bots
         lobby-access
         deferred-choice
         run-rules

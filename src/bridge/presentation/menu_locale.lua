@@ -2,6 +2,11 @@
 -- pages choose their translation from Options.Language, including live changes.
 local english = {
     ["设置"] = "Settings",
+    ["LANBot"] = "LANBot",
+    ["添加 LANBot"] = "Add LANBot",
+    ["移除 P%d"] = "Remove P%d",
+    ["房间已满"] = "Room full",
+    ["房间已满或角色不可用"] = "Room full or character unavailable",
     ["建房同步模式"] = "Host mode",
     ["队友不透明度"] = "Player opacity",
     ["移动预测"] = "Prediction",
