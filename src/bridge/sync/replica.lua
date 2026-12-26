@@ -1,5 +1,10 @@
 return function(fields)
     local INVENTORY_REFRESH_TICKS, GRID_SPAWN_FALLBACK_SEED = 30, 1
+    -- Count fresh complete authority views, not render frames or skipped packets.
+    local maxRepairViews = 2
+    local function unavailable(reason)
+        error({ tag = unavailable, reason = reason }, 0)
+    end
     local Location = fields.location
     local Actor = fields.actor
     local Inventory = fields.inventory
@@ -30,6 +35,7 @@ return function(fields)
         local replicaRoom, receivedTick = nil, -1
         local actorVisuals, laserRefinements = {}, nil
         local appliedLocations
+        local repairViews = 0
         local function locationIdentity(locations)
             local result = {}
             for _, location in ipairs(locations) do
@@ -236,7 +242,9 @@ return function(fields)
                 assert(native.room_water_current(data[Room.current][1], data[Room.current][2]))
                 crawlspace.apply(data[Room.crawlspace])
                 assert(native.room_rails(data[Room.rails]))
-                local missingTears = reconcileEntities(data[Room.entities], {
+                local applying
+                local ok, missingTears = pcall(reconcileEntities, data[Room.entities], {
+                    unavailable = unavailable,
                     ref = ref,
                     key = deps.hash,
                     restorePedestal = deps.glitched.restorePedestal,
@@ -256,12 +264,30 @@ return function(fields)
                         room:Update()
                     end,
                     apply = function(e, v, registered)
+                        applying = v
                         applyEntity(e, v, now, tick, registered)
+                        applying = nil
                     end,
                     entities = deps.entities,
                     link = entityCodec.link,
                     localEffect = entityCodec.localEffect,
                 })
+                if not ok then
+                    -- The field adapter can detect invalidation between two
+                    -- setters even after a successful Exists() check. Limit
+                    -- recovery to this native guard while writing a room row.
+                    if applying and missingTears == "Entity is no longer active" then
+                        unavailable(
+                            ("Entity is no longer active stage=fields id=%d type=%d:%d:%d"):format(
+                                applying[Entity.id],
+                                applying[Entity.type],
+                                applying[Entity.variant],
+                                applying[Entity.subtype]
+                            )
+                        )
+                    end
+                    error(missingTears, 0)
+                end
                 performance.counter("missing_player_tears", missingTears or 0)
                 -- Visible actors share this room's graph. Offscreen actors carry
                 -- zero links, clearing references retained from the previous view.
@@ -274,6 +300,7 @@ return function(fields)
                 end
                 assert(native.door_slot(-1))
                 reconcileGrids(data[Room.grids], {
+                    unavailable = unavailable,
                     get = function(index)
                         return room:GetGridEntity(index)
                     end,
@@ -285,7 +312,9 @@ return function(fields)
                     end,
                     spawn = function(v)
                         if v[Grid.door] then
-                            assert(native.door_slot(v[Grid.door][Door.slot], v[Grid.index]))
+                            -- The cell read-back is authoritative even if
+                            -- the native factory reports a failed attempt.
+                            native.door_slot(v[Grid.door][Door.slot], v[Grid.index])
                         else
                             room:SpawnGridEntity(
                                 v[Grid.index],
@@ -377,6 +406,24 @@ return function(fields)
         restoreMap = performance.wrap("apply.map", restoreMap)
         commit = performance.wrap("apply.commit", commit)
         local stableBytes, stableValue
+        local function resetView()
+            if entityCodec.resetView then
+                entityCodec.resetView()
+            end
+            if deps.hits then
+                deps.hits.reset()
+            end
+            if deps.attacks then
+                deps.attacks.reset()
+            end
+            stableBytes, stableValue = nil, nil
+            pendingBytes, pendingTick, pendingValue = nil, nil, nil
+            motion, actorVisuals, replicaRoom, laserRefinements = {}, {}, nil, nil
+            appliedLocations, receivedTick = nil, -1
+            if deps.roomPresentation then
+                deps.roomPresentation.reset()
+            end
+        end
         local function apply(bytes, tick, ack, betweenUpdates, stable)
             performance.resources()
             if floor.waiting() then
@@ -445,7 +492,31 @@ return function(fields)
             restoreActors(value, now, tick)
             local cursesChanged = restoreShared(value, level)
             local mapChanged = restoreMap(value, level, roomChanged, cursesChanged)
-            restoreRoom(value, game, now, tick, mapChanged)
+            local ok, failure = pcall(restoreRoom, value, game, now, tick, mapChanged)
+            if not ok then
+                if type(failure) ~= "table" or failure.tag ~= unavailable then
+                    error(failure, 0)
+                end
+                local detail = ("epoch=%s room=%s tick=%s %s"):format(
+                    value.epoch,
+                    replicaRoom,
+                    tick,
+                    failure.reason
+                )
+                if repairViews >= maxRepairViews then
+                    error("Replica room recovery exhausted " .. detail, 0)
+                end
+                repairViews = repairViews + 1
+                if deps.log then
+                    deps.log("ISAAC_LAN replica_recovery attempt=" .. repairViews .. " " .. detail)
+                end
+                -- Native changes cannot be rolled back. Drop derived poses,
+                -- decoded layers and predictions. Keep EntityPtr ownership and
+                -- inventory deltas to avoid duplicating allocations or grants.
+                resetView()
+                return false, nil, true
+            end
+            repairViews = 0
             if entityCodec.endView then
                 entityCodec.endView()
             end
@@ -469,24 +540,6 @@ return function(fields)
             end
         end
 
-        local function resetView()
-            if entityCodec.resetView then
-                entityCodec.resetView()
-            end
-            if deps.hits then
-                deps.hits.reset()
-            end
-            if deps.attacks then
-                deps.attacks.reset()
-            end
-            stableBytes, stableValue = nil, nil
-            pendingBytes, pendingTick, pendingValue = nil, nil, nil
-            motion, actorVisuals, replicaRoom, laserRefinements = {}, {}, nil, nil
-            appliedLocations = nil
-            if deps.roomPresentation then
-                deps.roomPresentation.reset()
-            end
-        end
         return {
             apply = apply,
             actorPose = actorPose,
@@ -503,10 +556,13 @@ return function(fields)
                     receivedTick
                 )
             end,
-            resetView = resetView,
+            resetView = function()
+                repairViews = 0
+                resetView()
+            end,
             reset = function()
                 resetView()
-                replicas, lastInventory, receivedTick = {}, {}, -1
+                replicas, lastInventory, repairViews = {}, {}, 0
                 actorsPresentation.reset()
                 motionPresentation.reset(true)
             end,

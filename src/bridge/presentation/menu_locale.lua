@@ -229,6 +229,7 @@ local english = {
     ["退出失败，请重试"] = "Could not quit. Try again.",
 }
 local chineseErrors = {
+    ["Room synchronization failed"] = "房间同步失败，请重连",
     ["Cannot bind UDP transport"] = "无法绑定 UDP 端口",
     ["Cannot resolve host name to an IPv4/IPv6 address"] = "无法解析房主地址",
     ["Host name resolution timed out"] = "房主地址解析超时",

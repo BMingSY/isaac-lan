@@ -2060,6 +2060,7 @@ void stageEvents() {
     checkpoint.snapshot = {1};
     require(g.peers[0]->checkpoint(checkpoint, 2), "Updated roster checkpoint failed");
     g.peers[1]->abort("isolated connection loss");
+    require(!g.peers[1]->transportLost(), "A local abort was reported as a transport failure");
     until([&] {
         g.peers[0]->poll();
         return g.peers[0]->connectedMask() == 1;
@@ -4295,6 +4296,7 @@ void hostDisconnect() {
         g.peers[1]->poll();
         return g.peers[1]->phase() == Phase::failed;
     });
+    require(g.peers[1]->transportLost(), "Lost host transport did not permit a retry");
     require(!g.peers[1]->error().empty() && !g.peers[1]->take(),
             "Host departure did not end guest simulation");
 }

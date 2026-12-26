@@ -2,8 +2,19 @@ return function(fields)
     local Entity = fields.entity
     -- Reconcile all identities before linking entities; allocation order is not identity.
     local COLLECTIBLE_SPAWN_PLACEHOLDER = 1
+    local factoryAttempts = 2
     return function(types, pickups)
         return function(values, env)
+            local function unavailable(stage, v)
+                local message = ("Replica %s id=%s type=%s:%s:%s"):format(
+                    stage,
+                    v[Entity.id],
+                    v[Entity.type],
+                    v[Entity.variant],
+                    v[Entity.subtype]
+                )
+                return (env.unavailable or error)(message)
+            end
             local function optionalTear(v)
                 if v[Entity.type] ~= types.ENTITY_TEAR then
                     return false
@@ -85,14 +96,33 @@ return function(fields)
                             and v[Entity.subtype] == 0
                             and COLLECTIBLE_SPAWN_PLACEHOLDER
                         or v[Entity.subtype]
-                    e = env.spawn(v, env.ref(v[Entity.spawner]), subtype)
-                    if
-                        e
-                        and collectible
-                        and e.SubType ~= v[Entity.subtype]
-                        and env.restorePedestal
-                    then
-                        env.restorePedestal(e, v[Entity.subtype])
+                    -- A synchronous Mod callback can retire the factory
+                    -- result or the replacement pedestal before we own it.
+                    for _ = 1, factoryAttempts do
+                        e = env.spawn(v, env.ref(v[Entity.spawner]), subtype)
+                        if e and e:Exists() then
+                            if e.Type ~= v[Entity.type] then
+                                -- A Mod redirected this spawn. Do not mutate
+                                -- or repeat the live substitute in this view.
+                                e = nil
+                                break
+                            end
+                            if
+                                collectible
+                                and e.Variant == v[Entity.variant]
+                                and e.SubType ~= v[Entity.subtype]
+                                and env.restorePedestal
+                            then
+                                env.restorePedestal(e, v[Entity.subtype])
+                            end
+                            if e:Exists() then
+                                break
+                            end
+                        end
+                        e = nil
+                        if optionalTear(v) then
+                            break
+                        end
                     end
                 end
                 if e then
@@ -104,8 +134,8 @@ return function(fields)
                     if not cached then
                         currentObjects[env.key(e)] = true
                     end
-                else
-                    assert(optionalTear(v), "Replica spawn failed")
+                elseif not optionalTear(v) then
+                    unavailable("spawn failed", v)
                 end
             end
             if spawned then
@@ -126,13 +156,17 @@ return function(fields)
             local missingTears = 0
             -- The allocation/cleanup phase is complete. Resolve shared targets
             -- once for this linking pass; nothing survives into the next view.
-            local linked, keys = retained or {}, {}
+            local linked, keys = {}, {}
             local function ref(identifier)
                 if not identifier or identifier == 0 then
                     return nil
                 end
                 if linked[identifier] == nil then
-                    linked[identifier] = env.ref(identifier) or false
+                    -- A later field setter can retire an earlier allocation
+                    -- even on the no-spawn path. Never seed this cache with
+                    -- the references collected before applying the fields.
+                    local e = retained and retained[identifier] or env.ref(identifier)
+                    linked[identifier] = e and e:Exists() and e or false
                 end
                 return linked[identifier] or nil
             end
@@ -170,15 +204,9 @@ return function(fields)
                     -- Native initialization can create poofs in the effect pool
                     -- and retire an older effect while this view is installed.
                     -- The next view recreates it if it remains authoritative.
-                    assert(
-                        v[Entity.type] == types.ENTITY_EFFECT or optionalTear(v),
-                        "Replica identity missing: "
-                            .. v[Entity.id]
-                            .. " type="
-                            .. v[Entity.type]
-                            .. ":"
-                            .. v[Entity.variant]
-                    )
+                    if v[Entity.type] ~= types.ENTITY_EFFECT and not optionalTear(v) then
+                        unavailable("identity missing", v)
+                    end
                     if v[Entity.type] == types.ENTITY_TEAR then
                         missingTears = missingTears + 1
                     end

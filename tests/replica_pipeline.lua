@@ -3,7 +3,7 @@ local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local trace, shared, scope, fail, waiting, epoch, roomIndex = {}, {}, nil, nil, false, 1, 84
 local current, restoredCurrent = { 0, 1 }, nil
-local reclaimWave = false
+local reclaimWave, outage = false, nil
 local function record(name)
     trace[#trace + 1] = name
     assert(fail ~= name, "failure at " .. name)
@@ -213,8 +213,11 @@ local replica = createReplica({
             assert(value == false)
         end,
     },
-    gridsApply = function()
+    gridsApply = function(_, context)
         record("grids")
+        if outage then
+            context.unavailable(outage)
+        end
     end,
     audio = {
         apply = function()
@@ -440,6 +443,28 @@ assert(
     replica.apply(packet(34), 34, 0) and #pointers == pointerCount + 2,
     "Expired reference was retained"
 )
+-- A partial room cannot publish an ACK, actor position, sound or item.
+outage = "test missing cell"
+trace = {}
+local applied, states, invalidated = replica.apply(packet(35), 35, 1, true)
+assert(not applied and not states and invalidated and not scope and not replica.actorPose(player))
+assert(trace[#trace] == "grids" and replica.present("", 0) == -1)
+trace = {}
+assert(not replica.apply(packet(36), 36, 1, true) and #trace == 0)
+outage = nil
+assert(replica.apply(packet(36), 36, 1) and not refreshItems)
+assert(replica.present("", 0) == 36 and trace[#trace] == "items")
+outage = "persistent missing cell"
+for tick = 37, 38 do
+    assert(select(3, replica.apply(packet(tick), tick, 1)))
+end
+local success, detail = pcall(replica.apply, packet(39), 39, 1)
+assert(not success and detail:find("recovery exhausted") and detail:find("persistent missing cell"))
+assert(not scope)
+replica.resetView()
+assert(select(3, replica.apply(packet(40), 40, 1)))
+outage = nil
+assert(replica.apply(packet(41), 41, 1))
 replica.reset()
 local resetTick, resetActors, resetMotion = replica.present("", 0)
 assert(resetTick == -1 and #resetActors == 0 and next(resetMotion) == nil)

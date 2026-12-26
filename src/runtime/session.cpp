@@ -324,7 +324,7 @@ std::uint32_t nextInputTick = 0;
 using InputClock = std::chrono::steady_clock;
 InputSchedule inputSchedule;
 unsigned inputHz = 60;
-std::optional<InputClock::time_point> rejoinAt;
+LanRejoin lanRejoin;
 // Survives the native exit tail and failed attempts, until a live view is applied
 // or the player explicitly leaves. Never restart a failed restore in a loop.
 bool guestRecovery = false;
@@ -465,17 +465,23 @@ void startGame(const backend::Call& original) {
 }
 
 void fail(const std::string& error) {
-    if (logger)
-        logger("network_failure=" + error);
     if (session)
         session->abort(error);
+    else if (logger)
+        logger("network_failure=" + error);
 }
 bool call(int reference, int arguments, int results, int stackBefore) {
-    (void)reference;
     if (lua.pcall(state, arguments, results, 0, 0, nullptr) == 0)
         return true;
     const char* error = lua.toString(state, -1, nullptr);
-    fail(std::string("Game bridge callback failed: ") + (error ? error : "non-string Lua error"));
+    if (reference == restoreStateRef && view.repairing) {
+        if (logger)
+            logger(std::string("replica_recovery=FAILED ") +
+                   (error ? error : "non-string Lua error"));
+        fail("Room synchronization failed");
+    } else
+        fail(std::string("Game bridge callback failed: ") +
+             (error ? error : "non-string Lua error"));
     lua.setTop(state, stackBefore);
     return false;
 }
@@ -629,15 +635,25 @@ bool applyReplicaView(bool betweenUpdates) {
         lua.pushBoolean(state, betweenUpdates);
         lua.pushLString(state, reinterpret_cast<const char*>(packet->stable.data()),
                         packet->stable.size());
-        if (!call(restoreStateRef, 5, 1, top))
+        if (!call(restoreStateRef, 5, 2, top))
             return false;
         applyCost.sample(began, "apply");
         // A valid new-floor snapshot can arrive while the native transition is
         // still running. Keep the newest view and retry after initialization.
-        const bool applied = lua.type(state, -1) != 1 || lua.toBoolean(state, -1) != 0;
+        const bool applied = lua.type(state, -2) != 1 || lua.toBoolean(state, -2) != 0;
+        const bool invalidated = lua.type(state, -1) == 1 && lua.toBoolean(state, -1);
         lua.setTop(state, top);
-        if (!applied)
+        if (!applied) {
+            if (invalidated) {
+                // A decoded view is self-contained. Keep transport history
+                // but never acknowledge or replay a partially installed view.
+                view.authoritative.reset();
+                view.replicaPending.reset();
+                view.repairing = true;
+            }
             return false;
+        }
+        view.repairing = false;
         if (diagnostics::enabled() && packet->queuedAt != InputClock::time_point{})
             diagnostics::sample(
                 "world.apply_wait",
@@ -672,6 +688,7 @@ void updateReplica(const backend::Call& original) {
     if (auto transition = rooms::stateReady() ? session->takeStage() : std::nullopt) {
         view.replicaPending.reset();
         view.authoritative.reset();
+        view.repairing = false;
         // A returning client may still have its actor parked according to the
         // checkpoint roster. The readiness event admits this local controller
         // before a deferred native floor event can name its player object.
@@ -718,6 +735,10 @@ void updateReplica(const backend::Call& original) {
     const bool committedView = applyReplicaView(false);
     if (session->phase() != lan::Phase::running)
         return;
+    if (view.repairing) {
+        rooms::finishFrame();
+        return;
+    }
     lan::Frame presentation;
     presentation.players = session->players();
     presentation.connected = session->partyMask();
@@ -1056,6 +1077,7 @@ void update(const backend::Call& original) {
 }
 void newSession(const char* fingerprint, const std::string& registrations) {
     lobbyRoomOptions = 0;
+    lanRejoin = {};
     auto manifest = frontend::modManifest();
     manifest.registrations = registrations;
     session = std::make_unique<lan::Session>(ISAAC_LAN_VERSION, logger, diagnostics::sample,
@@ -1081,7 +1103,7 @@ int steamAction(lua_State* L) {
         // Steam lost our lobby membership. A fresh accepted invite owns the next handshake.
         session.reset();
         guestRecovery = false;
-        rejoinAt.reset();
+        lanRejoin.due.reset();
     }
     if (action == "invite")
         ok = steamRooms.invite();
@@ -1097,9 +1119,9 @@ int steamAction(lua_State* L) {
     } else if (action == "accept" && session && steamRooms.invitedToCurrent()) {
         if (disconnectedSteamGuestAtMenu()) {
             // An accepted invite can retry a previous recovery that ended at the menu.
-            if (!rejoinAt)
+            if (!lanRejoin.due)
                 guestRecovery = false;
-            ok = rejoinAt.has_value() || reconnectGuest();
+            ok = lanRejoin.due.has_value() || reconnectGuest();
             steamRooms.dismiss();
         }
     } else if (!session && retryArchive()) {
@@ -1238,7 +1260,7 @@ int poll(lua_State* L) {
                 steamRooms.leave();
         }
     } else if (hadSteam && !steamRooms.active() && session) {
-        rejoinAt.reset();
+        lanRejoin.due.reset();
         guestRecovery = false;
         session->abort(steamRooms.failure());
     } else if (!session && guestRecovery && !steamRooms.recovering()) {
@@ -1289,8 +1311,11 @@ int poll(lua_State* L) {
         diagnostics::counter("world_compared_wire_bytes_total", resource.comparedWorldBytes);
         diagnostics::counter("retiring_sessions", retiring.size());
     }
-    if (rejoinAt && InputClock::now() >= *rejoinAt) {
-        rejoinAt.reset();
+    if (guestRecovery && session && !view.gated && !launch.requested && !session->route() &&
+        !session->lockstep() && session->canReconnect())
+        lanRejoin.retry(InputClock::now(), session->transportLost());
+    if (lanRejoin.due && InputClock::now() >= *lanRejoin.due) {
+        lanRejoin.due.reset();
         if (session && !view.gated) {
             if (session->reconnect()) {
                 if (session->route())
@@ -1320,7 +1345,7 @@ int poll(lua_State* L) {
     };
     // A disconnected guest can still be waiting for the exit guard to release
     // the old session. Do not offer another retry while one is scheduled.
-    const bool reconnecting = rejoinAt && guestRecovery && session && session->lockstep();
+    const bool reconnecting = lanRejoin.due && guestRecovery && session && !view.gated;
     const auto phase = reconnecting ? lan::Phase::connecting
                        : session    ? session->phase()
                                     : lan::Phase::idle;
@@ -1365,7 +1390,7 @@ int poll(lua_State* L) {
     lua.setField(L, -2, "steamCreated");
     lua.pushBoolean(L, steamRooms.isPublic());
     lua.setField(L, -2, "steamPublic");
-    if (steamRooms.invited() && !rejoinAt && !steamRooms.recovering()) {
+    if (steamRooms.invited() && !lanRejoin.due && !steamRooms.recovering()) {
         lua.pushBoolean(L, steamRooms.invitedToCurrent() || lostSteamGuestAtMenu());
         lua.setField(L, -2, "steamInviteRejoin");
         lua.pushBoolean(L, backend::managerReady() && backend::gameReady() &&
@@ -2056,11 +2081,15 @@ int close(lua_State* L) {
     const auto menu = lobbyMenu();
     const bool canRecover =
         !session || (session->canReconnect() && (!session->route() || steamRooms.active()));
-    const bool retry = guestExit && canRecover &&
+    // After bounded repair of complete room views, only a manual
+    // retry may load the same troublesome checkpoint again.
+    const bool failedRepair = guestExit && view.repairing && !session->transportLost() &&
+                              session->phase() == lan::Phase::failed;
+    const bool retry = guestExit && canRecover && !failedRepair &&
                        ((session->phase() == lan::Phase::failed && !guestRecovery) ||
                         (session->phase() == lan::Phase::closed && guestRecovery));
     const bool steamRetry = retry && session->route() && steamRooms.beginRecovery();
-    guestRecovery = gameExit && canRecover && (guestRecovery || retry);
+    guestRecovery = gameExit && canRecover && (guestRecovery || retry || failedRepair);
     const bool returning = gameExit && view.playingEnding && !restartState.exiting && session &&
                            session->returnToLobby();
     const bool waiting = session && session->phase() == lan::Phase::waiting;
@@ -2071,9 +2100,9 @@ int close(lua_State* L) {
                       (guestExit || (waiting && session->lockstep()) ||
                        (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
-    rejoinAt = retry && !steamRetry
-                   ? std::optional{InputClock::now() + std::chrono::milliseconds(250)}
-                   : std::nullopt;
+    lanRejoin = {};
+    if (retry && !steamRetry)
+        lanRejoin.begin(InputClock::now(), true);
     // MC_PRE_GAME_EXIT runs before native Exit finishes saving/restoring its
     // co-op state. Keep the local baseline and serializer guard alive through
     // that tail; clearing them here lets shared progress be written afterward.
@@ -2111,7 +2140,7 @@ int close(lua_State* L) {
     return 0;
 }
 bool reconnectGuest() {
-    if (!session || session->isHost() || !session->canReconnect() || rejoinAt ||
+    if (!session || session->isHost() || !session->canReconnect() || lanRejoin.due ||
         (session->route() && !steamRooms.active()) ||
         (guestRecovery && session->phase() != lan::Phase::failed) ||
         (session->phase() != lan::Phase::running && session->phase() != lan::Phase::failed &&
@@ -2127,7 +2156,7 @@ bool reconnectGuest() {
     } else {
         if (session->phase() == lan::Phase::running)
             session->close();
-        rejoinAt = InputClock::now();
+        lanRejoin.begin(InputClock::now(), false);
         frontend::returnToLobby(lobbyMenu());
     }
     return true;
@@ -2142,7 +2171,7 @@ int leave(lua_State* L) {
         if (!sessionCommand(lan::Command::leave))
             session->close();
         guestRecovery = false;
-        rejoinAt.reset();
+        lanRejoin.due.reset();
         authorizedExit = true;
         rooms::requestExit(false);
     }
@@ -2575,8 +2604,8 @@ std::uint32_t worldEpoch() {
     return view.floorEpoch;
 }
 void present() {
-    if (!replica() || !state || presentRef < 0 || session->phase() != lan::Phase::running ||
-        !rooms::stateReady())
+    if (!replica() || view.repairing || !state || presentRef < 0 ||
+        session->phase() != lan::Phase::running || !rooms::stateReady())
         return;
     // SwapBuffers is too late: the next Game::Update would overwrite the
     // predicted position before drawing it. Present after native updates and

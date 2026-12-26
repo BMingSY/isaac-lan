@@ -4,6 +4,7 @@
 #include "runtime/progression.h"
 #include <optional>
 #include <chrono>
+#include <iterator>
 #include <utility>
 namespace isaac::runtime {
 struct RestartState {
@@ -15,12 +16,30 @@ struct RestartState {
             *this = {};
     }
 };
+// Only a failed transport handshake can extend an automatic LAN return.
+// Never spend this budget on an incompatible lobby or a failed game restore.
+struct LanRejoin {
+    using Clock = std::chrono::steady_clock;
+    static constexpr std::chrono::milliseconds firstDelay{250};
+    static constexpr std::chrono::seconds backoff[]{std::chrono::seconds{1},
+                                                    std::chrono::seconds{3}};
+    unsigned retries = std::size(backoff);
+    std::optional<Clock::time_point> due;
+    void begin(Clock::time_point now, bool automatic) {
+        retries = automatic ? 0 : std::size(backoff);
+        due = automatic ? now + firstDelay : now;
+    }
+    void retry(Clock::time_point now, bool lost) {
+        if (lost && !due && retries < std::size(backoff))
+            due = now + backoff[retries++];
+    }
+};
 struct LaunchState {
     bool requested = false, resume = false, promptsPending = false;
 };
 // View caches end at close; personal-save protection outlives MC_PRE_GAME_EXIT.
 struct SessionView {
-    bool gated = false, pendingHalf = false;
+    bool gated = false, pendingHalf = false, repairing = false;
     bool playingEnding = false, playingCinematic = false, cinematicReady = false;
     unsigned simulatedPeers = 0;
     unsigned recipients(unsigned actors, unsigned ready) const {
@@ -34,7 +53,7 @@ struct SessionView {
     std::optional<unsigned> pendingChallengeFinish;
     std::string lockstepInventory;
     void stop() {
-        gated = pendingHalf = playingEnding = playingCinematic = cinematicReady = false;
+        gated = pendingHalf = repairing = playingEnding = playingCinematic = cinematicReady = false;
         simulatedPeers = 0;
         pendingChallengeFinish.reset();
         lockstepInventory.clear();
@@ -43,6 +62,7 @@ struct SessionView {
     }
     void clearSnapshots() {
         simulatedPeers = 0;
+        repairing = false;
         authoritative.reset();
         replicaPending.reset();
         floorEpoch = simulationSeed = 0;
