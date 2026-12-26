@@ -6,7 +6,7 @@ local renders, linked, chosen, done = 0, false, false, false
 local floorTick, destination, ghostSeen, selfRevived, splitAt, remoteDeath, remoteRevived
 local hostSawGhost, guestSelf, guestTarget, repeatChecked, returnRequested, crossRoomReady
 local crossRoomRevived, splitAgain
-local testedMachine, startingCoins
+local testedMachine, startingCoins, watching, returnedToAuto
 local reviveMachineVariant =
     _IsaacLanModules["compat/challenges/battle_royale_rules"].reviveMachineVariant
 local function report(message)
@@ -153,8 +153,17 @@ function _IsaacLanFrame()
                 checkStation()
             end
             if not guestSelf and actor(1):IsCoopGhost() and not split then
-                guestSelf = true
-                assert(_IsaacLanChatSubmit("/rebirth"))
+                if not watching then
+                    assert(_IsaacLanChatSubmit("/watch 1p"))
+                    watching = true
+                elseif not returnedToAuto and chatHas("正在观战 1P") then
+                    assert(_IsaacLanChatSubmit("/watch off"))
+                    returnedToAuto = true
+                elseif returnedToAuto and chatHas("已恢复自动跟随") then
+                    report("guest selected and released ghost target")
+                    guestSelf = true
+                    assert(_IsaacLanChatSubmit("/rebirth"))
+                end
             elseif
                 not repeatChecked
                 and guestSelf
@@ -164,7 +173,8 @@ function _IsaacLanFrame()
                 repeatChecked = true
                 assert(_IsaacLanChatSubmit("/rebirth 2p"))
                 assert(_IsaacLanChatSubmit("/c rebirth 4p"))
-                assert(not _IsaacLanChatSubmit("/rebirth 5p"))
+                assert(not _IsaacLanChatSubmit("/rebirth 9p"))
+                assert(_IsaacLanChatSubmit("/watch 1p"))
             elseif not guestTarget and actor(0):IsCoopGhost() then
                 guestTarget = true
                 assert(_IsaacLanChatSubmit("/c rebirth 1p"))
@@ -188,6 +198,7 @@ function _IsaacLanFrame()
                     testedMachine
                         and chatHas("2P 当前不是合作幽灵")
                         and chatHas("4P 未在线")
+                        and chatHas("只有幽灵可以观战存活队友")
                 )
             end
             done = true

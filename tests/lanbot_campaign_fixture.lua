@@ -450,13 +450,13 @@ do
             test_gamepad = function() end,
         },
         _IsaacLanFrame = function()
-            return { verified = 2370, phase = 0 }
+            return { verified = math.huge, phase = 0 }
         end,
+        _IsaacLanBotCommand = function() end,
         Isaac = {
             AddCallback = function() end,
             DebugString = function() end,
             ConsoleOutput = function() end,
-            ExecuteCommand = function() end,
         },
         ModCallbacks = { MC_ENTITY_TAKE_DMG = 1 },
     }, {
@@ -467,6 +467,10 @@ do
         end,
     })
     assert(loadfile(root .. "/tests/state_lanbot.lua", "t", env))()
-    assert(not pcall(env._IsaacLanFrame), "Incomplete behavior checks were accepted")
+    local ok, reason = pcall(env._IsaacLanFrame)
+    assert(
+        not ok and tostring(reason):find("LANBOT behavior checks failed", 1, true),
+        "Incomplete behavior checks were accepted"
+    )
 end
 print("PASS Release behavior fixture initializes without io and rejects missing results")

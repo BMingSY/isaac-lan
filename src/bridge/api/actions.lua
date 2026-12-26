@@ -420,7 +420,7 @@ return function(bridge)
                 local first = info.authority == 1 and 1 or 0
                 local last = info.authority == 1 and info.players - 1 or 0
                 for slot = first, last do
-                    if (info.connected & (1 << slot)) ~= 0 then
+                    if (info.connected & ~(info.bots or 0) & (1 << slot)) ~= 0 then
                         send(slot, {
                             kind = "capabilities",
                             runId = info.runId,

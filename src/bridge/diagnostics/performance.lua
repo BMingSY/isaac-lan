@@ -3,8 +3,11 @@ return function(native, clock)
     local active = native.diagnostics_enabled and native.diagnostics_enabled()
     local profile = { enabled = active }
     local sampledAt = -math.huge
+    function profile.configure(enabled)
+        active, profile.enabled = enabled, enabled
+    end
     function profile.wrap(name, fn)
-        if not active then
+        if not active and not native.menu_settings then
             return fn
         end
         local function finish(start, ...)
@@ -12,6 +15,9 @@ return function(native, clock)
             return ...
         end
         return function(...)
+            if not active then
+                return fn(...)
+            end
             local start = clock()
             return finish(start, fn(...))
         end

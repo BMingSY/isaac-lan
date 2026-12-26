@@ -205,6 +205,16 @@ return function(deps)
         if not simulating(info) or info.ready ~= 1 or not connected(info, slot) then
             return "传送未执行：游戏尚未就绪"
         end
+        if selection.kind == "watch" then
+            local target = selection.slot
+            if target >= 0 and (target == slot or not connected(info, target)) then
+                return "请选择在线队友"
+            end
+            if not native.rooms_watch(slot, target) then
+                return "只有幽灵可以观战存活队友"
+            end
+            return target < 0 and "已恢复自动跟随" or "正在观战 " .. (target + 1) .. "P"
+        end
         if pending[slot] then
             return "传送尚未完成"
         end

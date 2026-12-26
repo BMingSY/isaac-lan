@@ -43,7 +43,7 @@ render({ skipVotes = 0, skipMembers = 0 }, font, message)
 render({ skipVotes = 0, skipMembers = 3 }, font, message)
 render({ skipVotes = 4, skipMembers = 4 }, font, message)
 assert(next(labels) == nil and rectangles == 0, "Idle or single-player skip drew a vote indicator")
-for players = 2, 4 do
+for players = 2, party.capacity do
     labels, rectangles = {}, 0
     render({ skipVotes = 1, skipMembers = (1 << players) - 1 }, font, message)
     assert(labels["跳过 1/" .. players] and labels[">>"] and rectangles > 0)

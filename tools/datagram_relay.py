@@ -27,6 +27,7 @@ class DatagramRelay:
         self.downstream_bytes_per_second = self.upstream_bytes_per_second = 0
         self.ipv4_link = False
         self.stall = (0, 0)
+        self.resume_times = []
         self.downstream_bytes = self.upstream_bytes = self.connections = 0
         self.dropped = self.duplicates = self.max_packet_bytes = 0
         self.error = None
@@ -75,6 +76,7 @@ class DatagramRelay:
             "upstream_bytes_per_second": self.upstream_bytes_per_second,
             "stall_every_ms": self.stall[0] * 1000,
             "stall_ms": self.stall[1] * 1000,
+            "resume_times": list(self.resume_times),
             "dropped_datagrams": self.dropped,
             "duplicated_datagrams": self.duplicates,
             "max_datagram_bytes": self.max_packet_bytes,
@@ -123,6 +125,11 @@ class DatagramRelay:
                             and now - began >= interval
                             and (now - began) % interval < duration
                         )
+                        if burst and direction == 1:
+                            # Record only windows which actually suppressed downstream data.
+                            end = began + math.floor((now - began) / interval) * interval + duration
+                            if not self.resume_times or end > self.resume_times[-1]:
+                                self.resume_times.append(end)
                         if burst or rng.random() < self.loss or queued + len(data) > 524288:
                             self.dropped += 1
                             continue

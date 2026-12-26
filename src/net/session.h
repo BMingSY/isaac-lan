@@ -40,6 +40,7 @@ class Session {
     bool reconnect();
     bool resumeLockstep();
     bool replaying() const;
+    std::pair<std::uint32_t, std::uint32_t> replayProgress() const;
     bool catchUpDue() const;
     std::uint32_t inputTick() const;
     bool needsLockstepRestore() const;
@@ -62,8 +63,15 @@ class Session {
         steamRequired,
         directRequired,
         characterUnavailable,
+        modsRequired,
+        waitingForParty,
     };
-    StartResult tryStart(const Start& settings, const std::optional<PlayerRoster>& savedRoster);
+    struct SavedLobby {
+        SyncMode mode;
+        unsigned players;
+    };
+    StartResult tryStart(const Start& settings, const std::optional<PlayerRoster>& savedRoster,
+                         std::optional<SavedLobby> savedLobby = {});
     bool start(const Start& settings, const std::optional<PlayerRoster>& savedRoster = {}) {
         return tryStart(settings, savedRoster) == StartResult::started;
     }
@@ -95,7 +103,8 @@ class Session {
     bool inputDue() const;
     // State mode coalesces remote samples. Lockstep consumes one per seat in order.
     bool scheduleAction(std::string_view action);
-    std::optional<Frame> take(bool stable = true);
+    using SupplyInputs = void (*)(Frame&);
+    std::optional<Frame> take(bool stable = true, SupplyInputs supply = nullptr);
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;
@@ -129,6 +138,13 @@ class Session {
     unsigned slot() const;
     unsigned players() const;
     unsigned connectedMask() const;
+    unsigned botCount() const;
+    unsigned botMask() const;
+    // Active gameplay seats excluding temporary stand-ins for absent humans.
+    unsigned partyMask() const {
+        return connectedMask() | botMask();
+    }
+    bool configureBots(std::span<const std::uint16_t> characters);
     bool isHost() const;
     ModStatus modStatus() const;
     const std::optional<ModDifference>& modFailure() const;

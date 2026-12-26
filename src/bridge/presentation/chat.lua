@@ -595,6 +595,11 @@ return function(deps, layout)
             native.chat_ui_caret(cursorX, bottom - 3, width, height)
         end
     end
+    function ui.refreshStyle(value)
+        style = value
+        background, border, foreground = rgb(style.background), rgb(style.border), rgb(style.text)
+        backgroundAlpha, assets, lastRevision = style.opacity / 100, nil, -1
+    end
     function ui.reset()
         pollEmotes(0, false)
         native.chat_ui_reset()

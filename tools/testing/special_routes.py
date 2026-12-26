@@ -80,6 +80,9 @@ DIAGNOSTICS = (
     "greed",
     "greedier",
     "campaign",
+    "lobby-solo",
+    "lobby-companion",
+    "lobby-bots",
     "lanbot",
     "lanbot-campaign",
     "lanbot-spiders",
@@ -106,7 +109,7 @@ DIAGNOSTICS = (
 )
 
 
-def build(output, cases=CASES, *, first_floor=False):
+def build(output, cases=CASES, *, first_floor=False, lockstep=False):
     if not cases or len(set(cases)) != len(cases) or not set(cases) <= set(CASES + DIAGNOSTICS):
         raise ValueError("Choose distinct known special routes")
     if first_floor and "endings" not in cases:
@@ -189,6 +192,9 @@ def build(output, cases=CASES, *, first_floor=False):
             "dogma-warning": "state_endings.lua",
             "ascent-compat": "state_endings.lua",
             "campaign": "state_endings.lua",
+            "lobby-solo": "state_lobby_bots.lua",
+            "lobby-companion": "state_lobby_bots.lua",
+            "lobby-bots": "state_lobby_bots.lua",
             "lanbot": "state_lanbot.lua",
             "lanbot-campaign": "state_lanbot_campaign.lua",
             "lanbot-spiders": "state_lanbot_spiders.lua",
@@ -239,6 +245,8 @@ def build(output, cases=CASES, *, first_floor=False):
             options["endingRoutes"] = ["ascent"]
         elif name in ("campaign", "victory-lap", "victory-no"):
             options["endingRoutes"] = ["lamb"]
+        if name in ("lobby-solo", "lobby-companion"):
+            options["soloMode"] = "lockstep" if lockstep else "state"
         prelude = ""
         if name in ("room-rules-items", "room-rules-items-off"):
             prelude = (
@@ -289,6 +297,7 @@ def lanbot_behavior_passed(checkpoints):
         "poop-obstacle",
         "brown-fire-obstacle",
         "red-fire-obstacle",
+        "follow-party",
     }
     checks = [
         re.search(r"LANBOT_CASE (\S+) passed=(true|false)(?: |$)", line) for line in checkpoints

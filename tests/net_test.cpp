@@ -406,6 +406,25 @@ void lockstep() {
             "Desync should isolate and rebuild only the divergent peer");
 }
 void replayWindow() {
+    // Raw packets exceed this budget. Compare exact bytes at block edges,
+    // across the hot tail and after jumping between two readers.
+    LockstepHistory compressed(128 * 1024);
+    auto packet = [](unsigned tick) {
+        Writer w(Message::lockstepFrame);
+        w.u32(tick);
+        w.bytes.resize(300 + tick % 11, 42);
+        return w;
+    };
+    for (unsigned tick = 0; tick < 2048; ++tick) {
+        compressed.append(tick, packet(tick));
+        compressed.complete(tick, tick * 123ull);
+    }
+    require(compressed.available(0, 2048), "Compressed baseline was evicted");
+    for (unsigned tick : {0u, 127u, 128u, 129u, 2000u, 2047u, 2u, 550u})
+        require(compressed.at(tick).bytes == packet(tick).bytes &&
+                    compressed.digest(tick) == tick * 123ull,
+                "Compressed packet or digest changed");
+
     LockstepHistory small(512);
     for (unsigned tick = 0; tick < 10; ++tick) {
         small.append(tick, Writer(Message::lockstepFrame, 128));
@@ -719,28 +738,31 @@ void codec() {
             "Borrowed or owned string reader changed bytes");
     borrowed.finish();
     owned.finish();
-    for (const auto seats : {2u, 4u, maxPlayers}) {
+    for (const auto seats : {1u, 2u, 4u, maxPlayers}) {
         std::array<std::uint16_t, maxPlayers> characters{};
         for (unsigned i = 0; i < seats; ++i)
             characters[i] = static_cast<std::uint16_t>(300 + i);
         Writer wait(Message::waitFloor);
-        writeCharacters(wait, std::span(characters).first(seats));
-        require(wait.bytes.size() == 2 + seats * sizeof(std::uint16_t),
+        writeCharacters(wait, std::span(characters).first(seats), 1);
+        require(wait.bytes.size() == 3 + seats * sizeof(std::uint16_t),
                 "Waiting roster encoded unused seats");
         auto restored = characters;
         restored.fill(65535);
         Reader roster(std::span(wait.bytes).subspan(1));
-        require(readCharacters(roster, restored) == seats && restored == characters,
+        unsigned humans;
+        require(readCharacters(roster, restored, humans) == seats && humans == 1 &&
+                    restored == characters,
                 "Compact roster retained a departed player's character");
         roster.finish();
     }
-    for (const auto& invalid :
-         std::vector<std::vector<std::uint8_t>>{{0}, {1}, {maxPlayers + 1}, {2, 0, 7}}) {
+    for (const auto& invalid : std::vector<std::vector<std::uint8_t>>{
+             {0}, {1}, {maxPlayers + 1}, {2, 0, 7}, {1, 0, 0, 0}, {1, 2, 0, 0}, {2, 1, 0, 0}}) {
         rejects(
             [&] {
                 std::array<std::uint16_t, maxPlayers> characters{};
                 Reader roster(invalid);
-                readCharacters(roster, characters);
+                unsigned humans;
+                readCharacters(roster, characters, humans);
             },
             "Invalid or truncated character roster was accepted");
     }
@@ -2398,7 +2420,7 @@ void lobby() {
     require(host.host(0, "test", "mods", testAccess()), "Host failed");
     Start start;
     start.seed = "YV039KQF";
-    require(!host.start(start), "Single-player lobby started");
+    require(host.choose({0, false}) && !host.start(start), "Unready host started a solo run");
     require(guest.join("127.0.0.1", host.port(), "test", {}, "mods", testAccess()), "Join failed");
     auto poll = [&] {
         host.poll();
@@ -2695,6 +2717,187 @@ void receiveIsolation() {
     listener->closing.store(true);
     io->signal();
 }
+void savedLobby() {
+    using Mode = isaac::SyncMode;
+    using Result = Session::StartResult;
+    struct Case {
+        Mode target;
+        bool early;
+        bool mismatch;
+    };
+    for (auto [target, early, mismatch] :
+         {Case{Mode::state, true, false}, Case{Mode::state, false, false},
+          Case{Mode::lockstep, false, false}, Case{Mode::lockstep, false, true}}) {
+        const auto initial = target == Mode::state ? Mode::lockstep : Mode::state;
+        TestSession host, guest;
+        require(host.host(0, "save", "same", testAccess(), {}, {}, initial), "Host failed");
+        auto saved = host.playerRoster();
+        saved.players.emplace_back(32, 'a');
+        saved.bots = 1;
+        Start settings;
+        settings.seed = "YV039KQF";
+        settings.snapshot = {5, 6, 7};
+        settings.characters = {1, 2, 3};
+        settings.rules.options = isaac::roomOptions::lootRoll;
+        const Session::SavedLobby lobby{target, 3};
+        if (early) {
+            const std::array<std::uint16_t, 2> others{1, 2};
+            require(host.configureBots(others), "Initial bot setup failed");
+            require(host.tryStart(settings, saved, lobby) == Result::waitingForParty &&
+                        !host.lockstep() && host.rules() == settings.rules && host.players() == 2 &&
+                        host.botCount() == 1 && host.choices()[1].character == 3,
+                    "Continue did not restore the saved room while waiting for its guest");
+        }
+        require(guest.join("127.0.0.1", host.port(), "save", saved.players[1],
+                           mismatch ? "different" : "same", testAccess()),
+                "Join failed");
+        auto poll = [&] {
+            host.poll();
+            guest.poll();
+            if (host.phase() == Phase::failed || guest.phase() == Phase::failed)
+                throw std::runtime_error(host.error() + guest.error());
+        };
+        until([&] {
+            poll();
+            return guest.phase() == Phase::lobby && guest.players() == (early ? 3 : 2);
+        });
+        const auto before = host.playerRoster();
+        const auto rules = host.rules();
+        const bool mode = host.lockstep();
+        auto wrong = saved;
+        std::swap(wrong.players[0], wrong.players[1]);
+        require(host.tryStart(settings, wrong, lobby) == Result::originalHost &&
+                    host.playerRoster() == before && host.rules() == rules &&
+                    host.lockstep() == mode,
+                "Refused save changed room settings");
+        if (mismatch) {
+            require(host.tryStart(settings, saved, lobby) == Result::modsRequired &&
+                        host.playerRoster() == before && host.rules() == rules && !host.lockstep(),
+                    "Lockstep restore bypassed the Mod check or changed the lobby");
+            continue;
+        }
+        auto unavailable = settings;
+        unavailable.characters[2] = 99;
+        require(host.tryStart(unavailable, saved, lobby) == Result::characterUnavailable &&
+                    host.playerRoster() == before && host.rules() == rules &&
+                    host.lockstep() == mode,
+                "Unavailable bot changed room settings");
+        require(host.choose({0, true}), "Host choice failed");
+        if (early)
+            require(host.tryStart(settings, saved, lobby) == Result::waitingForParty &&
+                        host.phase() == Phase::lobby,
+                    "Saved lobby started with an unready guest");
+        require(guest.choose({0, true}), "Guest choice failed");
+        until([&] {
+            poll();
+            return host.choices()[1].ready;
+        });
+        require(host.tryStart(settings, saved, lobby) == Result::started, "Continue failed");
+        until([&] {
+            poll();
+            return guest.phase() == Phase::running && host.phase() == Phase::running;
+        });
+        require(host.playerRoster() == saved && guest.slot() == 1 &&
+                    host.lockstep() == (target == Mode::lockstep) &&
+                    guest.lockstep() == host.lockstep() &&
+                    guest.settings().snapshot == settings.snapshot &&
+                    guest.rules() == settings.rules && guest.botMask() == 4 &&
+                    guest.settings().characters[2] == 3,
+                "Guest lost its seat or received the wrong saved configuration");
+    }
+}
+void lobbyBots() {
+    const std::array<std::uint16_t, 2> bots{1, 2};
+    const std::array<std::uint16_t, maxPlayers - 1> full{};
+    for (auto mode : {isaac::SyncMode::state, isaac::SyncMode::lockstep}) {
+        TestSession host;
+        require(host.host(0, "solo", "same", testAccess(), {}, {}, mode), "Solo host failed");
+        Start settings;
+        settings.seed = "YV039KQF";
+        require(host.choose({0, true}) && host.start(settings) && host.ready() &&
+                    host.submit(0, {}),
+                "A single ready host could not start");
+        auto solo = host.take();
+        require(solo && solo->players == 1 && solo->connected == 1 && !solo->assisted &&
+                    host.playerRoster().valid(1),
+                "Solo frame waited for a missing peer");
+        require(!host.configureBots(bots), "Added a bot during a run");
+        TestSession team;
+        require(team.host(0, "team", "same", testAccess(), {}, {}, mode) &&
+                    team.configureBots(full) && team.players() == maxPlayers &&
+                    team.choose({0, true}) && team.start(settings) && team.ready() &&
+                    team.submit(0, {}),
+                "A full team of bots blocked the host");
+        const auto all = team.take();
+        require(all && all->players == maxPlayers && all->connected == 1 &&
+                    all->assisted == (allPlayersMask & ~1u) && team.partyMask() == allPlayersMask &&
+                    team.playerRoster().valid(maxPlayers),
+                "Bot team did not simulate all seats");
+    }
+    TestSession host, guest;
+    require(host.host(0, "bots", "same", testAccess(), {}, {}, isaac::SyncMode::lockstep),
+            "Bot lobby creation failed");
+    const std::array<std::uint16_t, 1> invalid{99};
+    require(!host.configureBots(invalid) && host.configureBots(bots) && host.players() == 3 &&
+                host.botMask() == 6 && host.choices()[2].ready && host.configureBots({}) &&
+                host.players() == 1 && !host.choices()[2].ready && host.configureBots(bots),
+            "Invalid bot selection or removal");
+    require(guest.join("127.0.0.1", host.port(), "bots", {}, "same", testAccess()), "Join failed");
+    auto poll = [&] {
+        host.poll();
+        guest.poll();
+        if (host.phase() == Phase::failed || guest.phase() == Phase::failed)
+            throw std::runtime_error(host.error() + guest.error());
+    };
+    until([&] {
+        poll();
+        return guest.players() == 4 && guest.phase() == Phase::lobby;
+    });
+    require(!host.configureBots(full) && !guest.configureBots({}) && guest.botCount() == 2 &&
+                guest.botMask() == 12 && guest.connectedMask() == 3 && !guest.choices()[1].ready &&
+                guest.choices()[2].character == 1 && guest.choices()[3].ready &&
+                guest.choices()[3].character == 2,
+            "Human joins inherited a bot seat or changed its character");
+    require(host.choose({0, true}) && guest.choose({0, true}), "Human choice failed");
+    until([&] {
+        poll();
+        return host.choices()[1].ready;
+    });
+    const auto roster = host.playerRoster();
+    require(roster.valid(4) && roster.players.size() == 2 && roster.bots == 2,
+            "Bots received reconnect credentials");
+    Start settings;
+    settings.seed = "YV039KQF";
+    settings.characters = {0, 0, 1, 2};
+    auto wrong = roster;
+    wrong.players.emplace_back(32, 'c');
+    --wrong.bots;
+    settings.snapshot = {1};
+    require(host.tryStart(settings, wrong) == Session::StartResult::originalParty,
+            "A bot was allowed to replace a saved human");
+    settings.snapshot.clear();
+    require(host.start(settings), "Could not start with bots");
+    until([&] {
+        poll();
+        return guest.phase() == Phase::running;
+    });
+    require(host.ready() && guest.ready() && host.submit(0, {}) && guest.submit(0, {}),
+            "Human readiness with bots failed");
+    std::optional<Frame> local, remote;
+    until([&] {
+        poll();
+        local = host.take(true, [](Frame& frame) { frame.inputs[3].values[0] = 42; });
+        return local.has_value();
+    });
+    until([&] {
+        poll();
+        remote = guest.take();
+        return remote.has_value();
+    });
+    require(remote->players == 4 && remote->connected == 3 && remote->assisted == 12 &&
+                remote->inputs[3].values[0] == 42,
+            "Missing bot input in confirmed frame");
+}
 void roomOptions() {
     TestSession host, guest;
     require(host.host(0, "test", {}, testAccess()), "Host failed");
@@ -2842,6 +3045,7 @@ void accessWireValidation() {
         Writer lobby(Message::lobby);
         lobby.u8(2);
         lobby.u8(1);
+        lobby.u8(2);
         lobby.u32(0);
         wireRules(lobby, rules);
         const std::array<LobbyAccess, 2> access{testAccess(), scenario == 2 ? testAccess() : local};
@@ -2855,6 +3059,7 @@ void accessWireValidation() {
             wireRules(start, rules);
             start.string("YV039KQF");
             start.u8(0);
+            start.u8(access.size());
             start.u8(access.size());
             for (unsigned i = 0; i < access.size(); ++i)
                 start.u16(i == 1 ? (scenario < 3 ? 23 : scenario == 5 ? 1 : 0) : 0);
@@ -4347,9 +4552,15 @@ void deliveryBackpressure() {
         });
         return tick;
     };
+    // Use absolute deadlines so Windows timer rounding cannot accumulate
+    // across 20 waits and retire the first view before the 400 ms sample.
+    constexpr auto interval = std::chrono::milliseconds(20);
+    auto deadline = std::chrono::steady_clock::now();
     for (unsigned i = 0; i < 20; ++i) {
         step(false);
-        Sleep(20);
+        deadline += interval;
+        while (std::chrono::steady_clock::now() < deadline)
+            Sleep(1);
     }
     const auto stalled = group.peers[0]->resources();
     require(stalled.inFlightStates <= 8 && stalled.oldestWorldMs >= 300,
@@ -4546,6 +4757,8 @@ int main(int argc, char** argv) {
          {"lobby", lobby},
          {"mod-advisory", modAdvisory},
          {"run-rules", runRules},
+         {"lobby-bots", lobbyBots},
+         {"saved-lobby", savedLobby},
          {"room-options", roomOptions},
          {"lobby-access", lobbyAccess},
          {"deferred-choice", deferredChoice},

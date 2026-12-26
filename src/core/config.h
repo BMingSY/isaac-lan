@@ -14,6 +14,7 @@ struct Settings {
     unsigned inputHz = 60;
     unsigned otherPlayersOpacity = 100;
     bool movementPrediction = true;
+    bool disconnectBot = false;
     logging::Level logLevel = logging::Level::info;
     bool performance = false;
     unsigned sampleIntervalMs = 1000;
@@ -70,8 +71,9 @@ inline std::string_view trim(std::string_view s) {
     return begin == s.npos ? std::string_view{}
                            : s.substr(begin, s.find_last_not_of(" \t\r") - begin + 1);
 }
-inline Parsed parse(std::string_view source) {
+inline Parsed parse(std::string_view source, Settings initial = {}) {
     Parsed result;
+    result.settings = std::move(initial);
     if (source.starts_with("\xef\xbb\xbf"))
         source.remove_prefix(3);
     std::string section;
@@ -109,7 +111,9 @@ inline Parsed parse(std::string_view source) {
         if (key == "network.sync_mode") {
             if (value == "lockstep")
                 result.settings.syncMode = SyncMode::lockstep;
-            else if (value != "state")
+            else if (value == "state")
+                result.settings.syncMode = SyncMode::state;
+            else
                 warn("invalid_value=" + key);
         } else if (key == "network.input_hz") {
             if (value == "30" || value == "60")
@@ -125,6 +129,11 @@ inline Parsed parse(std::string_view source) {
                 result.settings.logLevel = logging::Level::warning;
             else if (value == "ERROR")
                 result.settings.logLevel = logging::Level::error;
+            else
+                warn("invalid_value=" + key);
+        } else if (key == "players.disconnect_bot") {
+            if (value == "true" || value == "false")
+                result.settings.disconnectBot = value == "true";
             else
                 warn("invalid_value=" + key);
         } else if (key == "players.movement_prediction") {

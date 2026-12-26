@@ -18,7 +18,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 75;
+constexpr std::uint16_t protocolVersion = 78;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;
@@ -75,7 +75,8 @@ enum class Message : std::uint8_t {
     lockstepReplay,
     lockstepProgress,
     lockstepLive,
-    lockstepMismatch
+    lockstepMismatch,
+    lobbyMode
 };
 inline bool validMessageSize(std::span<const std::uint8_t> bytes) {
     return !bytes.empty() &&
@@ -172,7 +173,8 @@ struct Frame {
     std::array<std::optional<InputRoom>, maxPlayers> inputRooms{};
     std::array<Command, maxPlayers> commands{};
     std::uint8_t connected = allPlayersMask;
-    std::string action; // Opaque, ordered with the confirmed inputs in lockstep only.
+    std::uint8_t assisted = 0; // Simulated without a connected peer.
+    std::string action;        // Opaque, ordered with the confirmed inputs in lockstep only.
     bool operator==(const Frame&) const = default;
 };
 struct ProgressValues {

@@ -178,6 +178,30 @@ void preservation() {
                 retained.find("input_hz = 60") == std::string::npos,
             "Migration rewrote an existing input setting");
     file.close();
+    using namespace isaac::configuration;
+    auto live = invalid.settings;
+    require(update(path, live, "network.input_hz", "30") == Update::saved && live.inputHz == 30,
+            "Save input rate");
+    require(update(path, live, "players.disconnect_bot", "true") == Update::saved &&
+                load(path).settings.disconnectBot,
+            "Optional bot toggle");
+    require(update(path, live, "players.others_opacity", "101") == Update::invalid &&
+                update(path, live, "chat.toggle_key", "0") == Update::invalid &&
+                update(path, live, "chat.background_image", "x\n[network]") == Update::invalid &&
+                update(path, live, "feedback.endpoint", "http://invalid") == Update::invalid,
+            "Invalid menu write");
+    require(update(path, live, "network.sync_mode", "lockstep") == Update::saved &&
+                load(path).settings.syncMode == isaac::SyncMode::lockstep,
+            "Save sync mode");
+    require(update(path, live, "network.sync_mode", "state") == Update::saved &&
+                live.syncMode == isaac::SyncMode::state && live.disconnectBot &&
+                load(path).settings.syncMode == live.syncMode,
+            "Switching back to state sync must also update the running preference");
+    file.open(path, std::ios::binary);
+    require(std::string(std::istreambuf_iterator<char>(file), {})
+                    .find("input_hz=30\ninput_hz=30\n; do not repair my text") != std::string::npos,
+            "First assignment and comments");
+    file.close();
     const std::string nearLimit = "[logging]\nlevel=ERROR\n;" + std::string(65500, 'a');
     {
         std::ofstream file(path, std::ios::binary);

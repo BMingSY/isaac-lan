@@ -101,11 +101,18 @@ def main():
         default=0,
         help="Exercise movement, shooting and room changes after the second reconnect",
     )
+    parser.add_argument(
+        "--takeover",
+        action="store_true",
+        help="Exercise in-game settings and temporary host controls through both reconnects",
+    )
     parser.add_argument("--heap-check", action="store_true")
     parser.add_argument(
         "--record", action="store_true", help="Record one native view per second on both peers"
     )
     args = parser.parse_args()
+    if args.takeover and (args.challenges or args.replay_mismatch or args.goodtrip):
+        parser.error("Takeover requires the ordinary two-reconnect scenario")
     if args.challenges and any(
         (
             args.explore,
@@ -159,6 +166,7 @@ def main():
             args.mod.append(args.goodtrip)
         if (
             args.replay_mismatch
+            or args.takeover
             or interrupt
             or args.explore
             or args.soak_frames
@@ -166,6 +174,12 @@ def main():
             or args.goodtrip
         ):
             body = script.read_text(encoding="utf-8")
+            if args.takeover:
+                body = (
+                    (ROOT / "tests/support/lockstep_takeover.lua").read_text(encoding="utf-8")
+                    + "\n"
+                    + body
+                )
             if args.explore:
                 fixture = ROOT / "tests/state_lockstep_rooms.lua"
                 body = fixture.read_text(encoding="utf-8") + "\n" + body

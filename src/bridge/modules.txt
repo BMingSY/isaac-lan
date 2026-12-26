@@ -19,6 +19,7 @@ presentation/actors
 presentation/player_opacity
 presentation/challenge_shadows
 presentation/menu_locale
+presentation/settings
 presentation/menu_model
 presentation/fonts
 presentation/menu_assets
@@ -125,6 +126,7 @@ lanbot/items
 lanbot/greed
 lanbot/planner
 lanbot/observe
+lanbot/takeover
 lanbot
 compat/mods/wrapping
 compat/mods/observation

@@ -459,6 +459,13 @@ void roomTransitionContext() {
             {2, 0, 83, false, false, 100, 100},
         }};
         require(!ghostFollowTarget(actors[1], actors), "Ghost left its living roommate");
+        actors[2] = {2, 1, 92, false, true, 110, 200};
+        const auto watched = ghostFollowTarget(actors[1], actors, 2);
+        require(watched && watched->slot == 2 && watched->room == 92 && watched->dimension == 1,
+                "Selected survivor was ignored");
+        actors[2].connected = false;
+        require(!ghostFollowTarget(actors[1], actors, 2),
+                "Offline survivor remained a watch target");
         actors[0] = {0, 0, 82, false, true, 1080, 280};
         const auto target = ghostFollowTarget(actors[1], actors);
         require(target && target->slot == 0 && target->room == 82 && target->x == 1080 &&
@@ -1662,7 +1669,7 @@ Archive sample(unsigned players = 4) {
 }
 
 void archiveRoundTrip() {
-    for (unsigned players = 2; players <= maxPlayers; ++players) {
+    for (unsigned players = 1; players <= maxPlayers; ++players) {
         for (unsigned difficulty = 0; difficulty <= 3; ++difficulty) {
             auto value = sample(players);
             value.settings.difficulty = static_cast<std::uint8_t>(difficulty);
@@ -1674,7 +1681,13 @@ void archiveRoundTrip() {
                 value.settings.progress->earned.counters[104] = seats;
             }
             value.mode = players % 2 ? isaac::SyncMode::lockstep : isaac::SyncMode::state;
+            value.roster =
+                PlayerRoster{IdentitySource::localFile, {std::string(32, 'a')}, players - 1};
+            auto stored = Archive::decode(value.encodeForStorage());
+            require(stored.roster == value.roster && stored.locations.size() == players,
+                    "Stored bot seats displaced the original host");
             const auto decoded = Archive::decode(value.encode());
+            require(!decoded.roster, "Checkpoint leaked private identities");
             require(decoded.mode == value.mode && decoded.fingerprint == value.fingerprint &&
                         decoded.settings.seed == value.settings.seed &&
                         decoded.settings.difficulty == value.settings.difficulty &&
@@ -2058,7 +2071,7 @@ void archiveIntegrity() {
 }
 
 void archiveSettings() {
-    for (unsigned players : {0u, 1u, maxPlayers + 1}) {
+    for (unsigned players : {0u, maxPlayers + 1}) {
         const auto value = sample(players);
         rejects([&] { Archive::decode(value.encode()); }, "Invalid saved roster accepted");
     }

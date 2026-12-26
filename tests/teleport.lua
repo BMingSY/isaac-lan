@@ -205,6 +205,16 @@ local function moved(owner, index, dimension)
     arrive()
 end
 reset()
+local watched
+host.env._IsaacLan.rooms_watch = function(slot, target)
+    assert(slot == 1)
+    watched = target
+    return true
+end
+assert(command("/watch 1p"):find("观战") and watched == 0)
+assert(command("/watch off"):find("自动") and watched == -1)
+assert(command("/watch 2p"):find("在线") and watched == -1)
+reset()
 for _, text in ipairs({
     "/tp r",
     "/tp r 0",

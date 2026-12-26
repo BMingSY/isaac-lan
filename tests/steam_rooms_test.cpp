@@ -527,7 +527,27 @@ void lockstepLobby() {
     poll(true);
     require(rooms.create(isaac::SyncMode::lockstep), "Could not create Steam lockstep lobby");
     poll(true);
-    require(platform.data[roomId]["il_sync"] == "lockstep", "Missing Steam synchronization mode");
+    require(platform.data[roomId]["il_sync"] == "lockstep" &&
+                rooms.creationMode() == isaac::SyncMode::lockstep,
+            "Missing Steam synchronization mode");
+    rooms.setHostMode(isaac::SyncMode::state);
+    poll(true);
+    require(platform.data[roomId]["il_sync"] == "state", "Steam kept stale lockstep mode");
+    rooms.setHostMode(isaac::SyncMode::lockstep);
+    poll(true);
+    require(platform.data[roomId]["il_sync"] == "lockstep", "Steam kept stale state mode");
+    auto challenge = [&](bool enabled) {
+        platform.now += std::chrono::seconds(1);
+        rooms.poll({"version", "fingerprint"}, true, {}, nullptr, enabled);
+        require(platform.data[roomId]["il_challenge"] == (enabled ? "1" : "0"),
+                "Steam room kept stale challenge metadata");
+    };
+    challenge(true);
+    platform.now += std::chrono::seconds(1);
+    rooms.poll({"version", "fingerprint"}, true, {}, nullptr, true, 2);
+    require(platform.data[roomId]["il_members"] == "4", "Room browser did not count bot seats");
+    challenge(false);
+    require(platform.data[roomId]["il_members"] == "2", "Room browser kept removed bots");
     const std::array seats{accountIdentity(friendId)};
     rooms.poll({"version", "fingerprint"}, false, seats, nullptr);
     require(platform.data[roomId]["il_open"] == "rejoin," + seats[0] + ",",
@@ -537,10 +557,12 @@ void lockstepLobby() {
     platform.owner = friendId;
     platform.data[roomId]["il_host"] = std::to_string(friendId);
     platform.list = {roomId};
+    platform.data[roomId]["il_challenge"] = "1";
     require(rooms.browse(), "Could not browse lockstep rooms");
     poll(true);
-    require(rooms.rooms().size() == 1 && rooms.rooms().front().lockstep,
-            "Wrong Steam listing mode");
+    require(rooms.rooms().size() == 1 && rooms.rooms().front().lockstep &&
+                rooms.rooms().front().challenge,
+            "Wrong Steam listing mode or challenge state");
 }
 void browserRefresh() {
     using namespace std::chrono_literals;

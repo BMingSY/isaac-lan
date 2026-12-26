@@ -232,6 +232,7 @@ struct Dormant {
 };
 std::map<unsigned, Dormant> dormant;
 unsigned connectedMask = lan::allPlayersMask;
+std::array<std::optional<unsigned>, lan::maxPlayers> watchTargets{};
 int controllerOf(Address player) {
     const int physical = at<int>(player, layout.player.controller);
     return engine::player_seats::owner(player, physical);
@@ -1928,6 +1929,27 @@ int moveParticipant(lua_State* L, RoomRouting routing, bool animateDeparture) {
 int integrationMove(lua_State* L) {
     return moveParticipant(L, RoomRouting::native, true);
 }
+int watchPlayer(lua_State* L) {
+    const auto slot = lua.checkInteger(L, 1), target = lua.checkInteger(L, 2);
+    bool ok = false;
+    if (enabled && !runtime::replica() && party::validSlot(slot) &&
+        (connectedMask & (1u << slot))) {
+        const auto ghost = participant(slot);
+        if (target == -1) {
+            watchTargets[slot].reset();
+            ok = true;
+        } else if (ghost && at<bool>(ghost, layout.player.coopGhost) && party::validSlot(target) &&
+                   target != slot && (connectedMask & (1u << target))) {
+            const auto survivor = participant(target);
+            if (survivor && !at<bool>(survivor, layout.player.coopGhost)) {
+                watchTargets[slot] = target;
+                ok = true;
+            }
+        }
+    }
+    lua.pushBoolean(L, ok);
+    return 1;
+}
 int teleportToRoom(lua_State* L) {
     // A cancellable command must not leave the actor in TeleportOut while queued.
     return moveParticipant(L, RoomRouting::resolved, false);
@@ -2951,6 +2973,9 @@ bool checkpointReady() {
 int currentRoomIndex() {
     return stateReady() ? at<int>(game(), layout.game.roomIndex) : -1;
 }
+bool changingFloor() {
+    return resumeStage || pendingStage.has_value();
+}
 bool stateReady() {
     return enabled && !scopes.depth() && !resumeStage && !pendingStage && !pendingRestart;
 }
@@ -3069,8 +3094,14 @@ std::vector<SavedLocation> captureLocations() {
     }
     return result;
 }
-void setConnected(unsigned mask) {
+void setConnected(unsigned mask, unsigned assisted) {
     connectedMask = mask | 1u;
+    const auto online = connectedMask & ~assisted;
+    for (unsigned slot = 0; slot < watchTargets.size(); ++slot) {
+        const auto target = watchTargets[slot];
+        if (target && (!(online & (1u << slot)) || !(online & (1u << *target))))
+            watchTargets[slot].reset();
+    }
     if (!enabled || scopes.depth())
         return;
     bool changed = false;
@@ -3845,10 +3876,16 @@ void finishFrame() {
                                position.y};
         }
         const auto roster = std::span(actors).first(count);
-        for (const auto& actor : roster)
-            if (const auto target = compat::characters::ghostFollowTarget(actor, roster))
+        for (const auto& actor : roster) {
+            auto& preferred = watchTargets[actor.slot];
+            if (preferred && std::none_of(roster.begin(), roster.end(), [&](const auto& other) {
+                    return other.slot == *preferred && compat::characters::canWatch(actor, other);
+                }))
+                preferred.reset();
+            if (const auto target = compat::characters::ghostFollowTarget(actor, roster, preferred))
                 queue(participant(actor.slot), target->room, target->dimension, -1, false, true, 0,
                       Vec2{target->x, target->y}, RoomRouting::resolved);
+        }
     }
     if (pending.empty() && pendingArrivalRecovery.empty()) {
         preparedDepartures.clear();
@@ -4038,6 +4075,7 @@ void beforeStart(bool preserveItemPixels) {
     loaded.clear();
     location.clear();
     participants.clear();
+    watchTargets = {};
 }
 void withMapPickups(const std::function<void()>& cache) {
     engine::native_room_data::withMapPickups(cache);
@@ -4179,6 +4217,7 @@ bool bind(lua_State* L, HMODULE module) {
     function("pill_state", pillState);
     function("rooms_move", request);
     function("rooms_teleport", teleportToRoom);
+    function("rooms_watch", watchPlayer);
     function("rooms_with_player", withPlayer);
     function("rooms_positions", positions);
     function("r_key_begin", beginRKey);

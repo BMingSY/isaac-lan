@@ -60,6 +60,23 @@ int main() {
                     upgraded.game == saved->game && !upgraded.roster &&
                     store.read()->encodeForStorage() == archive.encodeForStorage(),
                 "Continuing after an update must only retag the outgoing checkpoint");
+        // save/11 prepends the mode and roster flag to the save/10 body.
+        using isaac::lan::Message;
+        using isaac::lan::Writer;
+        Writer header(Message::snapshot);
+        header.string("IsaacLAN/save/10");
+        Writer legacyLockstep(Message::snapshot);
+        legacyLockstep.string("IsaacLAN/save/11");
+        legacyLockstep.u8(static_cast<std::uint8_t>(isaac::SyncMode::lockstep));
+        legacyLockstep.u8(1);
+        legacyLockstep.bytes.insert(legacyLockstep.bytes.end(),
+                                    oldSave.begin() + header.bytes.size(),
+                                    oldSave.end() - sizeof(std::uint64_t));
+        legacyLockstep.u64(isaac::lan::snapshotHash(legacyLockstep.bytes));
+        const auto prior = isaac::lan::Archive::decode(legacyLockstep.bytes);
+        require(prior.mode == isaac::SyncMode::lockstep && prior.roster == archive.roster &&
+                    prior.game == archive.game,
+                "Bot metadata changed existing lockstep saves");
         auto invalid = archive;
         invalid.roster->players[1] = invalid.roster->players[0];
         bool rejected = false;

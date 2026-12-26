@@ -33,7 +33,7 @@ coordinator = function()
     end
     if
         exiting
-        and host
+        and (host or status.hosting == 1)
         and not requested
         and status.phase == 3
         and native.api_info().nowMs - endedAt > 2000
@@ -47,7 +47,7 @@ coordinator = function()
         and status.scene == 1
         and not status.prepared
         and native.api_info().nowMs - endedAt > 3000
-        and (not host or status.players == 1)
+        and (not host or status.players == 1 + (status.botCount or 0))
     then
         -- Native endings already returned both peers to the lobby. Close that
         -- completed session before activating a fixture that establishes its own.

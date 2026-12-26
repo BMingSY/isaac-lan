@@ -123,7 +123,20 @@ return function(Phase, Command, endpoint, characters, text)
         end
     end
     local function back(ui)
-        if ui.page == "steamOptions" then
+        if
+            ui.settingsReturn
+            and (
+                ui.page == "settings"
+                or ui.page == "filters"
+                or ui.page == "presets"
+                or ui.page == "bots"
+            )
+        then
+            local parent = ui.settingsReturn
+            ui.page, ui.selection, ui.listScroll = parent.page, parent.index, parent.scroll
+            ui.settingsReturn, ui.errorText = nil, ""
+            return true
+        elseif ui.page == "steamOptions" then
             ui.page, ui.selection = "lan", ui.steamReturn or 1
             return true
         elseif ui.page == "autoTeleport" then
@@ -176,11 +189,22 @@ return function(Phase, Command, endpoint, characters, text)
                 field = field,
                 color = color,
             }
+            return rows[#rows]
         end
         local function command(action, value)
             local ok, reason = pcall(deps.command, action, value or "")
             ui.errorText = ok and "" or tostring(reason):gsub("^.-:%d+: ", "")
-            return ok
+            return ok, reason
+        end
+        local panel = deps.settings
+        local function entry(name, page)
+            if not panel then
+                return
+            end
+            local index = #rows + 1
+            row(text(name), function()
+                panel.open(ui, page, index)
+            end)
         end
         local selectedRules, firstRule = 0, nil
         for _, definition in ipairs(deps.options or {}) do
@@ -232,6 +256,64 @@ return function(Phase, Command, endpoint, characters, text)
                 command("retry_save")
             end)
             row(text("返回"), deps.hide)
+        elseif panel and ui.page == "settings" then
+            panel.rows(ui, row)
+            row(text("返回"), function()
+                back(ui)
+            end)
+        elseif panel and ui.page == "filters" then
+            panel.filters(ui, row)
+            row(text("返回"), function()
+                back(ui)
+            end)
+        elseif panel and ui.page == "bots" and phase == Phase.lobby and host then
+            local bots = {}
+            local humans = count - (status.botCount or 0)
+            local fixed = challenge
+                and challenge.character ~= UNRESTRICTED_CHARACTER
+                and challenge.character
+            for slot = humans, count - 1 do
+                bots[#bots + 1] = status["choice" .. slot]
+            end
+            row(text("添加 LANBot"), function()
+                if count >= deps.native.max_players then
+                    ui.errorText = text("房间已满")
+                    return
+                end
+                bots[#bots + 1] = fixed or characterChoices[1]
+                command("bots", bots)
+            end, #characterChoices > 0)
+            if #bots > 0 then
+                row(text("移除 P%d", count), function()
+                    table.remove(bots)
+                    command("bots", bots)
+                end)
+            end
+            for index, id in ipairs(bots) do
+                local function change(delta)
+                    if fixed or #characterChoices == 0 then
+                        return
+                    end
+                    for n, candidate in ipairs(characterChoices) do
+                        if candidate == id then
+                            bots[index] = characterChoices[(n - 1 + delta) % #characterChoices + 1]
+                            command("bots", bots)
+                            return
+                        end
+                    end
+                end
+                row("P" .. (humans + index) .. "  " .. deps.character(id), function()
+                    change(1)
+                end, not fixed and #characterChoices > 1, change)
+            end
+            row(text("返回"), function()
+                back(ui)
+            end)
+        elseif panel and ui.page == "presets" and rulesEditable then
+            panel.presets(row, deps.options, command)
+            row(text("返回"), function()
+                back(ui)
+            end)
         elseif status.lockstep and phase == Phase.waiting then
             notice = "lockstep_wait"
             if not status.prepared then
@@ -242,6 +324,9 @@ return function(Phase, Command, endpoint, characters, text)
         elseif not host and (status.recovering or phase == Phase.running) then
             local busy = status.recovering and (phase ~= Phase.failed or status.prepared)
             notice = status.recovering and (busy and "reconnecting" or "reconnect_failed") or nil
+            if not status.recovering then
+                entry("设置", "settings")
+            end
             row(text("重连游戏"), function()
                 command("reconnect")
             end, not busy)
@@ -303,6 +388,7 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.page, ui.selection, ui.listScroll, ui.steamRooms = "steamList", 1, 1, nil
                 end
             end, not status.steamBusy)
+            entry("设置", "settings")
             row(text("返回"), function()
                 command("steam_cancel")
                 ui.page, ui.selection = "modes", 1
@@ -311,10 +397,15 @@ return function(Phase, Command, endpoint, characters, text)
             row(text("刷新"), function()
                 command("steam_browse")
             end, not status.steamBusy)
+            entry("筛选", "filters")
+            local controls = #rows
             local selection = ui.selection or 1
-            local selected = ui.steamRooms and ui.steamRooms[selection - 1]
+            local selected = ui.steamRooms and ui.steamRooms[selection - controls]
             local onBack = ui.steamRooms and selection == ui.steamBackRow
             local rooms = deps.native.net_steam_list()
+            if panel then
+                rooms = panel.filtered(rooms, ui.filters)
+            end
             if selected then
                 ui.selection = 1
             end
@@ -330,7 +421,7 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.selection = #rows
                 end
             end
-            if #rows == 1 and not status.steamBusy then
+            if #rows == controls and not status.steamBusy then
                 row(text("没有公开房间"), function() end, false)
             end
             row(text("返回"), function()
@@ -362,6 +453,7 @@ return function(Phase, Command, endpoint, characters, text)
                     command("join", endpoint.format(ui.ip, ui.port))
                 end
             end, ui.ip ~= "")
+            entry("设置", "settings")
             row(text("返回"), function()
                 if deps.native.menu_official or status.steamAvailable then
                     ui.page = "modes"
@@ -430,6 +522,9 @@ return function(Phase, Command, endpoint, characters, text)
             end)
         elseif phase == Phase.lobby and ui.page == "rules" then
             ruleCount = selectedRules
+            if rulesEditable then
+                entry("规则预设", "presets")
+            end
             for _, definition in ipairs(deps.options or {}) do
                 if definition == teleport then
                     local index = #rows + 1
@@ -547,7 +642,7 @@ return function(Phase, Command, endpoint, characters, text)
                 ruleEntry()
                 local required = challenge and challenge.requiredPlayers or 0
                 local enough = required == 0 or required == count
-                local allReady = count >= 2 and enough
+                local allReady = count >= 1 and enough
                 for i = 0, count - 1 do
                     allReady = allReady
                         and status["ready" .. i] == 1
@@ -568,27 +663,25 @@ return function(Phase, Command, endpoint, characters, text)
                     end,
                     allReady
                 )
-                if not challenge and (status.savedPlayers or 0) >= 2 then
-                    if status.savedModeError then
-                        row(text("继续上次联机"), function() end, false)
-                        rows[#rows].disabledReason = text(status.savedModeError)
-                    elseif (status.savedOptions or 0) ~= (status.roomOptions or 0) then
-                        row(text("载入上次规则"), function()
-                            command("room_options", tostring(status.savedOptions or 0))
-                        end, count == status.savedPlayers)
-                    else
-                        row(text("继续上次联机"), function()
-                            if command("resume") then
-                                deps.hide()
-                            else
-                                ui.resumeError, ui.errorText = ui.errorText, ""
-                            end
-                        end, allReady and count == status.savedPlayers)
-                        rows[#rows].resume = true
-                    end
-                    if not status.savedModeError and count ~= status.savedPlayers then
-                        rows[#rows].disabledReason =
-                            text("上次联机需要 %d 名玩家", status.savedPlayers)
+                if not challenge and (status.savedPlayers or 0) > 0 then
+                    local humans = count - (status.botCount or 0)
+                    local key = status.savedPlayers .. ":" .. humans .. ":" .. tostring(allReady)
+                    local warning = text("上次联机需要 %d 名玩家", status.savedPlayers)
+                    local resume = row(text("继续上次联机"), function()
+                        local ok, started = command("resume")
+                        if ok and started ~= false then
+                            deps.hide()
+                        else
+                            ui.resumeFor = key
+                            ui.resumeError = not ok and ui.errorText
+                                or humans ~= status.savedPlayers and warning
+                                or text("请全员准备后续玩")
+                            ui.errorText = ""
+                        end
+                    end, humans <= status.savedPlayers)
+                    resume.resume = key
+                    if not resume.enabled then
+                        resume.disabledReason = warning
                     end
                 end
             end
@@ -605,7 +698,10 @@ return function(Phase, Command, endpoint, characters, text)
             end
             if not host then
                 ruleEntry()
+            else
+                entry("LANBot", "bots")
             end
+            entry("设置", "settings")
             if #settings > 0 then
                 local index = #rows + 1
                 row(text("Mod 设置"), function()
@@ -640,6 +736,7 @@ return function(Phase, Command, endpoint, characters, text)
             row(text(challenge and "结束挑战" or "保存并退出"), function()
                 command("control", tostring(Command.saveExit))
             end)
+            entry("设置", "settings")
             row(text("关闭菜单"), function()
                 deps.hide()
             end)

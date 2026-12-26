@@ -50,3 +50,17 @@ def test_delivery_budgets_reject_slow_but_eventually_successful_recovery():
     ):
         with pytest.raises(ValueError):
             assess_delivery(result, invalid)
+
+
+def test_mixed_recovery_ignores_backlog_and_uses_windows_clock_wrap():
+    from testing.delivery import mixed_delivery
+
+    def trace(values):
+        return "\n".join(f"BW_STATE tick={n} ms={t + 2**32}" for n, t in values)
+
+    host = trace([(60, 1000), (61, 1100), (62, 1140), (63, 1200), (80, 2000)])
+    guest = trace([(60, 1050), (61, 1120), (63, 1290), (80, 2070)])
+    result = mixed_delivery(host, guest, [7.1], (0, 7, 1000))
+    assert result["first_fresh_view_ms"]["mean"] == 190
+    with pytest.raises(ValueError):
+        mixed_delivery(host, guest, [], (0, 7, 1000))

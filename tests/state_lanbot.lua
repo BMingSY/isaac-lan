@@ -27,8 +27,9 @@ local function command(value)
             output(message)
         end
     end
-    Isaac.ExecuteCommand("lanbot " .. value)
+    local ok, err = pcall(_IsaacLanBotCommand, value)
     Isaac.ConsoleOutput = output
+    assert(ok, err)
 end
 local function check(name, passed, detail)
     results[#results + 1] = { name = name, passed = passed, detail = detail }
@@ -102,7 +103,7 @@ function _IsaacLanFrame()
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
     native.test_gamepad(0)
-    if s.verified >= 2370 and not done then
+    if s.verified >= 2660 and not done then
         done = true
         command("off")
         if trace then
@@ -121,7 +122,7 @@ function _IsaacLanFrame()
             end
             file:close()
         end
-        local passed = not host or #results == 10
+        local passed = not host or #results == 11
         if host then
             for _, result in ipairs(results) do
                 passed = passed and result.passed
@@ -507,6 +508,23 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             )
             obstacleAt = nil
             clean()
+        elseif t == 2370 then
+            local positions = native.rooms_positions()
+            assert(positions["0"].index ~= positions["1"].index, "Expected split party")
+            command("mode follow")
+            command("on")
+        elseif t == 2640 then
+            local positions = native.rooms_positions()
+            local together = positions["0"].index == positions["1"].index
+                and positions["0"].dimension == positions["1"].dimension
+            local leader = Isaac.GetPlayer(native.rooms_heads()["1"])
+            local distance = player.Position:Distance(leader.Position)
+            check(
+                "follow-party",
+                together and distance <= 150,
+                "together=" .. tostring(together) .. " distance=" .. distance
+            )
+            command("off")
         end
     end, collect, restore, present, beginFloor)
 end

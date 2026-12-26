@@ -51,6 +51,9 @@ local function sample(s)
     local now = native.api_info().nowMs
     t0 = t0 or now
     if lastTick ~= t then
+        if scenario.mixed then
+            report(("BW_STATE tick=%d ms=%d"):format(t, now))
+        end
         if lastTime then
             maxGap = math.max(maxGap, now - lastTime)
         end
@@ -128,8 +131,8 @@ function _IsaacLanFrame()
     if exited and not s.prepared and s.scene == 1 and started then
         assert(tick >= ending, "Incomplete gameplay")
         if host then
-            local n, _, why = native.net_saved_info()
-            assert(n == count and not why, "Shared save missing")
+            local n, _, bots, mode = native.net_saved_info()
+            assert(n == count and bots == 0 and mode, "Shared save missing")
         end
         report("PASS bandwidth")
         started = false

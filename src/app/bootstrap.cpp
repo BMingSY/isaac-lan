@@ -60,6 +60,7 @@ bool isolated = true;
 bool installed = false;
 isaac::engine::GameLua gameLua;
 isaac::configuration::Settings settings;
+std::filesystem::path settingsPath;
 // A lab focus driver can temporarily join Win32 input queues. GLFW must never
 // dereference a window property belonging to the other game process.
 HWND WINAPI localActiveWindow() {
@@ -166,6 +167,54 @@ bool replaceImport(const char* name, void* replacement, void** original = nullpt
 }
 
 isaac::lua::API lua{};
+int menuSettings(lua_State* L) {
+    lua.createTable(L, 0, 0);
+    for (const auto& [key, value] : isaac::configuration::menuValues(settings)) {
+        lua.pushString(L, value.c_str());
+        lua.setField(L, -2, key);
+    }
+    return 1;
+}
+int saveSetting(lua_State* L) {
+    size_t keyLength = 0, valueLength = 0;
+    const auto* k = lua.checkString(L, 1, &keyLength);
+    const auto* v = lua.checkString(L, 2, &valueLength);
+    const std::string_view key(k, keyLength), value(v, valueLength);
+    using isaac::configuration::Update;
+    try {
+        auto result = isaac::configuration::update(settingsPath, settings, key, value);
+        if (result != Update::saved) {
+            lua.pushBoolean(L, false);
+            lua.pushString(L, result == Update::invalid ? "invalid" : "write");
+            return 2;
+        }
+        if (key.starts_with("network."))
+            isaac::runtime::configureNetwork(settings.inputHz, settings.syncMode);
+        if (key == "logging.level")
+            isaac::logging::configure(settings.logLevel);
+        if (key.starts_with("diagnostics."))
+            isaac::diagnostics::configure(settings);
+        if (key == "players.others_opacity")
+            isaac::presentation::player_opacity::configure(settings.otherPlayersOpacity);
+        if (key == "chat.toggle_key")
+            isaac::chat_input::setToggleKey(settings.chatToggleKey);
+        if (key.starts_with("chat.") && key != "chat.toggle_key") {
+            const auto background = isaac::presentation::prepareChatBackground(
+                settingsPath.parent_path(), settings.chat.backgroundImage);
+            isaac::frontend::configureChat(settings.chat, background);
+            lua.pushBoolean(L, true);
+            isaac::frontend::pushChatStyle(L);
+            lua.pushBoolean(L, !background.warning.empty());
+            return 3;
+        }
+        lua.pushBoolean(L, true);
+        return 1;
+    } catch (const std::exception& e) {
+        log("settings_error=" + std::string(e.what()));
+        lua.pushBoolean(L, false);
+        return 1;
+    }
+}
 int diagnosticsBegin(lua_State* L) {
     const auto seed = lua.checkString(L, 1, nullptr);
     const auto role = lua.checkString(L, 2, nullptr);
@@ -326,7 +375,8 @@ DWORD initialize() {
         isaac::logging::shutdown();
         return code;
     }
-    const auto config = isaac::configuration::load(directory / L"isaac-lan/config.ini");
+    settingsPath = directory / L"isaac-lan/config.ini";
+    const auto config = isaac::configuration::load(settingsPath);
     settings = config.settings;
     isaac::presentation::player_opacity::configure(settings.otherPlayersOpacity);
     isaac::runtime::configureNetwork(settings.inputHz, settings.syncMode);
@@ -442,8 +492,10 @@ extern "C" __declspec(dllexport) int __cdecl luaopen_isaac_lan_probe(lua_State* 
     lua.createTable(L, 0, 1);
     lua.pushBoolean(L, settings.movementPrediction);
     lua.setField(L, -2, "movement_prediction");
-    for (const auto& [name, fn] : std::array<std::pair<const char*, isaac::lua::Function>, 5>{
-             {{"diagnostics_begin", diagnosticsBegin},
+    for (const auto& [name, fn] : std::array<std::pair<const char*, isaac::lua::Function>, 7>{
+             {{"menu_settings", menuSettings},
+              {"menu_setting_save", saveSetting},
+              {"diagnostics_begin", diagnosticsBegin},
               {"diagnostics_end", diagnosticsEnd},
               {"diagnostics_enabled", diagnosticsEnabled},
               {"diagnostics_sample", diagnosticsSample},

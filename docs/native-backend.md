@@ -223,6 +223,12 @@ Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端
 
 `PlayerManager` 的颜色转换入口 RVA `0x33590` 使用 thiscall，接收借用的 `ColorMod*` 输出与 `Player*`，返回同一输出指针并弹出 8 字节参数。只在上述三个原生描边调用点改写输出的 44 字节临时 `ColorMod`（RGBA 乘数、四个 colorize 值、RGB 偏移），不写角色或装扮颜色。其他 HUD／效果调用保留原函数；不修改官方联机状态、原生玩家颜色分配、用户配色选项、对象所有权或存档。绘制作用域及配色由[共享组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/player_outlines.cpp)维护；这些布局与入口仅用于忏悔＋，[原版边界](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#玩家轮廓)使用自己的颜色调用与幽灵绘制。
 
+## 联机偏好与幽灵跟随
+
+`menu_settings()` 返回本机公开设置的字符串值。`menu_setting_save(key, value)` 仅写入白名单中的一个值，复用启动配置校验与临时文件替换。聊天外观变更后返回颜色、透明度、背景动画与尺寸的值表。输入框 `setting` 复用编辑器的 UTF-8 和字节限制。诊断反馈服务地址不在白名单中。
+
+`rooms_watch(slot, target)` 仅在运行中的模拟端接受有效的在线幽灵和另一位在线存活玩家，`-1` 取消指定。只保存席位号，使用已有的原生幽灵转移队列和目标房间坐标。被托管的席位仍参与模拟，断线时清除与该席位有关的指定观战目标。失效或清理房间时释放选择，不缓存角色地址。状态同步客机不能调用此能力改变角色去向。
+
 ## 玩家不透明度
 
 百分比校验与绘制名单由[共享组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/player_opacity.cpp)管理，版本后端提供玩家布局和原生绘制边界。
@@ -233,7 +239,7 @@ Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端
 
 泪弹 `Render` 在 RVA `0x28506c` 已由原生转换得到 `EDX=Player*`，并保存原始精灵颜色。仅当该指针属于本次有效 LAN 名单时，将泪弹 `ESI` 的精灵 Alpha（`+0x48+0xa8+0xc`）乘以所属倍率，接回 `0x2850e1` 的原生绘制；原版在 `MC_POST_TEAR_RENDER` 之前恢复颜色。激光 `Render`（`0x596f57`）和 `RenderShadowLayer`（`0x59b6f5`）使用原生解析的 `EAX=Player*`，分别设置栈上倍率 `[EBP-0x1a0]` 与 `[EBP-0x124]`，接回 `0x596f7f`／`0x59b734`，由游戏处理光束、环和地面层的着色。三个入口及接续地址均有启动签名校验，保存通用寄存器、标志、x87、MXCSR 与全部 XMM 寄存器。不解引用名单外的归属指针；未归属、已断开或绘制作用域外的调用保持原版路径。100% 同样绕过原版 Steam 偏好，避免与 LAN 倍率重复应用；不修改官方联机选项、攻击的模拟状态或对象所有权。
 
-内部 Lua 能力 `player_opacity()` 读取启动配置的其他玩家默认百分比；`player_opacity(p1, p2, p3, p4)` 原子更新四个本机百分比，只接受四个 0～100 的 Lua 整数，失败返回 `false` 且保留全部旧值。玩家选择、默认值与会话清理由表现组件负责；接口不接受原生指针，也不更改联网状态。
+内部 Lua 能力 `player_opacity()` 读取当前配置的其他玩家默认百分比；`player_opacity(p1, p2, p3, p4)` 原子更新四个本机百分比，只接受四个 0～100 的 Lua 整数，失败返回 `false` 且保留全部旧值。玩家选择、默认值与会话清理由表现组件负责；接口不接受原生指针，也不更改联网状态。
 
 ## 激光路径呈现
 

@@ -364,6 +364,7 @@ local lifecycleMessages = _IsaacLanModules["runtime/lifecycle_messages"](
     native.net_lifecycle_receive
 )
 local restart = _IsaacLanModules["runtime/restart"]({
+    capacity = party.capacity,
     running = Phase.running,
     now = function()
         return native.api_info().nowMs
@@ -376,6 +377,7 @@ local restart = _IsaacLanModules["runtime/restart"]({
     end,
 })
 local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
+    capacity = party.capacity,
     running = Phase.running,
     kinds = native.animation_skip_kinds(),
     view = native.animation_skip_view,
@@ -388,22 +390,25 @@ local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
 local status, tick = {}, 0
 local lifecycle
 local continuedRun = false
-local savedPlayers, savedOptions, savedModeError = 0, 0, nil
+local savedPlayers = 0
 local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
 local function log(s)
     Isaac.DebugString("ISAAC_LAN " .. s)
 end
-local observation = _IsaacLanModules["lanbot/observe"](
-    native,
-    integration,
-    _IsaacLanModules["lanbot/navigation"],
-    _IsaacLanModules["lanbot/terrain"],
-    _IsaacLanModules["lanbot/items"],
-    _IsaacLanState.actorPose,
-    function()
-        return status
-    end
-)
+local function observer(view)
+    return _IsaacLanModules["lanbot/observe"](
+        native,
+        view,
+        _IsaacLanModules["lanbot/navigation"],
+        _IsaacLanModules["lanbot/terrain"],
+        _IsaacLanModules["lanbot/items"],
+        _IsaacLanState.actorPose,
+        function()
+            return status
+        end
+    )
+end
+local observation = observer(integration)
 local bot = _IsaacLanModules["lanbot"]({
     info = native.api_info,
     input = function(active, buttons)
@@ -415,6 +420,39 @@ local bot = _IsaacLanModules["lanbot"]({
         log("LANBOT " .. message)
     end,
 }, _IsaacLanModules)
+local takeover = native.menu_settings
+    and _IsaacLanModules["lanbot/takeover"]({
+        enabled = native.menu_settings()["players.disconnect_bot"] == "true",
+        info = native.api_info,
+        create = function(slot, input)
+            local view = observer({
+                ready = integration.ready,
+                withView = function(fn)
+                    return native.rooms_with_player(slot, fn)
+                end,
+            })
+            return _IsaacLanModules.lanbot({
+                info = function()
+                    local info = native.api_info()
+                    info.slot = slot
+                    info.connected = info.connected | (1 << slot)
+                    return info
+                end,
+                observe = view.read,
+                input = input,
+                clock = Isaac.GetTime,
+                log = function(message)
+                    log("LANBOT seat=" .. slot .. " " .. message)
+                end,
+            }, _IsaacLanModules)
+        end,
+    })
+function _IsaacLanTakeover(tick, connected, players, bots)
+    if takeover then
+        return takeover.step(tick, connected, players, bots)
+    end
+    return "", 0
+end
 local chatLimits = native.chat_limits()
 local emotes = native.emote_count and native.emote_count() or 0
 local playerOpacity = _IsaacLanModules["presentation/player_opacity"]({
@@ -454,6 +492,10 @@ chat = _IsaacLanModules["runtime/chat"]({
             return chat.output(text, options)
         end,
     }),
+    settings = function()
+        native.chat_ui_open(false)
+        _IsaacLanOpenSettings()
+    end,
     bot = bot.command,
     opacity = playerOpacity.command,
     feedback = function(text)
@@ -491,7 +533,9 @@ local chatUI = _IsaacLanModules["presentation/chat"]({
     ),
 }, _IsaacLanModules["presentation/chat_layout"])
 function _IsaacLanChatRender()
-    chatUI.render(status)
+    if not (_IsaacLanSettingsVisible and _IsaacLanSettingsVisible()) then
+        chatUI.render(status)
+    end
 end
 function _IsaacLanChatSubmit(text)
     return chat.submit(text)
@@ -572,10 +616,15 @@ local function modFingerprint()
     return result, native.configuration_hash(table.concat(parts))
 end
 function _IsaacLanLockstepDigest()
-    local rooms =
-        _IsaacLanModules["sync/lockstep"](game, Isaac.GetPlayer, Isaac.GetRoomEntities, native)
+    local rooms, details = _IsaacLanModules["sync/lockstep"](
+        game,
+        Isaac.GetPlayer,
+        Isaac.GetRoomEntities,
+        native,
+        _IsaacLanState.passiveItems
+    )
     local effect = challenge.snapshot()
-    return effect and rooms .. _IsaacLanState.encode(effect) or rooms
+    return effect and rooms .. _IsaacLanState.encode(effect) or rooms, details
 end
 local shotSeeds
 local function clearShotSeeds()
@@ -691,6 +740,9 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     roomRules.reset()
     challenge.reset()
     bot.reset()
+    if takeover then
+        takeover.reset()
+    end
     integration.reset("session_ended")
     if lifecycle.active() then
         -- The native exit tail still owns save/progress guards, including
@@ -702,8 +754,7 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     end
 end)
 local resumeErrors = {
-    require_lockstep = "请切换到帧同步后续玩",
-    require_state = "请切换到状态同步后续玩",
+    mods = "帧同步续玩需要全员使用相同的 Mod",
     game_format = "当前游戏版本无法读取这份联机存档",
     archive = "无法读取联机存档",
     host = "请由上次的房主创建房间",
@@ -712,6 +763,32 @@ local resumeErrors = {
     direct = "请使用局域网联机续玩",
     character = "上次的角色不可用，请核对解锁状态",
 }
+function _IsaacLanSaveSetting(key, value)
+    local ok, result, warning = native.menu_setting_save(key, value)
+    if not ok then
+        return false, result
+    end
+    if key == "players.others_opacity" then
+        playerOpacity.setDefault(tonumber(value))
+    elseif key == "diagnostics.performance" then
+        _IsaacLanState.configurePerformance(value == "true")
+    elseif key == "players.disconnect_bot" then
+        takeover.configure(value == "true")
+    elseif key == "players.movement_prediction" then
+        native.movement_prediction = value == "true"
+    elseif type(result) == "table" then
+        native.chat_style = result
+        chatUI.refreshStyle(result)
+    end
+    return true, warning
+end
+local function refreshSave()
+    local count, _, bots = native.net_saved_info()
+    savedPlayers = count - bots
+end
+local function setBots(characters)
+    assert(native.net_bots(table.unpack(characters)), "房间已满或角色不可用")
+end
 function _IsaacLanCommand(action, value)
     if action == "host" then
         bot.reset()
@@ -720,9 +797,18 @@ function _IsaacLanCommand(action, value)
         chatUI.reset()
         lifecycle.close()
         assert(native.input_virtual())
-        assert(native.net_host(tonumber(value), _IsaacLanFingerprint, modFingerprint()))
+        local port, mode = tostring(value):match("^(%d+) (%a+)$")
+        local mods, registrations = modFingerprint()
+        assert(
+            native.net_host(
+                tonumber(port or value),
+                _IsaacLanFingerprint,
+                mods,
+                registrations,
+                mode or ""
+            )
+        )
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
     elseif action == "join" then
         bot.reset()
         playerOpacity.reset()
@@ -752,6 +838,8 @@ function _IsaacLanCommand(action, value)
         assert(native.net_steam(operation, value or "", mods, registrations))
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
+    elseif action == "bots" then
+        setBots(value)
     elseif action == "room_options" then
         assert(native.net_configure_options(assert(tonumber(value))), "无法修改房间规则")
         assert(
@@ -774,14 +862,17 @@ function _IsaacLanCommand(action, value)
             "种子无效，请输入八位有效种子或留空随机生成"
         )
         assert(
-            #characters >= 2
+            #characters >= 1
                 and native.net_start(seed, tonumber(difficulty), table.unpack(characters))
         )
     elseif action == "retry_save" then
         assert(native.net_retry_save(), "联机存档保存失败")
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
+        refreshSave()
     elseif action == "resume" then
         local ok, reason = native.net_resume()
+        if reason == "waiting" then
+            return false
+        end
         assert(ok, resumeErrors[reason] or "暂时无法续玩，请重试")
     elseif action == "control" then
         assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")
@@ -815,8 +906,8 @@ function _IsaacLanFrame()
     if status.steamCreated then
         assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     end
-    if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
+    if status.phase == Phase.lobby and previousPhase ~= Phase.lobby and status.hosting == 1 then
+        refreshSave()
     end
     if
         status.phase == Phase.lobby
@@ -849,10 +940,12 @@ function _IsaacLanFrame()
         lifecycle.launch()
     end
     status.prepared = lifecycle.ready()
-    chatUI.step(status)
-    status.savedModeError = resumeErrors[savedModeError]
+    if _IsaacLanSettingsVisible and _IsaacLanSettingsVisible() then
+        native.chat_ui_available(false)
+    else
+        chatUI.step(status)
+    end
     status.savedPlayers = savedPlayers
-    status.savedOptions = savedOptions
     if lifecycle.ready() then
         status.positions = native.rooms_positions()
     end

@@ -34,6 +34,9 @@ class Lockstep {
     LockstepHistory history;
     std::array<std::optional<ReplayCursor>, maxPlayers> replay;
     bool reconnectable = true, replaying = false, blocked = false, resuming = false;
+    std::uint32_t replayTarget = 0;
+    static constexpr unsigned maxReplaySteps = 24;
+    static constexpr auto replayBudget = std::chrono::milliseconds(10);
     bool canResume = true;
     static constexpr unsigned maxStepsPerUpdate = 8;
     std::size_t buffered() const {
@@ -145,7 +148,7 @@ class Lockstep {
     }
     Writer encode(std::string_view run, const Frame& frame) const {
         // History retains the allocated buffer, including unused capacity.
-        constexpr auto header = 1 + 2 + 8 + 1 + 4; // type, run length, digest, seats, action length
+        constexpr auto header = 1 + 2 + 8 + 2 + 4; // type, run length, digest, seats, action length
         constexpr auto room = 4 + 2 + 1 + 4 + 1;   // epoch, index, dimension, intro serial/active
         constexpr auto player = 4 + inputWireSize + 1 + room + 1; // sequence, sample, room, command
         Writer w(Message::lockstepFrame,
@@ -153,6 +156,7 @@ class Lockstep {
         w.string(run);
         w.u64(digest);
         w.u8(frame.connected);
+        w.u8(frame.assisted);
         for (unsigned i = 0; i < frame.players; ++i) {
             writeInput(w, {frame.tick, frame.inputs[i], frame.inputRooms[i]});
             w.u8(static_cast<unsigned>(frame.commands[i]));
@@ -160,14 +164,18 @@ class Lockstep {
         w.blob({reinterpret_cast<const std::uint8_t*>(frame.action.data()), frame.action.size()});
         return w;
     }
-    void receive(Reader& r, std::string_view run, unsigned players, std::uint32_t next) {
+    void receive(Reader& r, std::string_view run, unsigned players, unsigned bots,
+                 std::uint32_t next) {
         if (r.string() != run || confirmed.size() >= maxBuffered)
             throw std::runtime_error("Unexpected lockstep frame");
         Confirmed value{{}, r.u64()};
         auto& frame = value.frame;
         frame.players = players;
         frame.connected = r.u8();
-        if (!(frame.connected & 1) || frame.connected >= (1u << players))
+        frame.assisted = r.u8();
+        if (!(frame.connected & 1) || (frame.connected & frame.assisted) ||
+            (frame.assisted & bots) != bots ||
+            (frame.connected | frame.assisted) >= (1u << players))
             throw std::runtime_error("Invalid lockstep roster");
         frame.tick = next + confirmed.size();
         for (unsigned i = 0; i < players; ++i) {
