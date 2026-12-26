@@ -72,6 +72,11 @@ end
 local friendlyFire = _IsaacLanModules["compat/rules/friendly_fire"]({
     policy = _IsaacLanModules["compat/rules/pvp_damage"],
     attacks = _IsaacLanModules["compat/rules/pvp_attacks"],
+    homing = _IsaacLanModules["compat/rules/pvp_homing"],
+    vector = Vector,
+    room = function()
+        return Game():GetRoom()
+    end,
     health = _IsaacLanModules["compat/rules/pvp_health"],
     items = _IsaacLanModules["compat/items/pvp"],
     native = native,

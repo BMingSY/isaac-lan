@@ -198,7 +198,7 @@ Isaac.AddCallback(owner, ModCallbacks.MC_PRE_NPC_UPDATE, function(_, npc)
     end
 end)
 Isaac.AddCallback(owner, ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, entity, _, _, source)
-    if host and entity:ToNPC() then
+    if host and currentCase == "continuous_laser" and entity:ToNPC() then
         nativeLaserHits[#nativeLaserHits + 1] = Game():GetFrameCount()
     end
 end)
@@ -219,6 +219,78 @@ Isaac.AddCallback(owner, ModCallbacks.MC_POST_KNIFE_UPDATE, function(_, knife)
         end
     end
 end)
+-- Same off-axis flight with a clear lane, an opponent and a native enemy.
+local function aimCase(name, spoon, enemy)
+    local shot, up, down
+    add(name, function(at)
+        actor(0, function(p)
+            if at == 0 and enemy then
+                Isaac.Spawn(EntityType.ENTITY_GAPER, 0, 0, Vector(340, 284), Vector.Zero, nil)
+            end
+            if at == 2 then
+                if spoon then
+                    p:AddCollectible(CollectibleType.COLLECTIBLE_SPOON_BENDER)
+                    p:AddCacheFlags(CacheFlag.CACHE_ALL)
+                    p:EvaluateItems()
+                end
+                shot = p:FireTear(Vector(225, 242), Vector(10, 0), false, true, false)
+                shot.CollisionDamage, shot.Height = 15, -10
+                shot.FallingSpeed, shot.FallingAcceleration = 0, 0
+                assert(shot:HasTearFlags(TearFlags.TEAR_HOMING) == spoon)
+            end
+            if shot and shot:Exists() and not shot:IsDead() then
+                up = up or shot.Velocity.Y < -0.1
+                down = down or shot.Velocity.Y > 0.1
+            end
+            if at == 28 and spoon then
+                p:RemoveCollectible(CollectibleType.COLLECTIBLE_SPOON_BENDER)
+                p:AddCacheFlags(CacheFlag.CACHE_ALL)
+                p:EvaluateItems()
+            end
+        end)
+    end, function()
+        local guided = enabled and spoon and not enemy
+        assert(up == guided and down == enemy, "Unexpected homing direction in " .. name)
+        assert(health(1) == (guided and 22 or 24), "Unexpected homing contact in " .. name)
+        shot = nil
+    end, 32)
+end
+aimCase("off_axis", false, false)
+aimCase("spoon_bender", true, false)
+aimCase("native_homing", true, true)
+if enabled and not resume then
+    add("emitter_blast", function(at)
+        if at == 0 or at == 12 then
+            local source
+            actor(0, function(p)
+                source = p
+            end)
+            actor(1, function(p)
+                -- Simulate two independent callbacks outside burst protection.
+                p:ResetDamageCooldown()
+                p:TakeDamage(8, DamageFlag.DAMAGE_EXPLOSION, EntityRef(source), 0)
+            end)
+        end
+    end, function()
+        assert(health(1) == 8, "Independent explosions inherited an emitter cap")
+    end)
+    local returning
+    add("piercing_return", function(at)
+        if at <= 2 then
+            actor(0, function(p)
+                if at == 0 then
+                    returning = p:FireTear(Vector(290, 200), Vector.Zero, false, true, false)
+                    returning:AddTearFlags(TearFlags.TEAR_PIERCING)
+                    returning.CollisionDamage = 8
+                end
+                returning.Position = Vector(at == 1 and 390 or 290, 200)
+            end)
+        end
+    end, function()
+        assert(health(1) == 22 and #events == 2, "Piercing return did not hit twice")
+        returning = nil
+    end)
+end
 add("starting_tear", function(at)
     if at <= 44 and at % 11 == 0 then
         tear(3.5)
@@ -408,6 +480,23 @@ if enabled and not resume then
         end
     end, function()
         assert(health(1) == 23, "Native Tech X ring edge missed")
+    end)
+    local resizing
+    add("laser_ring_resize", function(at)
+        if at < 20 then
+            actor(0, function(p)
+                if at == 0 then
+                    resizing = p:FireTechXLaser(Vector(240, 200), Vector.Zero, 40)
+                    resizing.CollisionDamage = 3.5
+                    resizing:SetTimeout(25)
+                end
+                resizing.Position = Vector(240, 200)
+                resizing.Radius = at % 2 == 0 and 40 or 160
+            end)
+        end
+    end, function()
+        assert(health(1) == 23, "Tech X resizing sweep missed")
+        resizing = nil
     end)
     add("laser_ring_center", function(at)
         if at == 0 then

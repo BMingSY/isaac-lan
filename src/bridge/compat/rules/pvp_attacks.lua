@@ -8,23 +8,57 @@ return function(deps)
     local function reset()
         sources, groups, streams = {}, {}, {}
     end
-    local function source(entity, actor, room, tick, mode)
-        local id = deps.identity(entity)
+    local function source(entity, actor, room, tick, mode, pending, id)
+        id = id or deps.identity(entity)
+        if pending then
+            pending[id] = nil
+        end
+        if mode == "explosion" and (id == actor.id or entity:ToFamiliar()) then
+            -- Native callbacks may identify only the emitter. Share this tick's
+            -- cap without making later projectiles children of that explosion.
+            local key = "direct:" .. id
+            local hit = sources[key]
+            if not hit or hit.at ~= tick or hit.room ~= room or hit.owner ~= actor.id then
+                hit =
+                    { at = tick, room = room, owner = actor.id, group = { key = key, spent = {} } }
+                sources[key] = hit
+            end
+            return hit
+        end
         local value = sources[id]
         if value and value.room == room and value.owner == actor.id then
             value.at = tick
             return value
         end
-        local parent, spawner = entity.Parent, entity.SpawnerEntity
-        local inherited = parent and sources[deps.identity(parent)]
-            or spawner and sources[deps.identity(spawner)]
-        if inherited and inherited.room == room and inherited.owner == actor.id then
-            value = { room = room, owner = actor.id, group = inherited.group }
+        local function parentGroup(parent)
+            if not parent then
+                return
+            end
+            local key = deps.identity(parent)
+            local entry = pending and pending[key]
+            if entry and entry.actor.id == actor.id then
+                return source(entry.entity, actor, room, tick, entry.mode, pending, key).group
+            end
+            local known = sources[key]
+            if known and known.room == room and known.owner == actor.id then
+                return known.group
+            end
+        end
+        local inherited = parentGroup(entity.Parent) or parentGroup(entity.SpawnerEntity)
+        local continuous = mode == "continuous"
+        if inherited and (mode == "explosion" or inherited.continuous == continuous) then
+            value = { room = room, owner = actor.id, group = inherited }
         else
-            local emitter = entity.SpawnerEntity or entity.Parent or actor.player
-            local familiar = emitter:ToFamiliar()
-            local emitterId = familiar and deps.identity(emitter) or actor.id
-            local continuous = mode == "continuous"
+            -- A beam spawned by a tear needs a renewable contact budget.
+            -- Keep the same emitter across modes, but price each separately.
+            local familiar, emitterId
+            if inherited then
+                familiar, emitterId = inherited.familiar, inherited.emitterId
+            else
+                local emitter = entity.SpawnerEntity or entity.Parent or actor.player
+                familiar = emitter:ToFamiliar() ~= nil
+                emitterId = familiar and deps.identity(emitter) or actor.id
+            end
             local interval = continuous and policy.continuousInterval
                 or familiar and FAMILIAR_INITIAL_INTERVAL
                 or math.max(1, actor.player.MaxFireDelay + 1)
@@ -34,8 +68,12 @@ return function(deps)
             local group = groups[key]
             if not group then
                 local stream = streams[streamId]
+                local gap
                 if familiar and stream and birth > stream.birth then
-                    interval = math.min(stream.interval, birth - stream.birth)
+                    -- A double shot followed by a pause is not sustained rapid
+                    -- fire. Average the last two observed volley intervals.
+                    gap = birth - stream.birth
+                    interval = math.min(interval, stream.gap and (stream.gap + gap) / 2 or gap)
                 end
                 group = {
                     key = key,
@@ -44,6 +82,9 @@ return function(deps)
                     room = room,
                     birth = birth,
                     interval = interval,
+                    gap = gap,
+                    familiar = familiar,
+                    emitterId = emitterId,
                     continuous = continuous,
                     power = 0,
                     spent = {},
@@ -76,9 +117,17 @@ return function(deps)
         end,
         source = source,
         observe = function(entries, room, tick)
+            -- Resolve children even if they precede their parent in the room
+            -- scan. Removing each pending entry on first visit breaks cycles.
+            local pending = {}
+            for _, entry in ipairs(entries) do
+                entry.id = deps.identity(entry.entity)
+                pending[entry.id] = entry
+            end
             local power, flightReduction = {}, {}
             for _, entry in ipairs(entries) do
-                local value = source(entry.entity, entry.actor, room, tick, entry.mode)
+                local value =
+                    source(entry.entity, entry.actor, room, tick, entry.mode, pending, entry.id)
                 local group = value.group
                 entry.group, entry.emission = group, value
                 if group.continuous then
@@ -95,8 +144,7 @@ return function(deps)
                     -- Charged/critical hits retain their multiplier. The normal
                     -- firing stream is priced using the owner's damage stat.
                     local damage = entry.damage
-                    local spawner = entry.entity.SpawnerEntity
-                    if not (spawner and spawner:ToFamiliar()) then
+                    if not group.familiar then
                         damage = math.min(damage, entry.actor.player.Damage)
                     end
                     power[group] = (power[group] or 0) + damage
@@ -122,6 +170,7 @@ return function(deps)
                             room = room,
                             birth = group.birth,
                             interval = group.interval,
+                            gap = group.gap,
                             dps = group.power * policy.updatesPerSecond / group.interval,
                         }
                     end

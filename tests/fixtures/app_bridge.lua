@@ -68,6 +68,7 @@ return function(root, native, modules)
         "core/room_types",
         "compat/rules/pvp_damage",
         "compat/rules/pvp_attacks",
+        "compat/rules/pvp_homing",
         "compat/rules/pvp_health",
         "compat/items/pvp",
         "compat/items/flat_file",
