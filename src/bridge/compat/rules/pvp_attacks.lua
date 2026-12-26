@@ -102,29 +102,31 @@ return function(deps)
                     power[group] = (power[group] or 0) + damage
                 end
             end
+            local totals = {}
             for group, damage in pairs(power) do
                 if group.continuous then
+                    -- Every active beam and blade is present in this room scan.
+                    -- Only discrete shots need an estimate between emissions.
                     group.power = damage
+                    totals[group.owner] = (totals[group.owner] or 0)
+                        + damage * policy.updatesPerSecond / group.interval
+                    if not group.at or tick - group.at >= policy.burstProtection then
+                        group.spent, group.at = {}, tick
+                    end
                 else
                     group.power = group.power + damage
-                end
-                local stream = streams[group.streamId]
-                if group.continuous or not stream or group.birth >= stream.birth then
-                    streams[group.streamId] = {
-                        owner = group.owner,
-                        room = room,
-                        birth = group.continuous and tick or group.birth,
-                        interval = group.interval,
-                        dps = group.power * policy.updatesPerSecond / group.interval,
-                    }
-                end
-                if
-                    group.continuous and (not group.at or tick - group.at >= policy.burstProtection)
-                then
-                    group.spent, group.at = {}, tick
+                    local stream = streams[group.streamId]
+                    if not stream or group.birth >= stream.birth then
+                        streams[group.streamId] = {
+                            owner = group.owner,
+                            room = room,
+                            birth = group.birth,
+                            interval = group.interval,
+                            dps = group.power * policy.updatesPerSecond / group.interval,
+                        }
+                    end
                 end
             end
-            local totals = {}
             for key, stream in pairs(streams) do
                 if
                     tick < stream.birth
