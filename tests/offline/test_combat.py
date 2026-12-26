@@ -34,7 +34,7 @@ def test_dodges_barrage_while_returning_fire(lua):
     assert active["cleared"] and active["damage"] < idle["damage"], active
 
 
-@pytest.mark.parametrize("latency, seed", [(0, 2), (75, 16)])
+@pytest.mark.parametrize("latency, seed", [(0, 2), (75, 16), (125, 3)])
 def test_barrage_dodge_returns_to_a_firing_lane(lua, latency, seed):
     # The bot used to survive by circling a corner, landing too few shots to clear.
     fight = dict(lua.call("bot_combat_reset", "barrage", latency, seed, False))
@@ -53,6 +53,12 @@ def test_boss_charge_leaves_room_to_dodge_and_return_fire(lua, latency_ms):
     fight = dict(lua.call("bot_combat_reset", "boss-charge", latency_ms, 1, False))
     assert fight["cleared"] and fight["boss_attacks"] > 0, fight
     assert fight["damage"] == 0, fight
+
+
+@pytest.mark.parametrize("latency_ms, seed", [(125, 27), (200, 20)])
+def test_boss_charge_can_finish_when_input_travel_exceeds_contact_radius(lua, latency_ms, seed):
+    fight = dict(lua.call("bot_combat_reset", "boss-charge", latency_ms, seed, False))
+    assert fight["cleared"] and fight["boss_attacks"] > 0, fight
 
 
 def test_boss_slam_moves_off_shadow_then_resumes_attack_with_delay(lua):

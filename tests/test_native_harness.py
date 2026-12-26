@@ -210,7 +210,9 @@ def test_home_scenarios_prepare_azazel_before_launch(special_runner, monkeypatch
         assert (log_path(lab).parent / "options.ini").read_text() == "PopUps=1\n"
 
 
-@pytest.mark.parametrize("outcome", ["death", "timeout", "stalled", "bot_error", "missing_peer"])
+@pytest.mark.parametrize(
+    "outcome", ["death", "timeout", "stalled", "bot_error", "missing_peer", "late_error"]
+)
 def test_lanbot_run_observation_is_distinct_from_victory(special_runner, monkeypatch, outcome):
     runner, _, output = special_runner
     sys.argv.extend(["--case", "lanbot-run"])
@@ -222,11 +224,13 @@ def test_lanbot_run_observation_is_distinct_from_victory(special_runner, monkeyp
             (path / "probe.log").write_text("network_engine_start=REQUESTED")
             lines = ["LAN_NETWORK SPECIAL_CASE_PASS index=1"]
             if role == "host":
-                reason = "death" if outcome == "missing_peer" else outcome
+                reason = "death" if outcome in ("missing_peer", "late_error") else outcome
                 lines.append(
                     f"LAN_NETWORK LANBOT_RUN RESULT outcome={reason} cleared=false stage=1 rooms=5 "
                     "cleared_rooms=3 shots0=100 shots1=70 hits0=3 hits1=4 simulation_s=180.00 native_ending=false"
                 )
+            if role == "client" and outcome == "late_error":
+                lines.append("ISAAC_LAN LANBOT error=decision failure after last status")
             if role == "host" or outcome != "missing_peer":
                 lines.append(
                     "LAN_NETWORK LANBOT_RUN PASS attempt observed move_inputs=89 shoot_inputs=39"
@@ -235,11 +239,11 @@ def test_lanbot_run_observation_is_distinct_from_victory(special_runner, monkeyp
         return subprocess.CompletedProcess(command, 0)
 
     monkeypatch.setattr(runner, "run_engine", observed)
-    failed = outcome in ("bot_error", "missing_peer")
+    failed = outcome in ("bot_error", "missing_peer", "late_error")
     assert runner.main() == int(failed)
     report = json.loads((output / "report.json").read_text())
     assert report["restored"] and report["passed"] != failed
-    if outcome == "missing_peer":
+    if outcome in ("missing_peer", "late_error"):
         assert report["lanbot_run_error"]
     else:
         run = report["lanbot_run"]

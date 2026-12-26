@@ -9,6 +9,7 @@ import subprocess
 from testing.special_routes import (
     CASES,
     DIAGNOSTICS,
+    LANBOT_DECISION_ERROR,
     build,
     lanbot_behavior_passed,
     lanbot_greed_result,
@@ -299,7 +300,7 @@ def main():
                             or name == "lanbot-greed"
                             and "LANBOT_GREED " in line
                             or name == "lanbot-run"
-                            and "LANBOT_RUN " in line
+                            and ("LANBOT_RUN " in line or LANBOT_DECISION_ERROR in line)
                             or name == "shared-curses"
                             and "SHARED_CURSES " in line
                             or name == "shared-deals"

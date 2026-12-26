@@ -5,6 +5,7 @@ import re
 from testing.lua import ROOT, factory, write_suite
 
 
+LANBOT_DECISION_ERROR = "ISAAC_LAN LANBOT error="
 CASES = ("lazarus", "poop", "knife", "hush")
 DIAGNOSTICS = (
     "room-rules-off",
@@ -308,6 +309,8 @@ def lanbot_behavior_passed(checkpoints):
         "tech-x",
         "knife",
         "boss",
+        "guest-stoney",
+        "guest-stonehead",
     }
     checks = [
         re.search(r"LANBOT_CASE (\S+) passed=(true|false)(?: |$)", line) for line in checkpoints
@@ -373,6 +376,9 @@ def lanbot_run_result(host, client):
     if values["stage"] < 1 or not 0 <= values["cleared_rooms"] <= values["rooms"]:
         raise ValueError("Invalid floor or room counters")
     for role, records in (("host", host), ("client", client)):
+        # A decision can fail between the last periodic status and game over.
+        if any(LANBOT_DECISION_ERROR in line for line in records):
+            raise ValueError(f"LANBOT decision failed on {role}")
         evidence = _attempt_values(records, "LANBOT_RUN PASS attempt observed ")
         counts = {key: int(evidence[key]) for key in ("move_inputs", "shoot_inputs")}
         if min(counts.values()) < 0 or values["cleared"] and min(counts.values()) == 0:

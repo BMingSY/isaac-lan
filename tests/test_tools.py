@@ -63,6 +63,8 @@ def test_lanbot_behavior_requires_all_successes():
         "tech-x",
         "knife",
         "boss",
+        "guest-stoney",
+        "guest-stonehead",
     ]
     checks = ["LANBOT_CASE " + name + " passed=true detail" for name in names]
     assert lanbot_behavior_passed(checks)

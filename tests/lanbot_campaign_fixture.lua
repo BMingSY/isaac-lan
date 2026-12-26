@@ -181,7 +181,7 @@ for _, host in ipairs({ true, false }) do
                     return stage
                 end,
                 GetRoomByIdx = function(_, index)
-                    return { SafeGridIndex = index }
+                    return { SafeGridIndex = index, Data = {} }
                 end,
                 GetCurrentRoomIndex = function()
                     return roomIndex
@@ -472,6 +472,15 @@ for _, host in ipairs({ true, false }) do
         clock, returned, backs, paused = 0, false, 0, false
         health[1], health[2] = 6, 6
         positions["0"].index, positions["1"].index = 84, 84
+        local saves = 0
+        native.net_commands = function()
+            return dofile(root .. "/tests/fixtures/net_commands.lua")
+        end
+        native.net_command = function(id)
+            assert(id == native.net_commands().saveExit)
+            saves = saves + 1
+            return true
+        end
         local run = assert(loadfile(root .. "/tests/state_lanbot_run.lua", "t", env))()
         native.net_gate(nil, function() end)
         env._IsaacLanFrame()
@@ -505,10 +514,13 @@ for _, host in ipairs({ true, false }) do
             clock = 1200000
             env._IsaacLanFrame()
         end
+        env._IsaacLanFrame()
+        assert(not run.done())
+        assert(saves == (host and (reason == "timeout" or reason == "stalled") and 1 or 0))
         phase, scene = Phase.lobby, 1
         env._IsaacLanFrame()
         local text = table.concat(messages, "\n")
-        local expected = reason == "death" and 31 or reason == "timeout" and 2 or 1
+        local expected = reason == "death" and 32 or reason == "timeout" and 3 or 2
         local count = ("move_inputs=%d shoot_inputs=%d"):format(expected, expected)
         assert(run.done() and text:find("PASS attempt observed " .. count, 1, true), text)
         if host then
@@ -537,10 +549,19 @@ print("PASS LANBOT campaign native lifecycle, both actor shots, exit retry and c
 -- Focused behavior diagnostics must also initialize in the Release sandbox
 -- without io/LuaDebug; a missing set of behavior results cannot finish as PASS.
 do
-    local types = { ENTITY_ATTACKFLY = 18 }
+    local types = { ENTITY_ATTACKFLY = 18, ENTITY_STONEY = 302, ENTITY_STONEHEAD = 42 }
+    local bridge = {
+        ready = function()
+            return true
+        end,
+        withView = function(fn)
+            return fn()
+        end,
+    }
     local callbacks = { MC_ENTITY_TAKE_DMG = 1, MC_PRE_NPC_UPDATE = 2, MC_POST_FIRE_TEAR = 3 }
     local env = setmetatable({
         _IsaacLanTest = { host = true, port = "30000" },
+        _IsaacLanModules = { ["api/public"] = bridge },
         _IsaacLan = {
             net_gate = function()
                 return true
@@ -577,5 +598,12 @@ do
         not ok and tostring(reason):find("LANBOT behavior checks failed", 1, true),
         "Incomplete behavior checks were accepted"
     )
+    env._IsaacLanTest.host = false
+    env.Isaac.GetRoomEntities = function()
+        return { { Type = types.ENTITY_STONEY }, { Type = types.ENTITY_ATTACKFLY } }
+    end
+    assert(loadfile(root .. "/tests/state_lanbot.lua", "t", env))()
+    ok, reason = pcall(env._IsaacLanFrame)
+    assert(not ok and tostring(reason):find("Guest did not observe both stone fixtures", 1, true))
 end
 print("PASS Release behavior fixture initializes without io and rejects missing results")

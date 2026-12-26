@@ -22,7 +22,7 @@ return function(nav, hazards, items)
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
-    local crossingRangeWeight = 0.5
+    local crossingRangeWeight, maxLaneDelay = 0.5, 0.25
     local bossRangeFraction, landingClearance = 0.9, 1.75
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
@@ -152,12 +152,15 @@ return function(nav, hazards, items)
     local function loneBoss(obs, enemy)
         return enemy and enemy.boss and enemy.contact and not obs.actor.melee and #obs.dangers == 1
     end
-    local function needsLeadRoom(obs)
-        local p = obs.actor
-        -- Commands still in flight can consume the usual ten percent of range.
+    local function needsLeadRoom(obs, boss)
+        local p, control = obs.actor, obs.controlDelay or 1 / 30
+        local travel = (control - 1 / 30) * p.speed
+        -- Extra space helps once commands in flight consume the range reserve.
+        -- Beyond contact distance even a short tap can overshoot the lane.
         return p.tearSpeed
-            and ((obs.controlDelay or 1 / 30) - 1 / 30) * p.speed
-                > p.range * (1 - bossRangeFraction)
+            and control <= maxLaneDelay
+            and travel > p.range * (1 - bossRangeFraction)
+            and travel <= p.radius + boss.radius
     end
     function combat.goal(obs, target, style, available, previous)
         local p, settings = obs.actor, combat.styles[style]
@@ -166,12 +169,11 @@ return function(nav, hazards, items)
         -- Keep normal lanes during volleys, with adds, and for melee swings.
         if loneBoss(obs, target) then
             distance = math.max(distance, p.range * bossRangeFraction)
-            if needsLeadRoom(obs) then
+            if needsLeadRoom(obs, target) then
                 -- Aim at the near edge, with one render step to spare.
                 distance = math.max(distance, p.range + target.radius - p.speed / 60)
             end
         end
-        local best, score
         -- Shorten tear flight against a crossing target before it can turn.
         -- Don't close on an incoming charge or chase a faster enemy.
         if p.tearSpeed and not target.boss then
@@ -184,6 +186,7 @@ return function(nav, hazards, items)
                     math.max(p.radius + target.radius + 18, distance - lead * crossingRangeWeight)
             end
         end
+        local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
         -- range outside the room must not prevent approaching a corner enemy.
         for i, direction in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
@@ -370,6 +373,12 @@ return function(nav, hazards, items)
             end
         end
         local projectilePressure = #obs.dangers > contacts
+        -- Late commands leave too little time to correct a lateral turn.
+        -- Keep scoring range and shot drift even when we drop lane alignment.
+        local align = p.tearSpeed
+            and target
+            and not target.boss
+            and (obs.controlDelay or 0) <= maxLaneDelay
         local delay = math.max(0, (obs.controlDelay or 1 / 30) - 1 / 30)
         local startX, startY, startVx, startVy = p.x, p.y, p.vx, p.vy
         local holdX = ((previous & 2) ~= 0 and 1 or 0) - ((previous & 1) ~= 0 and 1 or 0)
@@ -425,7 +434,10 @@ return function(nav, hazards, items)
             elapsed = elapsed + dt
         end
         local boss = obs.dangers[1]
-        local prepare = not obs.clear and not door and loneBoss(obs, boss) and needsLeadRoom(obs)
+        local prepare = not obs.clear
+            and not door
+            and loneBoss(obs, boss)
+            and needsLeadRoom(obs, boss)
         local brake, chargeX, chargeY, preserveLane
         if prepare then
             local vx, vy = boss.vx or 0, boss.vy or 0
@@ -619,7 +631,7 @@ return function(nav, hazards, items)
                     local near = delay > 0 and preferred or 0
                     local excess = math.max(0, range - p.range, near - range)
                     local cost = excess * distanceWeight
-                    if p.tearSpeed and not target.boss then
+                    if align then
                         -- A safe corner can still leave every firing lane out
                         -- of reach. Favor positions near either axis at the
                         -- preferred range, regardless of the current waypoint.

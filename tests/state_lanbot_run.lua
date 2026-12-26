@@ -13,7 +13,8 @@ local gamepadConfirm, gamepadBack = 0x1000, 0x2000
 local settleMs, exitTimeoutMs, pulsePeriod, pulseFrames = 3000, 30000, 30, 5
 local renders, linked, chosen, active, done = 0, false, false, false, false
 local moves, firing, ticks, rooms, cleared = 0, 0, 0, 0, 0
-local stage, start, progress, outcome, endedAt = 1
+local stage, start, progress, outcome = 1
+local terminal, endedAt, saveRequested
 local shots, hits, health, lastRoom = { 0, 0 }, { 0, 0 }, {}, {}
 local visited = {}
 local function report(line)
@@ -48,9 +49,6 @@ local function result(reason, ending)
             )
         )
     end
-    if not ending then
-        finish()
-    end
 end
 local function command(args)
     local output, response = Isaac.ConsoleOutput, ""
@@ -79,9 +77,10 @@ native.input_bot = function(enabled, buttons)
     return input(enabled, buttons)
 end
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_GAME_END, function(_, gameOver)
-    if active and not outcome then
+    if active and not terminal then
+        terminal = gameOver and "death" or "win"
         endedAt = native.api_info().nowMs
-        result(gameOver and "death" or "win", true)
+        result(terminal, true)
     end
 end)
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_FIRE_TEAR, function(_, tear)
@@ -122,8 +121,8 @@ local function observe()
             end
             health[id] = hp
             local room, pos = game:GetRoom(), positions[seat]
-            local descriptor = level:GetRoomByIdx(pos.index, pos.dimension)
-            local index = descriptor and descriptor.SafeGridIndex or pos.index
+            local descriptor = pos.index >= 0 and level:GetRoomByIdx(pos.index, pos.dimension)
+            local index = descriptor and descriptor.Data and descriptor.SafeGridIndex or pos.index
             local key = stage .. ":" .. pos.dimension .. ":" .. index
             local seen = visited[key]
             if not seen then
@@ -217,6 +216,12 @@ function _IsaacLanFrame()
     if host and start and not outcome and info.nowMs - start >= limitMs then
         result("timeout", false)
     end
+    -- Retain the ending callbacks until the native session has actually
+    -- returned. A lethal hit can coincide with the observation deadline.
+    if host and outcome and not terminal and not saveRequested and s.phase == phase.running then
+        assert(native.net_command(native.net_commands().saveExit))
+        saveRequested = true
+    end
     -- Wait for the native outcome, including any resurrection. Leave the
     -- actual game-over screen with Back, never confirm a new run.
     local button = 0
@@ -224,9 +229,9 @@ function _IsaacLanFrame()
         local elapsed = info.nowMs - endedAt
         assert(elapsed < exitTimeoutMs, "Native ending did not return to menu")
         if renders % pulsePeriod < pulseFrames then
-            if outcome == "death" and elapsed >= settleMs then
+            if terminal == "death" and elapsed >= settleMs then
                 button = gamepadBack
-            elseif outcome == "win" and s.scene == scene.ending then
+            elseif terminal == "win" and s.scene == scene.ending then
                 button = gamepadConfirm
             end
         end
@@ -257,7 +262,7 @@ return {
         return done
     end,
     cleanup = function()
-        native.input_bot = input
+        native.net_gate, native.input_bot = gate, input
         native.test_gamepad(0)
         command("off")
     end,
