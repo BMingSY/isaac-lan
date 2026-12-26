@@ -86,6 +86,7 @@ return function(root, native, modules)
         "compat/challenges/crime_mode",
         "lanbot/royale",
         "compat/challenges/battle_royale_rules",
+        "compat/challenges/battle_royale_locations",
         "compat/challenges/battle_royale_resources",
         "compat/challenges/battle_royale_rewards",
         "compat/challenges/battle_royale_map",

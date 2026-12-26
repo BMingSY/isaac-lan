@@ -688,6 +688,15 @@ for _, start in ipairs(expanded.spawns) do
     assert(not occupied[start] and start ~= expanded.boss and start ~= expanded.finalBoss)
     occupied[start] = true
 end
+-- A special room at a nominal corner must never be emptied as a spawn.
+descriptors[168].Data.Type = enums.room.ROOM_SHOP
+local six = map.build(generatedLevel, 6)
+local sides = {}
+for _, index in ipairs(six.spawns) do
+    assert(descriptors[index].Data.Type == enums.room.ROOM_DEFAULT and index ~= 168)
+    sides[index] = true
+end
+assert((sides[6] and sides[162]) or (sides[78] and sides[90]), "Midpoints must face each other")
 -- Cover large/thin/L room boundaries, including GridIndex != SafeGridIndex.
 -- A rejected generation may not install an error door as a side effect.
 for _, case in ipairs({

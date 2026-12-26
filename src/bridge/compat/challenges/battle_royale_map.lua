@@ -3,11 +3,15 @@ return function(deps)
     local rules, enums = deps.rules, deps.enums
     local width, cells = rules.width, rules.width * rules.width
     local middle = width // 2
-    local edges = {
+    local corners = {
         0,
         width - 1,
         cells - width,
         cells - 1,
+    }
+    -- Opposite sides are adjacent pairs. Six seats therefore get opposite
+    -- midpoints. With five or seven seats the spare side rotates as well.
+    local midpoints = {
         middle,
         cells - width + middle,
         middle * width,
@@ -115,16 +119,34 @@ return function(deps)
                 end
             end
         end
-        local starts = math.max(4, players)
+        local starts = math.max(#corners, players)
         assert(
-            starts <= #edges and boss and #available >= starts,
+            starts <= #corners + #midpoints and boss and #available >= starts,
             "Battle royale floor is missing playable rooms"
         )
+        -- Do not spawn inside a special room and strip it of enemies or
+        -- hazards. Keep space for both the boss template and a final room.
+        local ordinary = {}
+        for _, index in ipairs(available) do
+            local data = descriptor(level, index).Data
+            if
+                index ~= rules.center
+                and data.Type == enums.room.ROOM_DEFAULT
+                and data.Shape == enums.shape.ROOMSHAPE_1x1
+            then
+                ordinary[#ordinary + 1] = index
+            end
+        end
+        local reservedRooms = 2
+        local pool = #ordinary >= starts + reservedRooms and ordinary or available
         local spawns, used = {}, {}
+        local offset = starts > #corners and deps.random(#midpoints) - 1 or 0
         for seat = 1, starts do
-            local corner = edges[seat]
+            -- The low bit chooses the opposite side, the high bit the other axis.
+            local edge = seat - #corners - 1
+            local corner = corners[seat] or midpoints[(edge ~ offset) + 1]
             local closest, distance
-            for _, index in ipairs(available) do
+            for _, index in ipairs(pool) do
                 local d = math.abs(index % width - corner % width)
                     + math.abs(index // width - corner // width)
                 if not used[index] and (not distance or d < distance) then
