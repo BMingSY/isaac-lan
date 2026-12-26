@@ -57,15 +57,19 @@ local function spawnMachineSample()
         local sprite = machine:GetSprite():GetFilename()
         assert(sprite:lower():find("reviv", 1, true), "Sample is not the native revival machine")
         report("BATTLE native revival machine sprite=" .. sprite)
-        local DONATION_MACHINE_VARIANT = 8
+        -- Donation machines can disappear under native progression rules.
+        -- Use an ordinary slot as the independent control in a challenge.
+        local SLOT_MACHINE_VARIANT = 1
         retainedMachine = Isaac.Spawn(
             EntityType.ENTITY_SLOT,
-            DONATION_MACHINE_VARIANT,
+            SLOT_MACHINE_VARIANT,
             0,
-            center + Vector(120, 0),
+            center + Vector(-120, 0),
             Vector.Zero,
             nil
         )
+        assert(retainedMachine.Variant == SLOT_MACHINE_VARIANT)
+        report("BATTLE control sprite=" .. retainedMachine:GetSprite():GetFilename())
     end)
 end
 local function checkMachineSample()
@@ -74,7 +78,7 @@ local function checkMachineSample()
         assert(retainedMachine:Exists(), "Challenge removed an unrelated machine")
         retainedMachine:Remove()
     end)
-    report("BATTLE PASS revival machine removed without removing donation machine")
+    report("BATTLE PASS revival machine removed without removing ordinary slot machine")
 end
 local function forceMaze()
     Game():GetLevel():AddCurse(LevelCurse.CURSE_OF_MAZE, false)
