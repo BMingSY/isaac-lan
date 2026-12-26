@@ -1,5 +1,24 @@
 -- Send menu actions at the render boundary without grabbing desktop focus.
 local takeoverFixture
+local function checkStandInExplosion(native)
+    local heads = native.rooms_heads()
+    local a, b = Isaac.GetPlayer(heads["0"]), Isaac.GetPlayer(heads["1"])
+    local function check(source, target)
+        target:ResetDamageCooldown()
+        local hp = target:GetHearts() + target:GetSoulHearts()
+        assert(hp > 0 and not target:HasInvincibility(), "Invalid stand-in explosion target")
+        local bomb = source:FireBomb(target.Position, Vector.Zero)
+        target:TakeDamage(1, DamageFlag.DAMAGE_EXPLOSION, EntityRef(bomb), 0)
+        bomb:Remove()
+        assert(
+            target:GetHearts() + target:GetSoulHearts() == hp,
+            "Friendly explosion crossed a stand-in"
+        )
+    end
+    check(a, b)
+    check(b, a)
+    Isaac.DebugString("LAN_NETWORK STAND_IN_EXPLOSION_PASS")
+end
 do
     local render = assert(_IsaacLanMenuRender)
     local active, elapsed, tested = false, 0, false

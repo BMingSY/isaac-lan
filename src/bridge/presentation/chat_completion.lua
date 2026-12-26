@@ -24,6 +24,7 @@ return function(roomDefinitions, maxBytes, registry, party)
         { names = { "off" }, detail = "关闭托管" },
         { names = { "status" }, detail = "查看状态" },
         { names = { "next" }, detail = "前往下一层" },
+        { names = { "lead" }, detail = "指派带队", usage = "<2p-8p|off>" },
         { names = { "mode" }, detail = "行动模式", usage = "<run|explore|hold|follow>" },
         { names = { "style" }, detail = "战斗风格", usage = "<aggressive|balanced|cautious>" },
         { names = { "help" }, detail = "托管帮助" },

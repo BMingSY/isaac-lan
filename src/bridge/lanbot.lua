@@ -100,7 +100,7 @@ return function(env, modules)
         end
         local command = words[1] or "help"
         if command == "help" and #words <= 1 then
-            return "/lanbot on | pause | resume | off | status | next\n/lanbot mode run|explore|hold|follow\n/lanbot style aggressive|balanced|cautious"
+            return "/lanbot on | pause | resume | off | status | next\n/lanbot mode run|explore|hold|follow\n/lanbot style aggressive|balanced|cautious\n/lanbot lead 2p-8p|off"
         end
         if command == "mode" or command == "style" then
             local allowed = command == "mode" and modes or combat.styles
@@ -159,7 +159,7 @@ return function(env, modules)
         end
         return bot.status()
     end
-    local function decide(frame, assignments)
+    local function decide(frame, assignments, batch)
         local info = env.info()
         if info.active ~= 1 then
             bot.reset()
@@ -178,7 +178,7 @@ return function(env, modules)
         end
         bot.lastFrame = frame
         local start = env.clock()
-        local obs, reason = env.observe(frame, info)
+        local obs, reason = env.observe(frame, info, batch)
         if not obs then
             if bot.plan.sighting then
                 bot.plan:cancel()
@@ -334,8 +334,8 @@ return function(env, modules)
         bot.stats.frames = bot.stats.frames + 1
         bot.stats.maxMs = math.max(bot.stats.maxMs, env.clock() - start)
     end
-    function bot.step(frame, assignments)
-        local ok, error = pcall(decide, frame, assignments)
+    function bot.step(frame, assignments, batch)
+        local ok, error = pcall(decide, frame, assignments, batch)
         if not ok then
             release()
             bot.state, bot.task, bot.reason = "paused", "wait", "decision_error"

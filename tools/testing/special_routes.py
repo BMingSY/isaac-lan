@@ -84,6 +84,7 @@ DIAGNOSTICS = (
     "campaign",
     "lobby-solo",
     "lobby-companion",
+    "lobby-challenge",
     "lobby-bots",
     "lobby-teamwork",
     "lanbot",
@@ -97,6 +98,8 @@ DIAGNOSTICS = (
     "mother-guest",
     "mother-together",
     "reconnect-motion",
+    "reconnect-takeover",
+    "reconnect-shop",
     "dice-floor",
     "room-followers",
     "ludovico-rooms",
@@ -198,6 +201,7 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "campaign": "state_endings.lua",
             "lobby-solo": "state_lobby_bots.lua",
             "lobby-companion": "state_lobby_bots.lua",
+            "lobby-challenge": "state_lobby_bots.lua",
             "lobby-bots": "state_lobby_bots.lua",
             "lobby-teamwork": "state_lobby_bots.lua",
             "lanbot": "state_lanbot.lua",
@@ -211,6 +215,8 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "mother-guest": "state_mother_controls.lua",
             "mother-together": "state_mother_controls.lua",
             "reconnect-motion": "state_reconnect_motion.lua",
+            "reconnect-takeover": "state_reconnect_motion.lua",
+            "reconnect-shop": "state_reconnect_motion.lua",
             "dice-floor": "state_dice_floor.lua",
             "room-followers": "state_room_followers.lua",
             "ludovico-rooms": "state_ludovico_rooms.lua",
@@ -251,9 +257,15 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             options["endingRoutes"] = ["ascent"]
         elif name in ("campaign", "victory-lap", "victory-no"):
             options["endingRoutes"] = ["lamb"]
-        if name in ("lobby-solo", "lobby-companion"):
+        if name in ("lobby-solo", "lobby-companion", "lobby-challenge"):
             options["soloMode"] = "lockstep" if lockstep else "state"
         prelude = ""
+        if name == "reconnect-shop":
+            prelude = (
+                "local createShopCheck = (function()\n"
+                + (ROOT / "tests/support/reconnect_shop.lua").read_text()
+                + "\nend)()\n"
+            )
         if name in ("room-rules-items", "room-rules-items-off"):
             prelude = (
                 "local addPvpItemCases = (function()\n"
@@ -374,6 +386,16 @@ def lanbot_run_result(host, client):
     values = _attempt_result(host, marker)
     values["rooms"] = int(values["rooms"])
     values["cleared_rooms"] = int(values["cleared_rooms"])
+    counters = {"max_stall_s": float, "split_s": float, "deaths": int, "coin_drops": int}
+    if counters.keys() & values.keys():
+        for name, parse in counters.items():
+            if name not in values:
+                raise ValueError(f"Missing {name}")
+            values[name] = parse(values[name])
+            if not math.isfinite(values[name]) or values[name] < 0:
+                raise ValueError(f"Invalid {name}")
+        if values["split_s"] > values["simulation_s"]:
+            raise ValueError("Split time exceeds observed run")
     if values["stage"] < 1 or not 0 <= values["cleared_rooms"] <= values["rooms"]:
         raise ValueError("Invalid floor or room counters")
     for role, records in (("host", host), ("client", client)):

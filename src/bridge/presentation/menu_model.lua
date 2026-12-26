@@ -641,7 +641,8 @@ return function(Phase, Command, endpoint, characters, text)
                 end, true, nil, "seed")
                 ruleEntry()
                 local required = challenge and challenge.requiredPlayers or 0
-                local enough = required == 0 or required == count
+                local minimum = challenge and challenge.minimumPlayers or 1
+                local enough = required == count or required == 0 and count >= minimum
                 local allReady = count >= 1 and enough
                 for i = 0, count - 1 do
                     allReady = allReady
@@ -649,7 +650,9 @@ return function(Phase, Command, endpoint, characters, text)
                         and status["eligible" .. i] == true
                 end
                 row(
-                    enough and text("开始游戏") or text("需要 %d 名玩家", required),
+                    enough and text("开始游戏")
+                        or required > 0 and text("需要 %d 名玩家", required)
+                        or text("至少需要 %d 名玩家", minimum),
                     function()
                         local settings = (ui.seed == "" and "RANDOM" or ui.seed)
                             .. ":"

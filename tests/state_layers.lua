@@ -101,19 +101,26 @@ for _, workload in ipairs(workloads) do
             { 3, 0, 86, 0, 0 },
         }
         local memo, projections = {}, {}
-        local firstActor
+        local firstActor, firstGroup, firstStable
+        if layout == "same" then
+            memo[source.actors] = false
+        end
         local peers = source.connected == 3 and 1 or 3
         for slot = 1, peers do
             source.slot = slot
             local dynamic, dependency = layers.split(source, memo, projections)
             if slot == 1 then
                 firstActor = dynamic.actors[1]
+                firstGroup, firstStable = dynamic.actors, dependency[2]
             elseif slot == 2 then
                 assert(firstActor == dynamic.actors[1], "Shared actor projected again")
+                assert((firstGroup == dynamic.actors) == (layout == "same"))
+                assert((firstStable == dependency[2]) == (layout == "same"))
             else
                 local separate = schema.unpack(codec.decode(complete), 42).actors[1]
                 separate[fields.actor.inventory][fields.inventory.resources] =
                     { 10, 1, 5, 0, 0, 0, 0 }
+                source.actors = { table.unpack(source.actors) }
                 source.actors[1] = separate
                 dynamic, dependency = layers.split(source, memo, projections)
                 assert(

@@ -206,6 +206,30 @@ local displayed = turn.display
 close(turn:step(left, 8, speed, 0), displayed)
 turn:reset(origin, 0)
 close(turn:step(stop, 1, speed, dt), origin)
+do
+    local model = prediction.new(origin)
+    for sequence = 1, 16 do
+        model:step(right, sequence, speed, dt)
+    end
+    local sample = model.pending[5]
+    model:confirm(sample.position + Vector(20, 0), 5, sample.velocity, 1)
+    model:step(stop, 17, speed, dt)
+    model:step(stop, 18, speed, dt)
+    assert(model.correctionStep < 0.00001, "Delayed confirmation accelerated a stop")
+    local before = model.display.X
+    model:step(left, 19, speed, dt)
+    assert(
+        model.display.X - before < model.position.X - model.pending[#model.pending - 1].position.X,
+        "Brief key release lost reversal preview"
+    )
+    model:confirm(model.position, 19, Vector(-360, 0), 2, true)
+    local last = model.display.X
+    assert(
+        model:step(stop, 20, speed, dt).X < last and model.correctionStep <= 120 * dt + 0.00001,
+        "Braking fought a confirmed impact"
+    )
+    assert(not model.turnDirection and not model.brakingAxis and not model.contactNormal)
+end
 -- Release applies friction locally, preserving native inertia rather than
 -- stopping instantly and being dragged onward by late authority positions.
 for sequence = 2, 30 do

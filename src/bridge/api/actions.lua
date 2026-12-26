@@ -136,7 +136,10 @@ return function(bridge)
         if info.authority == 1 then
             for slot = 1, info.players - 1 do
                 local remote = peerActions[slot]
-                if not remote or remote[actionKey] ~= record.definition.version then
+                if
+                    ((info.bots or 0) & (1 << slot)) == 0
+                    and (not remote or remote[actionKey] ~= record.definition.version)
+                then
                     return false
                 end
             end

@@ -926,7 +926,10 @@ return {
     [
         (["greed", "greedier"], False),
         (["greed", "greedier", "endings"], True),
-        (["lobby-solo", "lobby-companion", "lobby-bots", "lobby-teamwork"], False),
+        (
+            ["lobby-solo", "lobby-companion", "lobby-challenge", "lobby-bots", "lobby-teamwork"],
+            False,
+        ),
         (["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"], False),
         (["lanbot", "lanbot-run"], False),
         (["campaign", "ascent-compat"], False),

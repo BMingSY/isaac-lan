@@ -58,11 +58,14 @@ return function(deps)
         owners, actors = {}, {}
         local activeCredits = {}
         local positions = native.rooms_positions()
+        -- Use the confirmed simulation roster, including temporary stand-ins.
+        -- The network party intentionally omits them for voting and rewards.
+        local simulated = native.rooms_connected()
         for _, actor in ipairs(native.api_actors()) do
             local player = deps.player(actor.index)
             local slot, id = actor.owner - 1, identity(player)
             local room = positions[tostring(slot)]
-            if room and (info.connected & (1 << slot)) ~= 0 then
+            if room and (simulated & (1 << slot)) ~= 0 then
                 local actor = {
                     player = player,
                     id = id,

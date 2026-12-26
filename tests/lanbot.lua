@@ -531,6 +531,27 @@ test("exploration returns through visited branches and terminates", function()
     local goal, reason = plan:choose(obs, "explore", "balanced")
     assert(not goal and reason == "exploration_complete")
 end)
+test("run rejoins an unfinished fight after exhausting the free branch", function()
+    local plan, obs = planner.new(), snapshot()
+    obs.room, obs.clear = "0:86", false
+    plan:observe(obs)
+    local entrance = door(2, "0:86")
+    obs.room, obs.clear, obs.doors = "0:85", true, { entrance }
+    obs.leader = { owner = 2, room = "0:86" }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door == entrance)
+    assert(not plan:choose(obs, "explore", "balanced"))
+    assert(not plan:choose(obs, "hold", "balanced"))
+    entrance.cost = true
+    assert(not plan:choose(obs, "run", "balanced"))
+    entrance.cost, obs.leader = nil, nil
+    assert(not plan:choose(obs, "run", "balanced"))
+    obs.room, obs.doors = "0:86", {}
+    plan:observe(obs)
+    obs.room, obs.doors, obs.leader = "0:85", { entrance }, { owner = 2, room = "0:86" }
+    plan:observe(obs)
+    assert(not plan:choose(obs, "run", "balanced"), "Exhausted bots can cross forever")
+end)
 test("explore ignores known exit until next", function()
     local plan, obs = planner.new(), snapshot()
     obs.exit = { x = 200, y = 200 }
@@ -729,6 +750,43 @@ test("follow can retrace known doors but never pays or guesses a route", functio
     obs.world = "run:2"
     plan:observe(obs)
     assert(select(2, plan:choose(obs, "follow")) == "wait_for_route")
+end)
+test("followers retrace a recent free stop if the leader crosses two doors", function()
+    local obs, plan = snapshot(), planner.new()
+    obs.doors, obs.leader = { door(2, "0:2") }, { owner = 1, room = "0:2" }
+    plan:observe(obs)
+    obs.frame, obs.leader.room = 2, "0:3"
+    plan:observe(obs)
+    assert(plan:choose(obs, "follow").door.to == "0:2")
+    obs.doors[1].locked = true
+    assert(not plan:choose(obs, "follow"))
+    obs.doors[1].locked, obs.doors[1].skip = false, true
+    assert(not plan:choose(obs, "follow"))
+    obs.doors[1].skip, obs.frame = false, 1000
+    plan:observe(obs)
+    assert(not plan:choose(obs, "follow"))
+    obs.world = "run:next"
+    plan:observe(obs)
+    assert(not plan:choose(obs, "follow"))
+end)
+test("a clear exit may stop waiting only for separated bots", function()
+    local obs, plan = snapshot(), planner.new()
+    obs.exit, obs.partyReady, obs.waitingForBots = { x = 320, y = 160 }, false, true
+    for _, frame in ipairs({ 1, 2, 361, 362 }) do
+        obs.frame = frame
+        plan:observe(obs)
+        assert(obs.partyReady == (frame == 362))
+    end
+    obs.partyReady, obs.waitingForBots, obs.frame = false, false, 780
+    plan:observe(obs)
+    assert(not obs.partyReady)
+end)
+test("offline and actual control delay use the same bounded RTT", function()
+    assert(nav.controlDelay(0) == 1 / 30 and nav.controlDelay(-1) == nav.controlDelay(100))
+    assert(
+        nav.controlDelay(300) == nav.controlDelay(999)
+            and nav.controlDelay(300) > nav.controlDelay(250)
+    )
 end)
 test("hold stays; run waits for party; next bypass is one-shot", function()
     local bot, _, obs = fixture()
@@ -1240,6 +1298,7 @@ EntityType = {
     ENTITY_PROJECTILE = 9,
     ENTITY_FIREPLACE = 33,
     ENTITY_STONEHEAD = 42,
+    ENTITY_CONSTANT_STONE_SHOOTER = 202,
     ENTITY_GAPING_MAW = 235,
     ENTITY_BROKEN_GAPING_MAW = 236,
     ENTITY_STONEY = 302,
@@ -1905,6 +1964,39 @@ local function fakeEntity(kind, flags)
     end
     return e
 end
+test(
+    "bot batch shares geometry and live targets but not flight or personal danger rankings",
+    function()
+        local old, fly, previous = room.GetGridCollision, roster[2].CanFly, entities
+        local calls, conversions = 0, 0
+        room.GetGridCollision = function(_, index)
+            calls = calls + 1
+            return index == 22 and GridCollisionClass.COLLISION_PIT or 0
+        end
+        local npc = fakeEntity(20)
+        npc.ToNPC = function()
+            conversions = conversions + 1
+            return npc
+        end
+        entities = { npc }
+        for i = 1, 90 do
+            entities[i + 1] = fakeEntity(EntityType.ENTITY_PROJECTILE)
+            entities[i + 1].InitSeed = i
+        end
+        local batch = { rooms = {} }
+        roster[2].CanFly = false
+        local a = assert(observe.read(1, localInfo, batch))
+        roster[2].CanFly = true
+        local b = assert(observe.read(1, localInfo, batch))
+        assert(not a.map.walk[23] and b.map.walk[23])
+        assert(calls == room:GetGridSize() and conversions == 1)
+        assert(a.enemies[1] and b.enemies[1] and a.enemies[1] ~= b.enemies[1])
+        assert(#a.dangers == #b.dangers and #a.dangers > 0 and a.dangers[1] ~= b.dangers[1])
+        assert(observe.read(2, localInfo, { rooms = {} }))
+        assert(calls == 2 * room:GetGridSize() and conversions == 2)
+        room.GetGridCollision, roster[2].CanFly, entities = old, fly, previous
+    end
+)
 do
     local previous = positions["0"].index
     local rules = dofile(root .. "/src/bridge/compat/challenges/battle_royale_rules.lua")
@@ -2899,6 +2991,12 @@ test(
         keyCount, hurt = 1, true
         obs = assert(observe.read(3, localInfo))
         assert(#obs.pickups == 1 and obs.pickups[1].heal and obs.pickups[1].price == 3)
+        obs.clear = true
+        local plan = planner.new()
+        plan:observe(obs)
+        assert(not plan:choose(obs, "hold", "balanced"), "Stand-in planned a paid pickup")
+        obs.pickups[1].paid, obs.pickups[1].price = false, 0
+        assert(plan:choose(obs, "hold", "balanced").task == "pickup")
         hurt = false
         assert(#observe.read(4, localInfo).pickups == 0)
         greed = false
@@ -3390,6 +3488,44 @@ test("adapter avoids hostile creep and respects flight and friendly ownership", 
     assert(#observe.read(3, localInfo).dangers == 0)
     entities = {}
 end)
+test("clear-room travel retains the safe lane after a spike-room button is pressed", function()
+    local bot, source, obs = fixture()
+    obs.map.zones = {
+        { id = "spikes:1", x = 120, y = 200, radius = 19, spike = true },
+        { id = "spikes:2", x = 200, y = 200, radius = 19, spike = true },
+    }
+    obs.dangers = obs.map.zones
+    obs.doors = { door(3, "0:2", { x = 160, y = 360, dx = 0, dy = 1 }) }
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(
+        bot.task == "move_to_door" and (source.mask & 15) == 8,
+        "Would not enter the safe gap after clearing"
+    )
+    assert(not nav.line(obs.map, obs.actor, obs.dangers[1], obs.actor.radius))
+    assert(not nav.line(obs.map, obs.actor, obs.dangers[2], obs.actor.radius))
+end)
+test("the safe approach to a timed spike lets a replica clear its arrival door", function()
+    local bot, source, obs = fixture()
+    obs.actor.x, obs.actor.y = 310, 384.6
+    obs.doors = { door(3, "0:84", { x = 320, y = 440, dx = 0, dy = 1 }) }
+    obs.map.x, obs.map.y, obs.map.width, obs.map.height = 40, 120, 15, 9
+    obs.map.timed = true
+    obs.controlDelay, obs.age = nav.controlDelay(150), 0.06
+    local spike =
+        { id = "spikes:82", x = 320, y = 320, radius = 19, spike = true, timed = true, safeFor = 0 }
+    obs.map.zones, obs.dangers = { spike }, { spike }
+    for i = 1, 135 do
+        local point = nav.position(obs.map, i)
+        obs.map.walk[i] = point.x == 320 and point.y <= 400
+    end
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "leave_door" and source.mask & 4 ~= 0)
+    assert(not nav.line(obs.map, obs.actor, spike, obs.actor.radius))
+end)
 test("cleared retracted spikes pass; unknown and active spikes still block", function()
     local getGrid, isClear = room.GetGridEntity, room.IsClear
     local spike = { State = 1, Timeout = -1 }
@@ -3828,6 +3964,35 @@ test("fireplaces are avoided; only brown and red live flames can be shot clear",
     assert(#obs.breakables == 1 and #obs.map.zones == 3)
     entities = {}
 end)
+test("a stalled fireplace releases the route even when firing lanes keep changing", function()
+    local bot, _, obs = fixture()
+    local fire = {
+        id = "fire",
+        x = 210,
+        y = 160,
+        radius = 18,
+        clearable = true,
+        attackable = true,
+        health = 5,
+    }
+    obs.breakables, obs.map.zones, obs.dangers = { fire }, { fire }, { fire }
+    obs.doors = { door(2, "0:2"), door(3, "0:3", { x = 160, y = 360, dx = 0, dy = 1 }) }
+    bot.command("on")
+    bot.step(1)
+    local plan = bot.plan
+    local goal = { x = 320, y = 160 }
+    assert(plan:obstacle(obs, goal, true) == fire)
+    fire.health, obs.frame = 3, 200
+    assert(plan:obstacle(obs) == fire)
+    bot.step(300)
+    assert(bot.task == "clear_obstacle")
+    bot.step(450)
+    assert(not plan.breaking and bot.task == "move_to_door")
+    assert(not plan:obstacle(obs, goal, true) and not plan:obstacle(obs, goal))
+    assert(not nav.passable(obs.map, fire.x, fire.y, 10))
+    obs.frame = 1000
+    assert(plan:obstacle(obs, goal, true) == fire)
+end)
 test("a blocking fireplace is cleared with ordinary input without granting zone access", function()
     local bot, source, obs = fixture()
     obs.pickups = { { id = "heart", x = 320, y = 160, heal = true } }
@@ -3991,6 +4156,28 @@ test("invulnerable mechanisms do not distract from vulnerable targets", function
             assert(target.y == 300 and #view.dangers == 1)
             entities = { mechanism }
             assert(not combat.focus(observe.read(202, localInfo), memory))
+        end
+    end
+    localInfo.authority, room.IsClear, entities = 0, old, {}
+end)
+test("both seats route past a constant stone shooter before and after clearing", function()
+    local head = fakeEntity(EntityType.ENTITY_CONSTANT_STONE_SHOOTER)
+    head.Position, head.Size, head.CollisionDamage = Vector(200, 160), 20, 0
+    head.ToNPC = function()
+        return head
+    end
+    head.Variant, head.EntityCollisionClass = 10, 0
+    local old = room.IsClear
+    entities = { head }
+    for _, authority in ipairs({ 0, 1 }) do
+        localInfo.authority = authority
+        for _, clear in ipairs({ false, true }) do
+            room.IsClear = function()
+                return clear
+            end
+            local view = assert(observe.read(204, localInfo))
+            assert(not combat.target(view, "balanced"))
+            assert(not nav.passable(view.map, 200, 160, view.actor.radius))
         end
     end
     localInfo.authority, room.IsClear, entities = 0, old, {}
@@ -4782,6 +4969,51 @@ test("companion recovers after clearing but interrupts for an incoming shot", fu
     bot.step(3)
     assert(bot.task == "evade" and (source.mask & 15) ~= 0)
 end)
+test("only a host with no living humans can designate a living companion", function()
+    local info = { active = 1, ready = 1, authority = 1, bots = 6, players = 3, runId = "run" }
+    local living, modes = 7, {}
+    local service = dofile(root .. "/src/bridge/lanbot/takeover.lua")({
+        info = function()
+            return info
+        end,
+        living = function()
+            return living
+        end,
+        create = function(slot)
+            return {
+                runId = info.runId,
+                command = function(c)
+                    if c ~= "on" then
+                        modes[slot] = c
+                    end
+                end,
+                reset = function() end,
+                step = function() end,
+            }
+        end,
+    })
+    assert(not service.command("2p"):find("带队"))
+    living = 2
+    info.authority = 0
+    assert(not service.command("2p"):find("带队"))
+    info.authority, info.challenge = 1, 1
+    assert(not service.command("2p"):find("带队"))
+    info.challenge = 0
+    assert(not service.command("3p"):find("带队"))
+    assert(service.command("2P"):find("带队"))
+    service.step(1, 1, 3, 6)
+    assert(modes[1] == "mode run" and modes[2] == "mode follow")
+    living = 3
+    service.step(2, 1, 3, 6)
+    assert(modes[1] == "mode follow")
+    living = 2
+    service.step(3, 1, 3, 6)
+    assert(modes[1] == "mode follow")
+    service.command("2p")
+    service.command("off")
+    service.step(4, 1, 3, 6)
+    assert(modes[1] == "mode follow")
+end)
 test("takeover uses independent seats, releases on reconnect and respects disable", function()
     local active, created, modes = {}, 0, {}
     local info = { active = 1, authority = 1, runId = "one" }
@@ -4824,9 +5056,14 @@ test("takeover uses independent seats, releases on reconnect and respects disabl
     assert(not next(active) and service.step(6, 1, 2) == "")
     local keys, mask = service.step(7, 1, 3, 4)
     assert(mask == 4 and keys:byte(1) == 0 and keys:byte(2) == 4 and modes[2] == "mode follow")
+    local previous = created
     service.configure(true)
     keys, mask = service.step(8, 1, 3, 4)
     assert(mask == 6 and modes[1] == "mode hold" and modes[2] == "mode follow")
+    assert(created == previous + 1, "Toggling standby replaced a companion")
+    service.configure(false)
+    assert(not active[1] and active[2])
+    service.configure(true)
     info.challenge = 1
     keys, mask = service.step(9, 1, 3, 4)
     assert(mask == 4 and not active[1] and active[2])

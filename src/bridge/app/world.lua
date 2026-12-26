@@ -284,6 +284,7 @@ hits.present = performance.wrap("present.hits", hits.present)
 state.filterInput = doorPresentation.filterInput
 local motionPresentation = component("presentation/motion")(native, actorsPresentation, {
     doors = doorPresentation,
+    stoneHeadType = EntityType.ENTITY_STONEHEAD,
     walkCollision = modules["presentation/walk_collision"](
         Vector,
         GridCollisionClass,

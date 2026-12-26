@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -356,6 +357,8 @@ struct WorldState {
     std::vector<std::uint8_t>
         detail;              // Optional sender payload, excluded from the gameplay baseline.
     std::uint32_t fence = 0; // Receiver-local delivery generation.
+    // Local monotonic timestamp at publication or decode. Never sent on the wire.
+    std::chrono::steady_clock::time_point queuedAt{};
 };
 
 struct WorldDetail {

@@ -111,6 +111,17 @@ def test_lanbot_run_requires_a_single_authoritative_result_and_input_evidence():
     run = lanbot_run_result([result, host], [client])
     assert run["cleared"] and run["native_ending"] and run["simulation_s"] == 943.5
     assert run["cleared_rooms"] == 63 and run["rooms"] == 80
+    metrics = " max_stall_s=21.8 split_s=12.4 deaths=1 coin_drops=3"
+    measured = lanbot_run_result([result + metrics, host], [client])
+    assert measured["max_stall_s"] == 21.8 and measured["coin_drops"] == 3
+    for invalid in (
+        " deaths=0",
+        metrics.replace("12.4", "999"),
+        metrics.replace("21.8", "nan"),
+        metrics.replace("deaths=1", "deaths=-1"),
+    ):
+        with pytest.raises(ValueError):
+            lanbot_run_result([result + invalid, host], [client])
     assert run["host"]["move_inputs"] == 715 and run["client"]["shoot_inputs"] == 713
     for incomplete in (
         ([host], [client]),

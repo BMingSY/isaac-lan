@@ -130,7 +130,8 @@ local function actionScenario(host, report)
         elseif t == 965 then
             assert(level:GetStage() == LevelStage.STAGE2_1, "Stage command failed")
             assert(
-                _IsaacLan.api_info().worldEpoch > previousEpoch and game:GetNumPlayers() == 2,
+                _IsaacLan.api_info().worldEpoch > previousEpoch
+                    and game:GetNumPlayers() == (_IsaacLanGoodTripBot and 3 or 2),
                 "Floor did not commit"
             )
             assert(

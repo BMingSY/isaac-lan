@@ -75,6 +75,18 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
         -- A fast receding projectile must not crowd out an approaching one.
         -- Rank once, considering both a stopped player and continued motion.
         for i, danger in ipairs(dangers) do
+            -- Projectiles can be shared by observers. Keep ranking local.
+            if danger.shared then
+                danger = {
+                    id = danger.id,
+                    x = danger.x,
+                    y = danger.y,
+                    vx = danger.vx,
+                    vy = danger.vy,
+                    radius = danger.radius,
+                }
+                dangers[i] = danger
+            end
             danger.clearance = closestApproach(
                 obs.actor,
                 danger,
@@ -168,13 +180,17 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
         end
         return party
     end
-    function observe.read(frame, info)
+    function observe.read(frame, info, batch)
         if info.ready ~= 1 or not bridge.ready() then
             return nil, "view_not_ready"
         end
-        local actors, localPlayers, roomPlayers, remotePlayers = native.api_actors(), {}, {}, {}
+        local actors = batch and batch.actors or native.api_actors()
+        local localPlayers, roomPlayers, remotePlayers = {}, {}, {}
         local teammates, localActor = {}, nil
-        local locations = native.rooms_positions()
+        local locations = batch and batch.locations or native.rooms_positions()
+        if batch then
+            batch.actors, batch.locations = actors, locations
+        end
         local position = locations[tostring(info.slot)]
         if not position then
             return nil, "view_not_ready"
@@ -187,8 +203,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             end
         end
         local bots = info.bots or 0
-        local companion = not match and (bots & (1 << info.slot)) ~= 0
-        local partyReady = true
+        local lead = batch and batch.lead
+        local companion = not match and lead ~= info.slot and (bots & (1 << info.slot)) ~= 0
+        local partyReady, humansReady = true, true
         for _, actor in ipairs(actors) do
             local player = Isaac.GetPlayer(actor.index)
             if actor.owner == info.slot + 1 then
@@ -202,6 +219,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 local at = locations[tostring(actor.owner - 1)]
                 if not at or at.dimension ~= position.dimension then
                     partyReady = false
+                    if (bots & (1 << (actor.owner - 1))) == 0 then
+                        humansReady = false
+                    end
                 else
                     remotePlayers[#remotePlayers + 1] =
                         { player = player, index = at.index, owner = actor.owner }
@@ -315,7 +335,11 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 local roomId = roomKey(entry.index)
                 local bit = 1 << (entry.owner - 1)
                 local bot = (bots & bit) ~= 0
-                if not match and not bot and (not leader or entry.owner < leader.owner) then
+                if
+                    not match
+                    and (not bot or entry.owner - 1 == lead)
+                    and (not leader or entry.owner < leader.owner)
+                then
                     leader = { owner = entry.owner, room = roomId }
                     if roomId == currentRoom then
                         local pos = entry.player.Position
@@ -346,6 +370,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                     end
                 else
                     partyReady = false
+                    if not bot then
+                        humansReady = false
+                    end
                 end
             end
             local map = {
@@ -381,6 +408,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 breakables = {},
                 exits = {},
                 partyReady = match ~= nil or partyReady,
+                waitingForBots = not match and not partyReady and humansReady,
                 shotLine = function(from, to)
                     local origin, destination = Vector(from.x, from.y), Vector(to.x, to.y)
                     if to.attackable and not to.breakable and not to.clearable then
@@ -484,8 +512,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             if info.authority == 0 then
                 local status = networkStatus and networkStatus() or {}
                 local ping = status["ping" .. info.slot]
-                result.controlDelay = result.controlDelay
-                    + math.min(0.25, math.max(0, ping and ping >= 0 and ping / 1000 or 0.1))
+                result.controlDelay = nav.controlDelay(ping)
             end
             if contactWorld ~= result.world or contactRoom ~= result.room then
                 contactWorld, contactRoom, contactSpeeds = result.world, result.room, {}
@@ -522,17 +549,37 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 portal.contactBlocked = nav.distance(p, portal) <= portal.contactRadius
                 addExit(portal, true)
             end
+            local cached = batch and batch.rooms[currentRoom]
+            local terrainView = cached
+                or batch and { ground = {}, air = {}, occupied = {}, entities = {} }
             for index = 0, room:GetGridSize() - 1 do
-                local grid, collision = room:GetGridEntity(index), room:GetGridCollision(index)
-                -- Empty grid cells can sit outside the physical room (including
-                -- cutouts of L-shaped rooms). Collision alone is not a boundary.
-                map.walk[index + 1] = room:IsPositionInRoom(room:GetGridPosition(index), 0)
-                    and (
-                        collision == GridCollisionClass.COLLISION_NONE
-                        or collision == GridCollisionClass.COLLISION_WALL_EXCEPT_PLAYER
-                        or player.CanFly
+                local grid
+                if cached then
+                    map.walk[index + 1] = (player.CanFly and cached.air or cached.ground)[index]
+                    if cached.occupied[index] then
+                        grid = room:GetGridEntity(index)
+                    end
+                else
+                    grid = room:GetGridEntity(index)
+                    local collision = room:GetGridCollision(index)
+                    -- Collision alone misses the cutouts in L-shaped rooms.
+                    local inside = room:IsPositionInRoom(room:GetGridPosition(index), 0)
+                    local ground = inside
+                        and (
+                            collision == GridCollisionClass.COLLISION_NONE
+                            or collision == GridCollisionClass.COLLISION_WALL_EXCEPT_PLAYER
+                        )
+                    local air = ground
+                        or inside
                             and (collision == GridCollisionClass.COLLISION_PIT or collision == GridCollisionClass.COLLISION_OBJECT)
-                    )
+                    map.walk[index + 1] = ground or player.CanFly and air
+                    if terrainView then
+                        terrainView.ground[index], terrainView.air[index] = ground, air
+                        if grid then
+                            terrainView.occupied[index] = true
+                        end
+                    end
+                end
                 if grid then
                     local kind, pos = grid:GetType(), room:GetGridPosition(index)
                     if kind == GridEntityType.GRID_POOP and grid.State < 1000 then
@@ -636,11 +683,42 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                     }
                 end
             end
+            local function copyEnemy(enemy)
+                local value = {}
+                for key, field in pairs(enemy) do
+                    value[key] = field
+                end
+                return value
+            end
+            local function addEnemy(value)
+                local speed = math.sqrt(value.vx ^ 2 + value.vy ^ 2)
+                local peak = math.max(speed, contactSpeeds[value.id] or 0)
+                nextSpeeds[value.id] = peak
+                value.chaseSpeed = math.min(p.speed * 1.5, math.max(p.speed * 0.6, peak))
+                result.enemies[#result.enemies + 1] = value
+                -- Harmless bodies are not damage hazards. Their emitted
+                -- projectiles remain independent dangers below.
+                if value.contact then
+                    result.dangers[#result.dangers + 1] = value
+                end
+            end
             for index, e in ipairs(Isaac.GetRoomEntities()) do
                 if index > 1024 then
                     break
                 end
-                if e:Exists() and not e:IsDead() then
+                local known = cached and cached.entities[index]
+                if
+                    known
+                    and known.seed == e.InitSeed
+                    and known.kind == e.Type
+                    and known.variant == e.Variant
+                then
+                    if known.enemy then
+                        addEnemy(copyEnemy(known.enemy))
+                    else
+                        result.dangers[#result.dangers + 1] = known.shot
+                    end
+                elseif e:Exists() and not e:IsDead() then
                     local value = entity(e)
                     local npc, pickup, laser = e:ToNPC(), e:ToPickup(), e:ToLaser()
                     if npc and e.Type == EntityType.ENTITY_FIREPLACE then
@@ -648,6 +726,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         -- replica collision flags cannot distinguish its ash.
                         if e.HitPoints > 1 then
                             value.id = "fire:" .. value.id
+                            value.health = e.HitPoints
                             value.radius = math.max(18, value.radius)
                             value.clearable = e.Variant == 0 or e.Variant == 1
                             value.attackable = value.clearable
@@ -657,9 +736,15 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 result.breakables[#result.breakables + 1] = value
                             end
                         end
-                    elseif npc and e.Type == EntityType.ENTITY_STONEHEAD and result.clear then
-                        -- Dormant heads still block walking. Replicas can list
-                        -- them as active even after the room is cleared.
+                    elseif
+                        npc
+                        and (
+                            e.Type == EntityType.ENTITY_CONSTANT_STONE_SHOOTER
+                            or e.Type == EntityType.ENTITY_STONEHEAD and result.clear
+                        )
+                    then
+                        -- Replica invulnerability flags can be missing. Keep the
+                        -- solid body here and observe its projectiles separately.
                         map.zones[#map.zones + 1] = value
                         if (e.CollisionDamage or 0) > 0 and not friendly(e) then
                             value.contact, value.chaseSpeed = true, 0
@@ -689,19 +774,28 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         -- Replica collision classes are deliberately disabled;
                         -- the synchronized damage value still describes danger.
                         value.contact = (e.CollisionDamage or 1) > 0
-                        local speed = math.sqrt(value.vx ^ 2 + value.vy ^ 2)
-                        local peak = math.max(speed, contactSpeeds[value.id] or 0)
-                        nextSpeeds[value.id] = peak
-                        value.chaseSpeed = math.min(p.speed * 1.5, math.max(p.speed * 0.6, peak))
-                        result.enemies[#result.enemies + 1] = value
-                        -- Harmless bodies are not damage hazards. Their emitted
-                        -- projectiles remain independent dangers below.
-                        if value.contact then
-                            result.dangers[#result.dangers + 1] = value
+                        if terrainView then
+                            terrainView.entities[index] = {
+                                seed = e.InitSeed,
+                                kind = e.Type,
+                                variant = e.Variant,
+                                enemy = value,
+                            }
+                            value = copyEnemy(value)
                         end
+                        addEnemy(value)
                     elseif match and e.Type == EntityType.ENTITY_TEAR and match:threat(e) then
                         result.dangers[#result.dangers + 1] = value
                     elseif e.Type == EntityType.ENTITY_PROJECTILE and not friendly(e) then
+                        if terrainView then
+                            value.shared = true
+                            terrainView.entities[index] = {
+                                seed = e.InitSeed,
+                                kind = e.Type,
+                                variant = e.Variant,
+                                shot = value,
+                            }
+                        end
                         result.dangers[#result.dangers + 1] = value
                     elseif laser and not friendly(e) then
                         local endpoint = laser:GetEndPoint()
@@ -888,6 +982,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 end
             end
             contactSpeeds = nextSpeeds -- Bound history to enemies still in this view.
+            if batch then
+                batch.rooms[currentRoom] = terrainView
+            end
             trimDangers(result)
             table.sort(result.pickups, function(a, b)
                 return a.id < b.id

@@ -717,6 +717,22 @@ shoot(w, 1000)
 check(w.guest.dead, "soul-heart burst limit shrank with current health")
 
 w = new(root)
+for _, lockstep in ipairs({ 0, 1 }) do
+    for _, guestSource in ipairs({ false, true }) do
+        local party = new(root)
+        party.info.authority, party.info.lockstep, party.info.roomOptions =
+            1 - lockstep, lockstep, 0
+        local charge = party.entity(4, 0, 100)
+        charge.SpawnerEntity = guestSource and party.guest or party.host
+        local target = guestSource and party.host or party.guest
+        for _, absent in ipairs({ true, false }) do
+            party.info.connected, party.assisted = absent and 5 or 7, absent and 2 or 0
+            party:step()
+            party:damage(target, 2, 4, charge)
+            check(target.hearts == 6, "Stand-in lost teammate explosion protection")
+        end
+    end
+end
 local bomb = w.entity(4, 0, 100)
 bomb.SpawnerEntity = w.host
 w.info.roomOptions = 0

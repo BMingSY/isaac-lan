@@ -250,9 +250,20 @@ return function(fields, project, expand)
         if memo then
             share(memo, view.modStates)
         end
-        realtime.actors = {}
-        for index, actor in ipairs(view.actors) do
-            actors[index], realtime.actors[index] = splitActor(actor, memo, projections)
+        local frozen = memo and projections and memo[view.actors] ~= nil
+        local group = frozen and projections[view.actors]
+        if group then
+            actors, realtime.actors = group.stable, group.realtime
+        else
+            realtime.actors = {}
+            for index, actor in ipairs(view.actors) do
+                actors[index], realtime.actors[index] = splitActor(actor, memo, projections)
+            end
+            if frozen then
+                projections[view.actors] = { stable = actors, realtime = realtime.actors }
+                share(memo, actors)
+                share(memo, realtime.actors)
+            end
         end
         realtime.room = copy(view.room)
         for index, field in ipairs(roomFields) do

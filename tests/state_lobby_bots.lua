@@ -5,6 +5,9 @@ local frame, phase = _IsaacLanFrame, native.net_phases()
 local solo = config.soloMode ~= nil
 local hosting = config.host or solo
 local teamwork = config.route == "lobby-teamwork"
+local challenge = config.route == "lobby-challenge"
+local luckGame = 1002
+local checkedMinimum, directedAt
 local bots = config.route == "lobby-solo" and 0 or teamwork and 2 or 1
 local humans = solo and 1 or 2
 local renders, linked, chosen, started, done = 0, false, false, false, false
@@ -58,7 +61,9 @@ function _IsaacLanFrame()
         linked = true
         if hosting then
             _IsaacLanCommand("host", solo and (port .. " " .. config.soloMode) or port)
-            if bots > 0 then
+            if challenge then
+                _IsaacLanCommand("challenge", tostring(luckGame))
+            elseif bots > 0 then
                 _IsaacLanCommand("bots", { 0, 0 })
                 if not teamwork then
                     _IsaacLanCommand("bots", { 0 })
@@ -109,6 +114,14 @@ function _IsaacLanFrame()
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
+    if challenge and not checkedMinimum and status.phase == phase.lobby and status.ready0 == 1 then
+        assert(status.challenge == luckGame and status.players == 1 and status.eligible0)
+        assert(not native.net_start("HGQRLGKP", 0, 0), "Single-seat challenge started")
+        checkedMinimum = true
+        _IsaacLanCommand("bots", { 0 })
+        _IsaacLanCommand("choose", "0:1")
+        return status
+    end
     if
         hosting
         and not started
@@ -146,7 +159,10 @@ function _IsaacLanFrame()
         if
             status.verified > (hosting and 185 or 120) and (not hosting or bots == 0 or followed)
         then
-            if not resuming then
+            if challenge then
+                assert(checkedMinimum and info.challenge == luckGame and info.bots == 2)
+                done = true
+            elseif not resuming then
                 savedMode = status.lockstep and "lockstep" or "state"
                 savedOptions = status.roomOptions
                 assert(not solo or savedMode == config.soloMode)
@@ -154,7 +170,27 @@ function _IsaacLanFrame()
                 if hosting then
                     assert(native.net_command(native.net_commands().saveExit))
                 end
+            elseif config.route == "lobby-companion" and not directedAt then
+                local index = native.rooms_heads()["0"]
+                assert(native.actor_ghost(index, 1) and actor(0):IsCoopGhost())
+                assert(_IsaacLanChatSubmit("/lanbot lead 2p"))
+                local accepted = false
+                for _, line in ipairs(_IsaacLanChatMessages()) do
+                    accepted = accepted or line.text == "2P LANBot 带队"
+                end
+                assert(accepted, "Host could not appoint a surviving companion")
+                directedAt = status.verified
+                return status
+            elseif directedAt and status.verified - directedAt < 15 then
+                return status
             else
+                if directedAt then
+                    assert(
+                        native.actor_ghost(native.rooms_heads()["0"], 0)
+                            and not actor(0):IsCoopGhost()
+                    )
+                    Isaac.DebugString("LAN_NETWORK SIDE lobby-companion leader_released=true")
+                end
                 done = true
             end
             Isaac.DebugString(

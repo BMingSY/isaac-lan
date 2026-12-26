@@ -16,6 +16,10 @@ def test_delivery_analysis_pairs_original_ticks_and_rejects_missing_evidence():
     client = "WEAK_NET APPLY tick=60 ms=1050\nWEAK_NET APPLY tick=63 ms=1150\n"
     result = analyze_delivery(host, client, minimum_samples=2)
     assert result["arrival_age_ms"]["mean"] == 50
+    assert (
+        analyze_delivery(host, client.replace("1150", "1300"), minimum_samples=2)["gaps_over_250ms"]
+        == 0
+    )
     assert result["view_age_ms"]["p95"] == 145
     with pytest.raises(ValueError, match="Incomplete"):
         analyze_delivery(host, client)
@@ -79,6 +83,7 @@ def test_mixed_delivery_separates_injected_stalls_from_other_gaps():
     # near the end cannot yield a recovery sample, but still blocks a gap.
     report = mixed_delivery(host, guest, [7.5, 8.5], (0.001, 7, 1000), stall_ms=250)
     assert report["update_gap_ms"]["max"] == 410
+    assert report["gaps_over_250ms"] == 2 and report["outside_stall_over_250ms"] == 1
     assert report["outside_stall_gap_ms"]["samples"] == 3
     assert report["outside_stall_gap_ms"]["max"] == 300
     assert report["longest_outside_stall"] == {"from_tick": 65, "to_tick": 66}

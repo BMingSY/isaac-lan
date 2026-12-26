@@ -22,6 +22,10 @@ struct LaunchState {
 struct SessionView {
     bool gated = false, pendingHalf = false;
     bool playingEnding = false, playingCinematic = false, cinematicReady = false;
+    unsigned simulatedPeers = 0;
+    unsigned recipients(unsigned actors, unsigned ready) const {
+        return simulatedPeers & actors & ready;
+    }
     std::uint32_t floorEpoch = 0;
     std::uint32_t simulationSeed = 0;
     bool firstFloor = false;
@@ -31,12 +35,14 @@ struct SessionView {
     std::string lockstepInventory;
     void stop() {
         gated = pendingHalf = playingEnding = playingCinematic = cinematicReady = false;
+        simulatedPeers = 0;
         pendingChallengeFinish.reset();
         lockstepInventory.clear();
         firstFloor = false;
         autosaveFloor.reset();
     }
     void clearSnapshots() {
+        simulatedPeers = 0;
         authoritative.reset();
         replicaPending.reset();
         floorEpoch = simulationSeed = 0;

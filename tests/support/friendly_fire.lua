@@ -196,6 +196,9 @@ return function(root)
                 { index = 3, owner = 3 },
             }
         end,
+        rooms_connected = function()
+            return world.info.connected | (world.assisted or 0)
+        end,
         rooms_positions = function()
             return {
                 ["0"] = position(world.host),

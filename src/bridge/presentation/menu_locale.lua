@@ -128,6 +128,7 @@ local english = {
     ["贪婪"] = "Greed",
     ["贪婪加强"] = "Greedier",
     ["种子：随机"] = "Seed: Random",
+    ["至少需要 %d 名玩家"] = "Requires at least %d players",
     ["需要 %d 名玩家"] = "Requires %d players",
     ["开始游戏"] = "Start Game",
     ["继续上次联机"] = "Continue Saved Run",
