@@ -134,7 +134,11 @@ return function(fields)
                 remember()
                 return rows
             end
-            if #rows < denseRoom and not next(prior) then
+            -- Even a small room can burst into dozens of particles. Keep
+            -- isolated effects on a quiet screen, and never drop links or a
+            -- particle already admitted for this recipient.
+            local pressured = detailBudget == 0 and #rows >= minimumBlood
+            if #rows < denseRoom and not pressured and not next(prior) then
                 return complete()
             end
             local pinned
@@ -197,12 +201,10 @@ return function(fields)
                 end
             end
             local budget = #rows
-            if #rows >= denseRoom then
-                if detailBudget == 0 then
-                    budget = 0
-                elseif count >= minimumBlood then
-                    budget = (detailBudget or 0) >= fullBloodBytes and normalBudget or lowBudget
-                end
+            if pressured and (#rows >= denseRoom or count >= minimumBlood) then
+                budget = 0
+            elseif #rows >= denseRoom and count >= minimumBlood then
+                budget = (detailBudget or 0) >= fullBloodBytes and normalBudget or lowBudget
             end
             local cursor = 1
             local function keepDependencies()

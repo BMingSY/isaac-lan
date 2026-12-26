@@ -18,6 +18,7 @@ using namespace datagram;
 constexpr std::size_t maxDatagramMessage = maxWorldSize + 128;
 constexpr auto closeGrace = std::chrono::seconds(2);
 constexpr auto compatibilityTimeout = std::chrono::seconds(5);
+constexpr enet_uint32 pingIntervalMs = 250;
 struct PacketAccount {
     std::shared_ptr<ConnectionPipe> pipe;
     std::size_t bytes;
@@ -32,6 +33,17 @@ void ENET_CALLBACK releasePacket(ENetPacket* packet) {
     delete account;
 }
 } // namespace
+
+// ENet measures a timed-out command from its own last attempt, even
+// when newer ACKs prove the round trip still works. Allow one more
+// exponential retry on a live path without extending the hard deadline.
+void refreshPeerTimeout(ENetPeer& peer) {
+    constexpr enet_uint32 freshAckMs = 4 * pingIntervalMs;
+    const bool active = peer.lastReceiveTime && enet_time_get() - peer.lastReceiveTime < freshAckMs;
+    const enet_uint32 minimum = active ? 2 * ENET_PEER_TIMEOUT_MINIMUM : ENET_PEER_TIMEOUT_MINIMUM;
+    if (peer.timeoutMinimum != minimum)
+        enet_peer_timeout(&peer, ENET_PEER_TIMEOUT_LIMIT, minimum, ENET_PEER_TIMEOUT_MAXIMUM);
+}
 
 class DatagramHost {
   public:
@@ -153,11 +165,10 @@ struct DatagramConnection {
     Clock::time_point recoveryAt{};
     DatagramConnection(ENetPeer* value, std::shared_ptr<ConnectionPipe> connection, bool host)
         : peer(value), pipe(std::move(connection)), authority(host) {
-        // Keep ENet's default retry budget for reliable checkpoints on slow
-        // links. Session input/loading deadlines still own game liveness.
+        // Keep ENet's normal handshake and silent-peer deadlines.
         enet_peer_timeout(peer, ENET_PEER_TIMEOUT_LIMIT, ENET_PEER_TIMEOUT_MINIMUM,
                           ENET_PEER_TIMEOUT_MAXIMUM);
-        enet_peer_ping_interval(peer, 250);
+        enet_peer_ping_interval(peer, pingIntervalMs);
     }
     ~DatagramConnection() {
         // Releasing packets also releases their queue accounting.
@@ -448,6 +459,7 @@ struct DatagramConnection {
             }
             return true;
         }
+        refreshPeerTimeout(*peer);
         synchronizeSender();
         std::optional<std::vector<std::uint8_t>> input;
         bool receiptChanged = false;
@@ -482,7 +494,7 @@ struct DatagramConnection {
         }
         if (input)
             message(std::move(*input), codec);
-        constexpr auto qualityInterval = std::chrono::milliseconds(500);
+        constexpr auto qualityInterval = WorldRedundancy::feedbackInterval;
         if (!authority && !closingAt && (shards.quality.completed || shards.quality.discarded) &&
             Clock::now() - qualityAt >= qualityInterval) {
             Writer quality(Message::world);
@@ -589,6 +601,9 @@ struct DatagramConnection {
         }
         const auto queued = pipe->queued.load();
         const auto dependencyQueued = dependencyComplete->load() ? 0 : dependencyBytes;
+        // Only a newly admitted view may advance a bounded group of
+        // packets. Unsent tails and large views keep per-packet pacing.
+        std::size_t initialBurst = 0;
         if (!closingAt && bulk.empty() && outgoingShards.empty() &&
             queued - std::min(queued, dependencyQueued) < bulkChunkSize &&
             // Without an application receipt every view is a full copy.
@@ -618,7 +633,11 @@ struct DatagramConnection {
                 const auto fragmentLimit =
                     peer->mtu - sizeof(ENetProtocolHeader) - sizeof(ENetProtocolSendFragment) -
                     (peer->host->checksum ? sizeof(enet_uint32) : 0) - envelopeHeader;
-                const auto parity = redundancy.parity(Clock::now());
+                const auto parity =
+                    !recovery && state->bytes.size() > fragmentLimit
+                        ? redundancy.selectParity(state->bytes.size(), world.bytesPerSecond(),
+                                                  Clock::now())
+                        : WorldShards::redundancy(state->bytes.size());
                 const auto shardCount = WorldShards::packetCount(state->bytes.size(), parity);
                 if (!recovery && state->bytes.size() > fragmentLimit &&
                     shardCount <= ENET_PEER_UNSEQUENCED_WINDOW_SIZE) {
@@ -634,6 +653,7 @@ struct DatagramConnection {
                             peer->outgoingUnsequencedGroup + remaining - 1);
                     outgoingTick = world.trace.tick;
                     outgoingKind = Envelope::shard;
+                    initialBurst = WorldShards::initialBurst(state->bytes.size());
                     std::size_t emitted = 0, wire = 0;
                     WorldShards::send(
                         world.trace.tick, state->bytes,
@@ -679,10 +699,12 @@ struct DatagramConnection {
                                 part < WorldPacing::maximumBurstDatagrams;
              ++part) {
             auto& shard = outgoingShards.front();
-            if (!world.permitDatagram(datagramCost(shard.size())))
+            const bool repair = outgoingKind == Envelope::shard && WorldShards::isParity(shard);
+            const auto cost = datagramCost(shard.size());
+            if (!world.permitDatagram(cost, part < initialBurst))
                 break;
             send(shard, worldChannel, outgoingKind);
-            world.transmitted(outgoingTick);
+            world.transmitted(outgoingTick, Clock::now(), repair ? cost : 0);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
             outgoingShards.pop_front();

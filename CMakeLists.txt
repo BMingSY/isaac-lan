@@ -743,10 +743,12 @@ if(BUILD_TESTING)
         bulk-worker
         reliable-receive
         receive-isolation
+        datagram-retry
         world-deltas
         world-detail
         world-recovery-window
         world-loss-probe
+        world-small-emission
         sampled-compression
         capture-demand
         delivery-backpressure

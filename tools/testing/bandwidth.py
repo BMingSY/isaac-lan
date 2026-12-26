@@ -5,7 +5,7 @@ import re
 from statistics import median
 
 from datagram_relay import DATAGRAM_HEADER, IPV4_UDP_HEADERS
-from testing.delivery import distribution
+from testing.delivery import bandwidth_readings, distribution
 
 TICKS_PER_SECOND = 30
 PROJECTILES = 96
@@ -83,6 +83,25 @@ def traffic(path, boundaries):
             }
         )
     return result
+
+
+def arrival_ages(host_log, guest_log, stages):
+    """Measure the age of each verified tick, including the start of a load spike."""
+    host = dict(bandwidth_readings(host_log))
+    guest = bandwidth_readings(guest_log)
+    start = 0
+    for stage in stages:
+        end = stage["finish"]
+        ages = []
+        unmatched = 0
+        for tick, at in guest:
+            if start <= tick < end:
+                if tick not in host or host[tick] > at:
+                    unmatched += 1
+                else:
+                    ages.append(at - host[tick])
+        yield {"arrival_age_ms": distribution(ages), "unmatched_ticks": unmatched}
+        start = end
 
 
 def observations(text, stages, *, split=False):

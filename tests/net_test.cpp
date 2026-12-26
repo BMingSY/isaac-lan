@@ -9,6 +9,7 @@
 #include "net/compression.h"
 #include "net/peer.h"
 #include "net/wire_codec.h"
+#include "net/world_shards.h"
 #include "test_support.h"
 #include "support/combat_records.h"
 #include "support/account_datagrams.h"
@@ -2788,6 +2789,49 @@ struct WirePeer {
         sendPacket(envelope.bytes);
     }
 };
+void datagramRetry() {
+    // Reproduce a ping whose exponential retry lands on successive outages.
+    // Age just this sent command; ENet still decides whether to retry or close.
+    const auto survives = [](enet_uint32 ackAge, enet_uint32 retryMs, unsigned attempts) {
+        WirePeer receiver(true), sender;
+        sender.connect(receiver.endpoint->address.port);
+        until([&] {
+            sender.poll();
+            receiver.poll();
+            return receiver.peer && receiver.peer->state == ENET_PEER_STATE_CONNECTED &&
+                   sender.peer->state == ENET_PEER_STATE_CONNECTED;
+        });
+        auto& peer = *sender.peer;
+        enet_peer_ping(&peer);
+        enet_host_flush(sender.endpoint);
+        require(!enet_list_empty(&peer.sentReliableCommands), "No pending ping");
+        auto& ping =
+            *reinterpret_cast<ENetOutgoingCommand*>(enet_list_front(&peer.sentReliableCommands));
+        require((ping.command.header.command & ENET_PROTOCOL_COMMAND_MASK) ==
+                    ENET_PROTOCOL_COMMAND_PING,
+                "Unexpected reliable traffic before ping");
+        const auto now = enet_time_get();
+        ping.sendAttempts = attempts;
+        ping.roundTripTimeout = retryMs;
+        ping.sentTime = now - retryMs - 1;
+        peer.nextTimeout = now - 1;
+        peer.lastReceiveTime = now;
+        refreshPeerTimeout(peer);
+        peer.lastReceiveTime = now - ackAge;
+        peer.earliestTimeout = 0;
+        refreshPeerTimeout(peer);
+        sender.poll();
+        if (peer.state != ENET_PEER_STATE_CONNECTED)
+            return false;
+        require(ping.sendAttempts == attempts + 1, "The pending ping was never retried");
+        return true;
+    };
+    constexpr enet_uint32 fresh = 250, silent = 6000, lostPing = 8000;
+    constexpr unsigned retries = 7;
+    require(!survives(silent, lostPing, retries), "A silent link gained an extra retry");
+    require(!survives(fresh, 2 * lostPing, retries + 1), "Fresh ACKs masked a stuck transfer");
+    require(survives(fresh, lostPing, retries), "One lost ping closed a live connection");
+}
 void simultaneousJoins() {
     NetworkIo io;
     const BuildIdentity build{testVersion, "simultaneous-joins"};
@@ -4430,6 +4474,47 @@ void reliableReceive() {
         rejects([&] { receiver.floor(changed); }, "Mixed rewind metadata accepted");
     }
 }
+void smallEmission() {
+    using namespace std::chrono_literals;
+    // Only one MTU remains when the next view starts. Lose one data
+    // shard in the two-shard case and require immediate recovery.
+    constexpr auto pair = 2 * WorldShards::shardSize;
+    constexpr auto largest = WorldShards::smallViewShards * WorldShards::shardSize;
+    for (const std::size_t size : {pair, largest, largest + 1}) {
+        WorldTransfer sender;
+        const auto now = WorldTransfer::Clock::now();
+        require(sender.permitDatagram(datagram::mtu, false, now), "Failed to spend initial credit");
+        std::vector<std::uint8_t> data(size, 42);
+        WorldShards receiver;
+        std::optional<std::vector<std::uint8_t>> restored;
+        const auto burst = WorldShards::initialBurst(size);
+        std::size_t sent = 0;
+        bool waiting = false;
+        WorldShards::send(
+            1, data,
+            [&](auto packet) {
+                if (waiting)
+                    return;
+                if (!sender.permitDatagram(datagram::mtu, sent < burst, now)) {
+                    waiting = true;
+                    return;
+                }
+                ++sent;
+                if (size != pair || sent != 1)
+                    restored = receiver.receive(packet);
+            },
+            WorldShards::parityShards);
+        require(waiting, "The second repair bypassed the data charge");
+        if (size <= largest) {
+            require(sent == 3 && !sender.canCapture(0, false, now), "Unbounded small-view burst");
+            require(restored && *restored == data, "Small data shards waited for another tick");
+        } else
+            require(sent == 1 && !restored, "Large views escaped the per-packet budget");
+        require(sender.canCapture(0, false, now + 20ms), "Repaid data still blocked capture");
+        sender.resetSender();
+        require(sender.canCapture(0, false, now), "A generation fence retained data debt");
+    }
+}
 void worldLossProbe() {
     using namespace std::chrono_literals;
     StateCompression codec;
@@ -4460,14 +4545,23 @@ void worldLossProbe() {
     // Both data shards were lost. The parity shard alone cannot yield a receipt.
     const auto sent = start + 2s;
     offer(719, sent - 20ms, 2903);
-    sender.transmitted(719, sent);
+    sender.transmitted(719, sent, 970);
     require(!sender.acknowledge(1, 715) && !sender.canCapture(70, false, sent + 140ms),
             "Repeated receipt or early shard allowed a premature probe");
     require(!sender.canCapture(210, false, sent + 165ms), "Probe ignored the path latency");
     require(sender.canCapture(70, false, sent + 165ms), "Single lost view stalled the path");
+    auto delayed = sender;
+    delayed.observeLatency(680);
+    require(!delayed.canCapture(70, false, sent + 175ms), "Silence bypassed measured latency");
+    delayed.observeInput(sent + 180ms);
+    require(!delayed.canCapture(210, false, sent + 180ms),
+            "Fresh input bypassed the measured minimum latency");
+    require(delayed.canCapture(70, false, sent + 180ms),
+            "Stale smoothed RTT blocked recovery on a live path");
     offer(725, sent + 165ms, 960);
     require(sender.inFlightStates() == 2 && sender.acknowledgedRevision() == 715,
             "Probe displaced the old receipt or the application baseline");
+    sender.transmitted(725, sent + 204ms, 310);
     require(!sender.canCapture(70, false, sent + 267ms), "Another probe bypassed the path budget");
     require(sender.queueMs == 12 && sender.delivered(725, 33460, 2200, sent + 270ms) == 105 &&
                 !sender.delivered(725, 33460, 2200, sent + 271ms),
@@ -4588,6 +4682,36 @@ void worldDetail() {
     capture(3, WorldTransfer::maxInFlightBytes);
     sender.delivered(3, 32100 + WorldTransfer::maxInFlightBytes, 1400);
     require(!sender.canCapture(0), "Network receipts bypassed the application cache limit");
+    sender.resetSender();
+    capture(10, 8080);
+    require(sender.acknowledge(1, 10), "Missing busy room baseline");
+    sender.delivered(10, 8080, 0);
+    capture(11, 100);
+    sender.delivered(11, 8180, 200);
+    const auto spare = sender.optionalBudget();
+    require(spare && (spare + 8080) * 30 <= sender.bytesPerSecond(),
+            "A small delta let drawing detail consume the next core view's budget");
+    require(sender.acknowledge(1, 11) && sender.optionalBudget() > spare,
+            "A retired large view still held the optional budget");
+    capture(12, 34000);
+    sender.delivered(12, 42180, 400); // Decoded, still awaiting the gameplay receipt.
+    capture(13, 100);
+    require(!sender.optionalBudget(), "A pending large view lost priority to detail");
+
+    sender.resetSender();
+    capture(20, 100);
+    const auto sent = WorldTransfer::Clock::now();
+    sender.transmitted(20, sent);
+    sender.delivered(20, 100, 1000, sent);
+    require(sender.acknowledge(1, 20), "Missing baseline for parity tail");
+    capture(21, 7100);
+    require(!sender.canCapture(0), "An unfinished data group opened the next view");
+    sender.transmitted(21, WorldTransfer::Clock::now(), 900);
+    require(sender.canCapture(0), "A trailing repair stalled an otherwise ready view");
+    capture(22, 7100);
+    sender.transmitted(22, WorldTransfer::Clock::now(), 900);
+    require(!sender.canCapture(0) && sender.inFlightBytes() == 14200,
+            "Overlapping a repair released another view or uncharged the path");
 
     Group group(2);
     group.ready();
@@ -4997,6 +5121,7 @@ int main(int argc, char** argv) {
          {"world-detail", worldDetail},
          {"world-recovery-window", worldRecoveryWindow},
          {"world-loss-probe", worldLossProbe},
+         {"world-small-emission", smallEmission},
          {"sampled-compression", sampledCompression},
          {"capture-demand", captureDemand},
          {"wire-compression", wireCompression},
@@ -5005,6 +5130,7 @@ int main(int argc, char** argv) {
          {"bulk-worker", bulkWorker},
          {"reliable-receive", reliableReceive},
          {"receive-isolation", receiveIsolation},
+         {"datagram-retry", datagramRetry},
          {"delivery-backpressure", deliveryBackpressure},
          {"delta-floor-boundary", deltaFloorBoundary},
          {"compression-limits", compressionLimits},

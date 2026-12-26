@@ -12,6 +12,7 @@ namespace isaac::lan {
 class WorldPacing {
   public:
     using Clock = std::chrono::steady_clock;
+    static constexpr double publicationsPerSecond = 30;
     static constexpr double initialRate = 256 * 1024, minimumRate = 16 * 1024,
                             maximumRate = 8 * 1024 * 1024;
     static constexpr auto adjustmentInterval = std::chrono::milliseconds(200);
@@ -32,10 +33,17 @@ class WorldPacing {
         int minimumRtt;
     };
     std::optional<DeliveryWindow> deliveryWindow;
+    static constexpr auto recoveryInterval = 2 * PathLatency::lifetime;
+    std::optional<Clock::time_point> lastReceipt, interruptedAt;
+    double observedRate = 0;
+    bool queueObserved = false, limitedSpike = false;
     int baseRtt = -1;
     std::size_t detailAllowance = 0;
     std::optional<Clock::time_point> delayedSince;
     unsigned delayedReceipts = 0;
+    bool recovering(Clock::time_point now) const {
+        return interruptedAt && now - *interruptedAt < recoveryInterval;
+    }
     double burst() const {
         // One service interval of credit, with room for two small datagrams.
         // Idle time never earns a whole stale frame's worth of burst traffic.
@@ -43,12 +51,14 @@ class WorldPacing {
                           double(minimumBurstDatagrams * datagram::mtu),
                           double(maximumBurstDatagrams * datagram::mtu));
     }
+    double available(Clock::time_point now) const {
+        if (!updated)
+            return credit;
+        const auto elapsed = std::chrono::duration<double>(now - *updated).count();
+        return std::min(burst(), credit + std::max(0.0, elapsed) * rate);
+    }
     void advance(Clock::time_point now) {
-        if (updated)
-            credit = std::min(
-                burst(),
-                credit +
-                    std::max(0.0, std::chrono::duration<double>(now - *updated).count()) * rate);
+        credit = available(now);
         updated = now;
     }
     bool adjustable(Clock::time_point now) const {
@@ -62,16 +72,46 @@ class WorldPacing {
     std::size_t optionalBudget() const {
         return detailAllowance;
     }
+    // Quiet traffic can leave the initial rate untested. On a recently
+    // interrupted path, probe a sudden jump in demand from the throughput
+    // already observed, rather than filling the queue at the initial rate.
+    void startView(std::size_t bytes, Clock::time_point now) {
+        constexpr double demandJump = 2;
+        if (!recovering(now) || limitedSpike || !observedRate ||
+            bytes * publicationsPerSecond < observedRate * demandJump)
+            return;
+        limitedSpike = true;
+        // An idle room can underestimate capacity. Leave room for one
+        // datagram per publication unless congestion already set a lower rate.
+        constexpr double probeFloor = datagram::mtu * publicationsPerSecond;
+        rate = std::min(rate, std::max(probeFloor, observedRate * increaseFactor));
+        credit = std::min(credit, burst());
+        detailAllowance = 0;
+    }
     void delivery(std::uint64_t bytes, std::uint64_t milliseconds, int rtt, Clock::time_point now) {
         constexpr std::uint64_t windowMs = 150;
-        constexpr double utilization = 0.72, probeGain = 1.12, drainGain = 0.95;
+        constexpr auto interruption = std::chrono::milliseconds(250);
+        constexpr double utilization = 0.72, probeGain = 1.08, drainGain = 0.95;
+        constexpr double severeDecrease = 0.5;
         constexpr double detailSeconds = 0.008;
         if (deliveryWindow &&
             (bytes < deliveryWindow->bytes || milliseconds < deliveryWindow->milliseconds))
             return;
         baseRtt = deliveryPath.observe(rtt, now);
-        if (!deliveryWindow) {
+        // A blackout is not a sample of how fast a busy link drains. Re-anchor
+        // once, then measure even slow receipts if the queue stays backed up.
+        const bool interrupted = lastReceipt && now - *lastReceipt >= interruption;
+        if (lastReceipt && now - *lastReceipt >= PathLatency::lifetime)
+            observedRate = 0;
+        lastReceipt = now;
+        if (interrupted) {
+            interruptedAt = now;
+            limitedSpike = false;
+        }
+        if (!deliveryWindow || (interrupted && !queueObserved)) {
             deliveryWindow = DeliveryWindow{bytes, milliseconds, rtt};
+            detailAllowance = 0;
+            queueObserved = interrupted;
             return;
         }
         auto& window = *deliveryWindow;
@@ -86,12 +126,32 @@ class WorldPacing {
         // A few tiny updates on a newly delayed route are application-limited.
         // They cannot measure the capacity available to the next busy room.
         const bool substantial = bytes - window.bytes >= 2 * datagram::mtu;
-        if (queued && substantial)
-            rate =
-                std::clamp(std::min(rate, std::max(rate * decreaseFactor, delivered * drainGain)),
-                           minimumRate, maximumRate);
-        else if (saturated)
-            rate = std::clamp(std::max(rate, delivered) * probeGain, minimumRate, maximumRate);
+        if (substantial && !interrupted) {
+            constexpr double weight = 0.25;
+            observedRate =
+                observedRate ? observedRate + weight * (delivered - observedRate) : delivered;
+        }
+        // A window can contain just two RTT samples on a paced, fragmented
+        // path. Confirm a small rise before cutting the rate; drain a large
+        // queue immediately and never increase the rate while it is growing.
+        const bool severe = window.minimumRtt > baseRtt + congestionConfirmation.count();
+        if (queued && substantial && (queueObserved || severe)) {
+            const auto backoff = severe ? severeDecrease : decreaseFactor;
+            rate = std::clamp(std::min(rate, std::max(rate * backoff, delivered * drainGain)),
+                              minimumRate, maximumRate);
+        } else if (!queued && saturated) {
+            // Quickly regain measured throughput. Beyond it, grow linearly
+            // during recovery so bunched receipts cannot compound the rate.
+            constexpr double recoverySlope = 2 * datagram::mtu; // bytes/s per busy second
+            constexpr auto maxProbeWindowMs = 2 * windowMs;
+            const auto probe = rate * (probeGain - 1);
+            const auto seconds = std::min(elapsed, maxProbeWindowMs) / 1000.0;
+            const auto increase = recovering(now) && rate >= observedRate
+                                      ? std::min(probe, recoverySlope * seconds)
+                                      : probe;
+            rate = std::min(rate + increase, maximumRate);
+        }
+        queueObserved = queued && substantial;
         // Empty rooms cannot demonstrate link capacity. Probe optional drawing data
         // only in clear windows and leave room for the next gameplay publication.
         detailAllowance =
@@ -102,10 +162,22 @@ class WorldPacing {
         adjusted = now;
         window = {bytes, milliseconds, rtt};
     }
+    std::chrono::milliseconds probeRtt(std::chrono::milliseconds estimate, int minimum,
+                                       Clock::time_point now) const {
+        if (!lastReceipt || now - *lastReceipt >= PathLatency::lifetime || baseRtt < 0)
+            return estimate;
+        using Ms = std::chrono::milliseconds;
+        return std::min(estimate, std::max(Ms(minimum), Ms(baseRtt) * 2));
+    }
     std::size_t flightBudget(int fallbackRtt) const {
         const auto latency = baseRtt >= 0 ? baseRtt : fallbackRtt;
         const auto interval = (std::max(latency, 0) + queueAllowanceMs) / 1000.0;
         return std::max<std::size_t>(2 * datagram::mtu, static_cast<std::size_t>(rate * interval));
+    }
+    bool canCapture(Clock::time_point now) const {
+        // Sample as the next send slot opens. A snapshot waiting on the
+        // previous view's debt is already old when its first shard leaves.
+        return available(now + serviceInterval) >= datagram::mtu;
     }
     bool ready(std::size_t bytes, Clock::time_point now) {
         advance(now);
@@ -118,8 +190,7 @@ class WorldPacing {
         return true;
     }
     void reserve(std::size_t bytes, Clock::time_point now) {
-        // Reliable bootstrap/recovery must be deliverable even without a state
-        // ACK, but its bytes also occupy the path before realtime can resume.
+        // Charge committed bytes in full before ordinary sends can resume.
         advance(now);
         credit -= bytes;
     }

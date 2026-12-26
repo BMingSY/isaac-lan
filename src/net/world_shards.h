@@ -3,8 +3,8 @@
 #include <map>
 
 namespace isaac::lan {
-// Independent MTU-sized shards. Small views use one parity shard; larger views
-// recover two erasures per eight-data group without retransmitting old state.
+// Independent MTU-sized shards. A second repair packet can protect the
+// same group against two erasures without retransmitting an old view.
 class WorldShards {
   public:
     static constexpr std::size_t shardSize = 1024, dataShards = 8, parityShards = 2;
@@ -66,12 +66,22 @@ class WorldShards {
     std::optional<std::uint32_t> completed;
 
   public:
-    static std::size_t redundancy(std::size_t bytes, std::size_t limit = parityShards) {
-        return bytes <= smallViewShards * shardSize
-                   ? 1
-                   : std::clamp(limit, std::size_t(1), parityShards);
+    static bool smallView(std::size_t bytes) {
+        return bytes <= smallViewShards * shardSize;
     }
-    static std::size_t packetCount(std::size_t bytes, std::size_t limit = parityShards) {
+    // The first three packets carry all data of a small view. For two
+    // data shards this also covers a single loss without a later send.
+    static std::size_t initialBurst(std::size_t bytes) {
+        return smallView(bytes) ? smallViewShards : 0;
+    }
+    static bool isParity(std::span<const std::uint8_t> packet) {
+        return packet.size() >= headerSize && packet[headerSize - 1] >= dataShards;
+    }
+    static std::size_t redundancy(std::size_t bytes, std::optional<std::size_t> requested = {}) {
+        const auto normal = smallView(bytes) ? 1 : parityShards;
+        return std::clamp(requested.value_or(normal), std::size_t(1), parityShards);
+    }
+    static std::size_t packetCount(std::size_t bytes, std::optional<std::size_t> limit = {}) {
         const auto shards = (bytes + shardSize - 1) / shardSize;
         const auto groups = (shards + dataShards - 1) / dataShards;
         const auto parity = redundancy(bytes, limit);
@@ -90,7 +100,7 @@ class WorldShards {
     }
     template <class Send>
     static void send(std::uint32_t id, std::span<const std::uint8_t> bytes, Send emit,
-                     std::size_t limit = parityShards) {
+                     std::optional<std::size_t> limit = {}) {
         if (bytes.empty() || bytes.size() > maxSize)
             throw std::runtime_error("Invalid sharded world size");
         const auto shards = (bytes.size() + shardSize - 1) / shardSize;

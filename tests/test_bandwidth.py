@@ -4,6 +4,7 @@ import pytest
 
 from datagram_relay import DATAGRAM_HEADER
 from testing.bandwidth import (
+    arrival_ages,
     capture_cost,
     observations,
     plan,
@@ -60,6 +61,19 @@ def test_recording_windows_include_udp_and_ip_and_exclude_transitions(tmp_path):
         path.write_bytes(suffix)
         with pytest.raises(ValueError):
             traffic(path, [10, 16])
+
+
+def test_stage_arrival_ages_match_ticks_including_first_busy_view():
+    def log(pairs):
+        return "\n".join(f"BW_STATE tick={t} ms={ms}" for t, ms in pairs)
+
+    host = log([(60, 10), (65, 155), (70, 315), (80, 640), (81, 660)])
+    client = log([(60, 60), (62, 77), (65, 180), (70, 715), (80, 735), (81, 737)])
+    steps = [{"finish": 70}, {"finish": 81}]
+    quiet, busy = arrival_ages(host, client, steps)
+    assert quiet["unmatched_ticks"] == 1 and quiet["arrival_age_ms"]["mean"] == 37.5
+    assert busy["unmatched_ticks"] == 0 and busy["arrival_age_ms"]["samples"] == 2
+    assert busy["arrival_age_ms"]["max"] == 400
 
 
 def test_client_update_count_is_distinct_from_simulation_progress():

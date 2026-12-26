@@ -20,10 +20,11 @@ class WorldTransfer {
         std::uint32_t tick;
         std::shared_ptr<const std::vector<std::uint8_t>> bytes;
         std::size_t wireBytes = 0;
+        std::size_t tailRepairBytes = 0;
         bool complete = false, reliable = false;
         Clock::time_point started = Clock::now();
         std::uint32_t revision = 0;
-        Clock::time_point transmitted = started;
+        Clock::time_point transmitted = started, dataSent = started;
         bool probe = false;
     };
     struct Totals {
@@ -162,11 +163,12 @@ class WorldTransfer {
     std::size_t optionalBudget() const {
         // Reserve a full cadence of core views before spending spare capacity.
         // A quiet window between two large emissions is not spare bandwidth.
-        constexpr double publicationsPerSecond = 30;
-        const auto* latest = !flight.empty() ? &flight.back() : (baseline ? &*baseline : nullptr);
-        if (latest && latest->wireBytes * publicationsPerSecond >= pacing.bytesPerSecond())
-            return 0;
-        return pacing.optionalBudget();
+        auto required = baseline ? baseline->wireBytes : 0;
+        for (const auto& view : flight)
+            required = std::max(required, view.wireBytes);
+        const auto budget =
+            static_cast<std::size_t>(pacing.bytesPerSecond() / WorldPacing::publicationsPerSecond);
+        return std::min(pacing.optionalBudget(), budget - std::min(required, budget));
     }
     bool roomForWorldBytes(int latency, Clock::time_point now, bool* probe = nullptr) const {
         std::size_t total = 0, onPath = 0;
@@ -183,21 +185,45 @@ class WorldTransfer {
         // the link budget, even when rendering delays the application receipt.
         if (total >= maxInFlightBytes)
             return false;
-        if (!transportReceipt || onPath < pacing.flightBudget(latency))
+        auto budget = pacing.flightBudget(latency);
+        // Decoding normally needs the last data shard, not the repair that
+        // follows it. Allow at most one trailing packet of overlap. All
+        // bytes still pay the pacer and the hard in-flight limit.
+        if (replaceable && !hasProbe && !flight.empty()) {
+            const auto& view = flight.back();
+            const auto coreBudget =
+                pacing.bytesPerSecond() * std::chrono::duration<double>(congestedInterval).count();
+            if (view.wireBytes <= coreBudget + view.tailRepairBytes)
+                budget += view.tailRepairBytes;
+        }
+        if (!transportReceipt || onPath < budget)
             return true;
         // A burst of lost realtime views can fill the path budget. Permit
         // one fresh probe after the newest view has had a full round trip.
         // Never probe past a reliable transfer.
-        const auto delay = std::max(congestedInterval, roundTrip(latency) + receiptSlack);
-        if (!replaceable || flight.empty() ||
-            ((hasProbe || now - flight.back().transmitted < delay) && !resumeDue(now)))
+        if (!replaceable || flight.empty())
+            return false;
+        const auto last = flight.back().transmitted;
+        auto rtt = roundTrip(latency);
+        // A reliable retry can leave ENet's smoothed RTT inflated long
+        // after input and transport receipts are moving normally again.
+        if (lastInput && *lastInput > last && now - *lastInput < congestedInterval)
+            rtt = pacing.probeRtt(rtt, latency, now);
+        const auto delay = std::max(congestedInterval, rtt + receiptSlack);
+        if ((hasProbe || now - last < delay) && !resumeDue(now))
             return false;
         if (probe)
             *probe = true;
         return true;
     }
-    bool permitDatagram(std::size_t bytes) {
-        return pacing.consume(bytes, Clock::now());
+    bool permitDatagram(std::size_t bytes, bool inInitialBurst,
+                        Clock::time_point now = Clock::now()) {
+        if (!inInitialBurst)
+            return pacing.consume(bytes, now);
+        // next() already admitted the first MTU. Charge the whole group
+        // now, then repay it before the next paced packet or publication.
+        pacing.reserve(bytes, now);
+        return true;
     }
     void observeLatency(int milliseconds) {
         networkLatency = milliseconds;
@@ -211,18 +237,31 @@ class WorldTransfer {
             if (value.tick == tick) {
                 value.wireBytes = bytes;
                 value.reliable = reliable;
+                if (!reliable)
+                    pacing.startView(bytes, value.started);
             }
         if (recovery && recovery->tick == tick)
             recovery->wireBytes = bytes;
         if (reliable)
             pacing.reserve(bytes, Clock::now());
     }
-    void transmitted(std::uint32_t tick, Clock::time_point now = Clock::now()) {
-        for (auto& value : flight)
-            if (value.tick == tick)
+    void transmitted(std::uint32_t tick, Clock::time_point now = Clock::now(),
+                     std::size_t repairBytes = 0) {
+        // A peer can decode before trailing repair packets leave the sender.
+        // Measure RTT from the last data packet, but wait for the whole
+        // emission before expiring a view or admitting a loss probe.
+        auto mark = [&](Cached& value) {
+            if (value.tick == tick) {
                 value.transmitted = now;
-        if (recovery && recovery->tick == tick)
-            recovery->transmitted = now;
+                value.tailRepairBytes = std::min(repairBytes, datagram::mtu);
+                if (!repairBytes)
+                    value.dataSent = now;
+            }
+        };
+        for (auto& value : flight)
+            mark(value);
+        if (recovery)
+            mark(*recovery);
     }
     std::size_t worldBytes() const {
         std::size_t size = 0;
@@ -254,7 +293,7 @@ class WorldTransfer {
             return true;
         // Do not drain per-player events into a snapshot which will spend the
         // congestion interval sitting in pending. Sample when the send can run.
-        if (throttled(latency, now))
+        if (!pacing.canCapture(now) || throttled(latency, now))
             return false;
         if (!flight.empty() && expired(flight.front(), latency, now))
             return true;
@@ -275,7 +314,7 @@ class WorldTransfer {
             view = &*baseline;
         if (!view)
             return {};
-        const auto ms = std::chrono::duration<double, std::milli>(now - view->transmitted).count();
+        const auto ms = std::chrono::duration<double, std::milli>(now - view->dataSent).count();
         // Receipt is generated on the network thread before Lua applies the world.
         // A queued relay can delay these probes without changing ENet's smoothed RTT.
         if (!transportReceipt)
@@ -299,7 +338,7 @@ class WorldTransfer {
             if (!transportReceipt)
                 pacing.acknowledge(
                     baseline->wireBytes,
-                    std::chrono::duration<double, std::milli>(baselineAt - baseline->transmitted)
+                    std::chrono::duration<double, std::milli>(baselineAt - baseline->dataSent)
                         .count(),
                     networkLatency, baselineAt);
             while (!flight.empty() && flight.front().tick <= tick)
@@ -318,8 +357,7 @@ class WorldTransfer {
         if (!transportReceipt)
             pacing.acknowledge(
                 baseline->wireBytes,
-                std::chrono::duration<double, std::milli>(baselineAt - baseline->transmitted)
-                    .count(),
+                std::chrono::duration<double, std::milli>(baselineAt - baseline->dataSent).count(),
                 networkLatency, baselineAt);
         flight.erase(flight.begin(), std::next(found));
         return true;
@@ -418,7 +456,7 @@ class WorldTransfer {
             sending->bytes = std::move(full);
             sendEpoch = sending->epoch;
             flight.push_back({sending->tick, std::move(raw), sending->bytes.size()});
-            flight.back().started = flight.back().transmitted = now;
+            flight.back().started = flight.back().transmitted = flight.back().dataSent = now;
             flight.back().revision = sending->revision;
             flight.back().probe = probing;
             compressMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();

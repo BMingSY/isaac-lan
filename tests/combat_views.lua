@@ -270,6 +270,22 @@ for id = 1, 100 do
     end
     styles[id], byId[id] = r, r
 end
+-- A burst below the dense-room threshold must not displace actors,
+-- a hostile projectile or its referenced effect on a weak link.
+local burst, byBurst = {}, {}
+for id = 1, 26 do
+    burst[id] = particle(id)
+    byBurst[id] = burst[id]
+end
+burst[27] = { [E.type] = types.ENTITY_PROJECTILE, [E.id] = 27, [E.target] = 4 }
+local function burstView(slot, tick, budget)
+    return blood.project(burst, {}, byBurst, slot, 1, location, tick, budget, 0)
+end
+local sparse = burstView(1, 1, 0)
+assert(#sparse == 2 and sparse[1] == burst[4] and sparse[2] == burst[27])
+assert(burstView(2, 1, 3000) == burst and burstView(2, 2, 0) == burst)
+assert(#burstView(1, 2, 3000) == 2)
+blood.reset()
 local required = classes.mask(variants, variants.BLOOD_PARTICLE, 0)
 local function draw(slot, tick, mask, budget)
     return ids(blood.project(styles, {}, byId, slot, 1, location, tick, budget or 512, mask))

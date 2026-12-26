@@ -129,6 +129,123 @@ static void bottleneck() {
     require(delay / delivered < 0.2, "Realtime pacing retained excessive queue delay");
 }
 
+static void interruptedDelivery() {
+    WorldPacing pacing;
+    auto now = Clock::time_point{};
+    std::uint64_t bytes = 0, milliseconds = 0;
+    const auto sample = [&](int gap, int rtt, unsigned size) {
+        now += std::chrono::milliseconds(gap);
+        milliseconds += gap;
+        bytes += size;
+        pacing.delivery(bytes, milliseconds, rtt, now);
+    };
+    sample(0, 75, 1000);
+    sample(100, 116, 3000);
+    sample(100, 115, 3000);
+    const auto before = pacing.bytesPerSecond();
+    sample(370, 122, 2800);
+    require(pacing.bytesPerSecond() == before && !pacing.optionalBudget(),
+            "A blackout was treated as low throughput or spare capacity");
+    sample(90, 85, 2800);
+    sample(90, 110, 2800);
+    sample(90, 110, 2800);
+    sample(90, 110, 2800);
+    require(pacing.bytesPerSecond() == before, "One noisy window reduced the delivery estimate");
+    for (unsigned i = 0; i < 4; ++i)
+        sample(100, 118, 2800);
+    require(pacing.bytesPerSecond() < before && !pacing.optionalBudget(),
+            "Persistent queue growth after a blackout was ignored");
+}
+
+static void loadSpike() {
+    WorldPacing pacing;
+    auto now = Clock::time_point{};
+    pacing.delivery(0, 0, 85, now);
+    pacing.delivery(4800, 150, 95, now + 150ms);
+    auto healthy = pacing;
+    healthy.startView(3000, now + 180ms);
+    require(healthy.bytesPerSecond() == WorldPacing::initialRate,
+            "Light traffic limited a healthy path");
+    pacing.delivery(5600, 490, 96, now + 490ms);
+    pacing.startView(800, now + 530ms);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "A short outage alone reduced the available rate");
+    pacing.startView(3000, now + 550ms);
+    require(pacing.bytesPerSecond() >= 32000 && pacing.bytesPerSecond() <= 48000,
+            "A sudden large view flooded a recently interrupted path");
+    const auto limited = pacing.bytesPerSecond();
+    pacing.delivery(14000, 670, 90, now + 670ms);
+    pacing.startView(4000, now + 680ms);
+    require(pacing.bytesPerSecond() > limited && pacing.bytesPerSecond() <= limited * 1.08,
+            "A compressed receipt train reset or overshot the pacing probe");
+    // A busy but healthy link may keep probing. The recovery window
+    // grows more slowly while the rate exceeds measured throughput.
+    auto busy = healthy;
+    busy.delivery(5600, 490, 96, now + 490ms);
+    busy.startView(3000, now + 550ms);
+    busy.delivery(10400, 640, 86, now + 640ms);
+    const auto slowGain = busy.bytesPerSecond() / limited;
+    require(slowGain > 1 && slowGain < 1.08, "Recovery probe was unbounded or stalled");
+    pacing = healthy;
+    pacing.delivery(5600, 3490, 96, now + 3490ms);
+    pacing.startView(3000, now + 3500ms);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "An idle link reused a stale measurement");
+    pacing = healthy;
+    pacing.delivery(5600, 490, 96, now + 490ms);
+    pacing.startView(3000, now + 10s);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "Old interruption throttled an unrelated burst");
+}
+
+static void captureTiming() {
+    auto now = Clock::time_point{};
+    WorldPacing pacing;
+    pacing.delivery(0, 0, 80, now);
+    pacing.delivery(2400, 150, 86, now + 150ms);
+    pacing.delivery(2700, 500, 95, now + 500ms);
+    now += 510ms;
+    pacing.startView(3200, now);
+    constexpr auto firstPacket = datagram::mtu;
+    const auto probe = firstPacket * WorldPacing::publicationsPerSecond;
+    require(pacing.bytesPerSecond() == probe, "Quiet traffic throttled the first busy room");
+
+    // Short healthy windows on a recently disrupted link must not compound
+    // into a second burst. A sustained clear path must still resume probing.
+    auto steady = pacing;
+    std::uint64_t bytes = 2700;
+    for (unsigned i = 1; i <= 30; ++i) {
+        bytes += 5400;
+        steady.delivery(bytes, 500 + i * 150, 82, now + i * 150ms);
+        if (i == 10) {
+            require(steady.bytesPerSecond() > probe && steady.bytesPerSecond() <= probe * 1.1,
+                    "Early probing stalled or overshot sustained delivery");
+        }
+    }
+    require(steady.bytesPerSecond() > probe * 1.25,
+            "An old interruption kept limiting a healthy path");
+
+    // Charge a three-packet view immediately. A missing receipt cannot
+    // replenish credit or lead the producer by more than a service interval.
+    require(pacing.ready(firstPacket, now), "First fragment was not funded");
+    pacing.reserve(3 * firstPacket, now);
+    require(!pacing.canCapture(now + 60ms), "Requested a stale capture while repaying data");
+    require(pacing.canCapture(now + 62ms) && !pacing.ready(firstPacket, now + 62ms),
+            "Capture lead released the wire budget early");
+    require(pacing.consume(firstPacket, now + 67ms) && !pacing.canCapture(now + 67ms),
+            "The next packet missed its budget or escaped the charge");
+
+    for (int i = 0; i < 8; ++i) {
+        now += WorldPacing::adjustmentInterval;
+        pacing.congested(now);
+    }
+    const auto congested = pacing.bytesPerSecond();
+    pacing.delivery(3000, 2200, 110, now);
+    pacing.startView(3200, now);
+    require(congested < probe && pacing.bytesPerSecond() == congested,
+            "A load spike overrode proven congestion");
+}
+
 static void receiverDelivery() {
     WorldPacing pacing;
     auto now = Clock::time_point{};
@@ -167,6 +284,9 @@ int main(int argc, char** argv) {
     return runTests(argc, argv,
                     {{"budget", budget},
                      {"receiver-delivery", receiverDelivery},
+                     {"interrupted-delivery", interruptedDelivery},
+                     {"load-spike", loadSpike},
+                     {"capture-timing", captureTiming},
                      {"feedback", feedback},
                      {"bottleneck", bottleneck},
                      {"path-changes", pathChanges}});

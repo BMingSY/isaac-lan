@@ -128,6 +128,37 @@ static void adaptive() {
     policy.observe({182, 1, 1}, now + 7s);
     require(policy.parity(now + 7s) == 2, "Discarded incomplete view was ignored");
     require(!policy.detailBudget(501, now + 7s), "Discarded view did not suspend detail");
+    // A two-packet delta needs both repairs when a burst erases the
+    // entire data pair. Keep the fallback cheap on a slow path.
+    constexpr auto smallSize = 1839u;
+    constexpr auto busy = 32 * 1024, slow = 16 * 1024;
+    require(policy.selectParity(smallSize, slow, now + 7s) == 1,
+            "An extra repair consumed a slow path's next publication");
+    const auto count = policy.selectParity(smallSize, busy, now + 7s);
+    require(count == 2 && WorldShards::packetCount(smallSize, count) == 4,
+            "Recent discard did not reinforce a small view");
+    WorldShards protectedReceiver;
+    std::vector<std::uint8_t> delta(smallSize);
+    for (std::size_t index = 0; index < delta.size(); ++index)
+        delta[index] = static_cast<std::uint8_t>(index);
+    std::optional<std::vector<std::uint8_t>> restored;
+    WorldShards::send(
+        910, delta,
+        [&](auto packet) {
+            if (WorldShards::isParity(packet))
+                restored = protectedReceiver.receive(packet);
+        },
+        count);
+    require(restored && *restored == delta, "Two erasures changed the small delta");
+    policy.observe({182, 1, 1}, now + 7100ms);
+    require(policy.selectParity(smallSize, busy, now + 7500ms) == 1,
+            "Repeated quality counters kept buying repairs");
+    policy.observe({183, 2, 1}, now + 8s);
+    require(policy.selectParity(smallSize, busy, now + 8s) == 1,
+            "A successful repair caused extra overhead");
+    policy.observe({184, 2, 2}, now + 9s);
+    require(policy.selectParity(smallSize, busy, now + 10s) == 1,
+            "Old evidence enabled extra overhead");
     WorldRedundancy other;
     require(other.detailBudget(501, now + 7s) == 501, "One peer throttled another");
     other.penalize(now + 7s);
