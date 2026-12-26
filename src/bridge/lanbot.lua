@@ -198,7 +198,10 @@ return function(env, modules)
         bot.health = obs.actor.health
         obs.map.allowedExit = nil
         obs.map.allowedPickup = nil
+        -- Native knockback or a delayed pose can overlap a wall or door
+        -- even during combat. Allow steps that strictly reduce the overlap.
         obs.map.gridRecovery = obs.clear == true
+            or not nav.gridOpen(obs.map, obs.actor.x, obs.actor.y, obs.actor.radius)
         obs.assignments = nil
         if assignments and obs.squad then
             local team = assignments[obs.room] or { targets = {}, lanes = {} }

@@ -633,6 +633,48 @@ test("a delayed sidestep follows the incoming charge axis", function()
         assert(move ~= 0 and move & axis[3] == move, "Failed to move across a head-on charge")
     end
 end)
+test("close a lone rival's dodge window without rushing a crowd", function()
+    local obs = snapshot()
+    local target = { x = 320, y = 160, radius = 10, id = "rival", rival = true }
+    obs.enemies, obs.actor.tearSpeed = { target }, 300
+    local function range()
+        return nav.distance(combat.goal(obs, target, "balanced"), target)
+    end
+    local duel = range()
+    assert(duel >= 38 and duel <= 60)
+    obs.enemies[2] = { id = "second" }
+    local crowd = range()
+    assert(crowd > duel)
+    obs.enemies[2], target.rival = nil, nil
+    assert(range() == crowd, "Changed regular enemy engagement")
+end)
+test("a cornered fighter evades out of a blocked door cell without crossing it", function()
+    local bot, source, obs = fixture()
+    local p = obs.actor
+    p.x, p.y = 418, 155
+    obs.map.walk[nav.cell(obs.map, 440, 160)] = false
+    obs.clear = false
+    obs.enemies = { { id = "rival", x = 238, y = 155, radius = 10, attackable = true } }
+    obs.dangers = { { x = 338, y = 155, vx = 300, vy = 0, radius = 5 } }
+    assert(not nav.passable(obs.map, p.x, p.y, p.radius))
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(source.mask & 1 ~= 0 and source.mask & 12 ~= 0, "Pinned against the door")
+    assert(not nav.line(obs.map, p, { x = 430, y = 155 }, p.radius))
+    for frame = 3, 14 do
+        local previous = p.x
+        local dx = ((source.mask & 2) ~= 0 and 1 or 0) - ((source.mask & 1) ~= 0 and 1 or 0)
+        p.x = p.x + dx * 2
+        assert(p.x <= previous, "Advanced into the unselected door")
+        if nav.passable(obs.map, p.x, p.y, p.radius) then
+            return
+        end
+        obs.dangers[1].x = obs.dangers[1].x + 5
+        bot.step(frame)
+    end
+    error("Did not get out of the blocked doorway")
+end)
 test("all nine movements evaluated; incoming bullet is avoided", function()
     local obs = snapshot()
     obs.dangers = { { x = 250, y = 160, vx = -300, vy = 0, radius = 5 } }
@@ -1754,6 +1796,25 @@ do
             room.GetDoor, positions["0"].index, positions["1"].index = oldDoor, 1, 2
         end
     )
+    test("royale takes a useful Boss reward without blocking the next round", function()
+        local read, model, info = royaleFixture()
+        assert(model.step(1, 2) == "winner" and model.enter(1) and model.clear(1))
+        model.state.portal = { kind = "next", dimension = 0, room = 2, x = 100, y = 160 }
+        local reward = fakeEntity(5)
+        reward.Variant, reward.SubType = PickupVariant.PICKUP_COLLECTIBLE, 1
+        reward.Price, reward.Wait = 0, 0
+        entities = { reward }
+        local function goal(tick)
+            info.tick = tick
+            local obs = read()
+            local plan = planner.new()
+            plan:observe(obs)
+            return plan:choose(obs, "run", "balanced")
+        end
+        assert(goal(1).task == "pickup", "Skipped a useful reward")
+        assert(not goal(1 + 4 * rules.framesPerSecond), "Stalled in the reward room")
+        entities = {}
+    end)
     test(
         "royale winner leaves and re-enters the round exit, then collects the final trophy",
         function()

@@ -4,6 +4,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
     local observedTick, observedAt
     local contactWorld, contactRoom, contactSpeeds = nil, nil, {}
     local claimWorld, claimRoom, claims = nil, nil, {}
+    local rewardStarted
     local roomClaimTicks, greedClaimTicks = 120, 600
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
     local maxDangers, threatHorizon = 64, 1 / 3
@@ -433,6 +434,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             end
             if claimWorld ~= result.world or claimRoom ~= result.room then
                 claimWorld, claimRoom, claims = result.world, result.room, {}
+                rewardStarted = nil
             end
             local party, nextClaims = nil, {}
             local function reserveItem(value, pickup, meta)
@@ -516,6 +518,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             end
             if match and match.portal then
                 local portal = match.portal
+                rewardStarted = rewardStarted or info.tick
                 portal.contactBlocked = nav.distance(p, portal) <= portal.contactRadius
                 addExit(portal, true)
             end
@@ -859,8 +862,19 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 result.clear = false
             elseif match and not match.survival then
                 result.buttons = {}
-                if result.exit then
-                    result.pickups = {}
+                -- Take a useful passive before the next round, but never
+                -- wait indefinitely for an inaccessible pedestal. At the
+                -- trophy there is no next round to equip for.
+                if match.portal or match.trophy then
+                    local rewards = {}
+                    if match.portal and info.tick - rewardStarted < match.portal.rewardTicks then
+                        for _, item in ipairs(result.pickups) do
+                            if item.collectible and item.itemScore and not item.paid then
+                                rewards[#rewards + 1] = item
+                            end
+                        end
+                    end
+                    result.pickups = rewards
                 end
             end
             claims = nextClaims -- Bound reservations to items still in this view.

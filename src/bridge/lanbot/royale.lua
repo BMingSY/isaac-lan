@@ -5,6 +5,7 @@ return function(rules, view, hash)
     match.__index = match
     local phase = rules.phase
     local portalClearance, portalWait = 30, rules.framesPerSecond + 1
+    local rewardTicks = 4 * rules.framesPerSecond
     local maxSources = 8
     function royale.active(info)
         return info.challenge == rules.id
@@ -52,6 +53,7 @@ return function(rules, view, hash)
                     contactWait = true,
                     contactRadius = portalClearance,
                     contactDelay = portalWait,
+                    rewardTicks = rewardTicks,
                 }
             end
         end
@@ -87,6 +89,7 @@ return function(rules, view, hash)
             radius = math.max(4, player.Size),
             health = player:GetHearts() + player:GetSoulHearts(),
             threat = 2,
+            rival = true,
             attackable = true,
             contact = false,
         }

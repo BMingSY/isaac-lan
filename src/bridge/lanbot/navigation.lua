@@ -50,13 +50,7 @@ function nav.zonesAllow(map, x, y, radius, time, from, ignoreTimed)
     end
     return true
 end
-function nav.passable(map, x, y, radius, door, time, from, ignoreTimed)
-    if not nav.zonesAllow(map, x, y, radius, time, from, ignoreTimed) then
-        return false
-    end
-    if corridor(door, x, y, radius) then
-        return true
-    end
+function nav.gridOpen(map, x, y, radius)
     local a, b = nav.cell(map, x - radius, y - radius), nav.cell(map, x + radius, y - radius)
     local c, d = nav.cell(map, x - radius, y + radius), nav.cell(map, x + radius, y + radius)
     if
@@ -72,6 +66,10 @@ function nav.passable(map, x, y, radius, door, time, from, ignoreTimed)
         return false
     end
     return true
+end
+function nav.passable(map, x, y, radius, door, time, from, ignoreTimed)
+    return nav.zonesAllow(map, x, y, radius, time, from, ignoreTimed)
+        and (corridor(door, x, y, radius) or nav.gridOpen(map, x, y, radius))
 end
 local function penetration(map, x, y, radius)
     local score, cells = 0, {}

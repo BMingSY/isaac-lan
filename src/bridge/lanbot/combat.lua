@@ -25,6 +25,7 @@ return function(nav, hazards, items)
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
     local crossingRangeWeight, maxLaneDelay = 0.5, 0.25
+    local duelFlightTime = 0.2
     local bossRangeFraction, landingClearance = 0.9, 1.75
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
@@ -192,6 +193,12 @@ return function(nav, hazards, items)
                 distance =
                     math.max(p.radius + target.radius + 18, distance - lead * crossingRangeWeight)
             end
+        end
+        -- Two players can sidestep ordinary tears indefinitely at the
+        -- usual PvE distance. Close only in a duel, keeping dodge priority.
+        if target.rival and #obs.enemies == 1 and p.tearSpeed and not p.homing then
+            local close = math.max(p.radius + target.radius + 18, p.tearSpeed * duelFlightTime)
+            distance = math.min(distance, close)
         end
         local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
