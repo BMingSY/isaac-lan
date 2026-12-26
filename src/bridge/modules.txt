@@ -121,6 +121,7 @@ api/public
 lanbot/navigation
 lanbot/hazards
 lanbot/terrain
+lanbot/pvp
 lanbot/combat
 lanbot/items
 lanbot/greed

@@ -4,6 +4,7 @@ for _, name in ipairs({
     "navigation",
     "hazards",
     "terrain",
+    "pvp",
     "combat",
     "items",
     "greed",
@@ -15,8 +16,12 @@ for _, name in ipairs({
 end
 modules.lanbot = dofile(root .. "/src/bridge/lanbot.lua")
 local nav = modules["lanbot/navigation"]
-local combat =
-    modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav), modules["lanbot/items"])
+local combat = modules["lanbot/combat"](
+    nav,
+    modules["lanbot/hazards"](nav),
+    modules["lanbot/items"],
+    modules["lanbot/pvp"]
+)
 local planner = modules["lanbot/planner"](nav, modules["lanbot/greed"], modules["lanbot/items"])
 local count = 0
 local function test(name, fn)
@@ -96,6 +101,234 @@ local function fixture()
             return observations
         end,
         logs
+end
+do
+    local function skirmish()
+        local obs, memory = snapshot(), { style = "balanced" }
+        obs.actor.damage, obs.royale = 3.5, { survival = true }
+        local function rival(seat, x, y)
+            return {
+                id = "rival:" .. seat,
+                seat = seat,
+                x = x,
+                y = y,
+                radius = 10,
+                rival = true,
+                attackable = true,
+                health = 6,
+                threat = 2,
+            }
+        end
+        local a, b = rival(2, 160, 80), rival(3, 320, 160)
+        local function aim(frame)
+            obs.frame = frame
+            local target = combat.focus(obs, memory)
+            memory.targetId = target and target.id
+            return combat.shoot(obs, target, memory)
+        end
+        obs.enemies = { a, b }
+        return obs, a, b, aim
+    end
+    test("royale breaks a blocked lock for a clear shot at a newcomer", function()
+        local obs, a, b, aim = skirmish()
+        a.health = 1
+        obs.enemies = { a }
+        assert(aim(1) == 64)
+        a.y, a.vy = 90, 60
+        obs.shotLine = function(_, target)
+            return target ~= a
+        end
+        obs.enemies = { a, b }
+        assert(aim(2) == 32, "Kept aiming at a rival behind cover")
+        obs.enemies = { a }
+        assert(aim(3) == 0, "Shot at a rival after it disappeared")
+        obs.shotLine = snapshot().shotLine
+        assert(aim(4) == 64)
+    end)
+    test("royale values a wounded rival only in a usable firing lane", function()
+        local obs, a, b, aim = skirmish()
+        a.y, b.health, obs.actor.damage = 40, 2, 12
+        obs.enemies = { a }
+        assert(aim(1) == 64)
+        obs.enemies = { a, b }
+        assert(aim(2) == 32, "Used NPC damage as a player finishing threshold")
+        b.x = 500
+        assert(aim(3) == 64, "Chased a distant wounded rival over an open shot")
+        b.x, b.health = 320, 0
+        assert(aim(4) == 64, "Zero red and soul hearts do not promise an easy kill")
+        obs.enemies = { b }
+        assert(aim(5) == 32)
+    end)
+    test("royale keeps comparable lanes stable but retries an unproductive target", function()
+        local obs, a, b, aim = skirmish()
+        a.y = 0
+        assert(aim(1) == 64)
+        obs.enemies = { b, a }
+        for tick = 2, 60 do
+            b.x = 320 + (tick % 2 == 0 and 5 or -5)
+            assert(aim(tick) == 64)
+        end
+        assert(aim(300) == 32)
+    end)
+    test("royale keeps melee contact and ignores walls that the shot can cross", function()
+        local obs, a, b, aim = skirmish()
+        obs.actor.melee, obs.actor.range, b.health = true, 72, 1
+        assert(aim(1) == 64)
+        obs.actor.melee, obs.actor.range, b.seat = nil, 260, a.seat
+        b.x = 290
+        obs.map.walk[nav.cell(obs.map, 160, 120)] = false
+        assert(aim(2) == 64, "Classified another body of the same player as a third party")
+        b.health, b.seat = 6, 3
+        assert(aim(3) == 64, "Used the walking grid in place of the firing line")
+    end)
+    test("a wounded ranged bot sidesteps a crossfire and resumes combat", function()
+        local obs, a, b = skirmish()
+        local memory = { style = "balanced", focus = {} }
+        local function ready()
+            return true
+        end
+        a.x, a.y, b.x = 64, 160, 256
+        obs.actor.health, obs.actor.tearSpeed, obs.clear = 2, 300, false
+        local goal = combat.interrupt(obs, memory, ready, a)
+        assert(goal and goal.task == "retreat" and goal.x == obs.actor.x)
+        assert(nav.distance(goal, a) > 96 and nav.distance(goal, b) > 96)
+        assert(combat.move(obs, goal, memory.style, 0) & 12 ~= 0)
+        assert(combat.shoot(obs, a, memory) == 16, "Stopped returning fire")
+        obs.frame = 3
+        assert(combat.interrupt(obs, memory, ready, a).id == goal.id)
+        obs.actor.x, obs.actor.y = goal.x, goal.y
+        obs.frame = 15
+        assert(not combat.interrupt(obs, memory, ready, a))
+        obs.actor.y, obs.frame = 160, 18
+        assert(not combat.interrupt(obs, memory, ready, a), "Chained retreats indefinitely")
+        obs.frame = 130
+        assert(combat.interrupt(obs, memory, ready, a))
+    end)
+    test("retreat yields to safe recovery, dodges and unavailable routes", function()
+        local obs, a, b = skirmish()
+        local memory = { style = "cautious", focus = {} }
+        obs.actor.health, obs.clear = 1, false
+        local heart = { id = "soul", heal = true, x = 80, y = 160 }
+        obs.pickups = { heart }
+        local function choose()
+            return combat.interrupt(obs, memory, function()
+                return true
+            end, a)
+        end
+        assert(choose().task == "recover")
+        heart.y, heart.x = 40, 160
+        assert(choose().task == "retreat", "Ran through a player for a heart")
+        obs.dangers = { { x = 160, y = 125, vx = 0, vy = 240, radius = 8 } }
+        assert(choose().task == "evade")
+        obs.dangers, obs.frame = {}, 25
+        heart.paid = true
+        assert(not combat.interrupt(obs, memory, function()
+            return false
+        end, b))
+        obs.pickups = {}
+        for i = 1, #obs.map.walk do
+            obs.map.walk[i] = i == nav.cell(obs.map, 160, 160)
+        end
+        obs.frame = 140
+        assert(not choose(), "Retreated into a wall")
+    end)
+    test("a duel uses cover briefly without sending melee or a winner away", function()
+        local obs, a = skirmish()
+        local p = obs.actor
+        obs.enemies, p.health, p.tearSpeed, obs.clear = { a }, 1, 300, false
+        local function choose()
+            return combat.interrupt(obs, { style = "balanced", focus = {} }, function()
+                return true
+            end, a)
+        end
+        obs.shotLine = function(from)
+            return from.x < 215
+        end
+        local cover = choose()
+        assert(cover and cover.x >= 215, "Skipped cover on the safe side")
+        p.health = 6
+        assert(not choose())
+        p.health, p.melee = 1, true
+        assert(not choose())
+        p.melee, a.health = nil, 1
+        assert(not choose())
+        a.health, obs.royale.outside = 6, true
+        assert(not choose())
+        obs.royale.outside, obs.royale.survival = false, false
+        assert(not choose())
+    end)
+    test("a duel waits for a shot before backing away and abandons a stale retreat", function()
+        local obs, a = skirmish()
+        obs.clear, obs.enemies, obs.actor.health = false, { a }, 2
+        local memory = { style = "balanced", focus = {} }
+        local open = true
+        local function choose()
+            obs.frame = obs.frame + 1
+            return combat.interrupt(obs, memory, function()
+                return open
+            end, a)
+        end
+        a.x = 210
+        assert(not choose(), "Backed away before lining up a shot")
+        a.x, open = 160, false
+        assert(not choose())
+        open = true
+        a.health = 0
+        assert(choose(), "Unavailable lanes used up the chance to retreat")
+        a.health = 1
+        assert(not choose(), "Kept running from a newly wounded opponent")
+        a.health, obs.frame = 6, 80
+        local goal = assert(choose())
+        a.x, a.y = goal.x, goal.y
+        assert(not choose(), "Walked into a player who moved onto the retreat point")
+    end)
+    test(
+        "critical recovery does not cross an opponent even if the heart is further away",
+        function()
+            local obs, a = skirmish()
+            obs.clear, obs.enemies, obs.actor.health = false, { a }, 1
+            a.x, a.y = 200, 160
+            obs.pickups = { { id = "red", heal = true, x = 280, y = 160 } }
+            local function recover()
+                return combat.interrupt(obs, { style = "balanced", focus = {} }, function()
+                    return true
+                end, a)
+            end
+            assert(recover().task == "retreat")
+            a.x = 151
+            assert(recover().task == "recover", "Prevented movement away from an overlap")
+        end
+    )
+    test("knockback cannot turn a short retreat into a long run across the room", function()
+        local obs, a, b = skirmish()
+        obs.actor.health, obs.clear = 1, false
+        a.x, a.y, b.x = 64, 160, 256
+        local memory = { style = "balanced", focus = {} }
+        local function choose()
+            return combat.interrupt(obs, memory, function()
+                return true
+            end, a)
+        end
+        local point = assert(choose())
+        -- Move the fight far enough that a previous point still looks safe
+        -- but no longer represents a short sidestep from the new position.
+        local offset = point.y < obs.actor.y and 100 or -100
+        obs.actor.y, a.y, b.y = 160 + offset, 160 + offset, 160 + offset
+        obs.frame = 2
+        local nextPoint = assert(choose())
+        assert(nav.distance(nextPoint, obs.actor) <= obs.map.step * 2)
+    end)
+    test("a firing lane can screen a second opponent without hiding the target", function()
+        local obs, a, b = skirmish()
+        a.x, a.y, b.x, b.y = 240, 160, 80, 80
+        obs.shotLine = function(from, to)
+            return to == a or from.y < 220
+        end
+        local goal = assert(combat.goal(obs, a, "balanced"))
+        assert(obs.shotLine(goal, a) and not obs.shotLine(goal, b))
+        b.seat = a.seat
+        assert(combat.goal(obs, a, "balanced").y == 160)
+    end)
 end
 test("blocked aim switches target but keeps a productive lane", function()
     local obs, memory = snapshot(), { style = "balanced" }
@@ -3368,7 +3601,7 @@ test("latency forecast replays controls rather than extending the latest key", f
             first = first or from.x
             return 0
         end,
-    }, modules["lanbot/items"])
+    }, modules["lanbot/items"], modules["lanbot/pvp"])
     obs.now, obs.controlDelay = 1, 0.18
     obs.inputHistory = { { at = 0.8, buttons = 1 }, { at = 0.95, buttons = 2 } }
     measured.move(obs, nil, "balanced", 2)

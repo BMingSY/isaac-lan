@@ -308,9 +308,6 @@ return function(deps)
         return deps.contact(ax, ay, dx, dy, outer)
     end
     local function laserContact(laser, actor, old, state)
-        if laser.Timeout <= 0 then
-            return nil
-        end
         local player = actor.player
         local radius = player.Size + laser.Size
         if laser:IsCircleLaser() then
@@ -456,7 +453,7 @@ return function(deps)
                     if
                         attacker
                         and attacker.room == key
-                        and (tear or laser or knife)
+                        and (tear or laser and laser.Timeout > 0 or knife)
                         and not entity:IsDead()
                         and policy.positive(entity.CollisionDamage)
                     then

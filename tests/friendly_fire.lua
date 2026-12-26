@@ -328,6 +328,60 @@ check(w.guest.hearts == 6, "continuous contact ticked every simulation update")
 w:step(15)
 check(w.guest.hearts < 6, "continuous low-damage laser did not accumulate")
 
+-- A short beam can supplement the player's regular tears. The beam may
+-- disappear immediately or linger after its last damaging tick.
+local function mixedDuel(duration, follower, linger)
+    local fight, beam = new(root)
+    local source = fight.host
+    if follower then
+        source = fight.entity(3, 0)
+        source.Player = fight.host
+    end
+    for tick = 0, 600 do
+        if tick % 30 == 0 then
+            if beam then
+                beam.dead = true
+            end
+            beam = fight:laser(3.5, source)
+        end
+        if tick % 30 == duration then
+            if linger then
+                beam.Timeout = 0
+            else
+                beam.dead = true
+            end
+        end
+        if tick % 11 == 0 then
+            fight:shot(3.5)
+        end
+        fight:step()
+        if fight.guest.dead then
+            return tick / 30
+        end
+    end
+    error("combined attack never finished")
+end
+local sustained = mixedDuel()
+local brief = mixedDuel(6)
+check(sustained >= 2 and sustained < brief, "parallel sustained output escaped scaling")
+check(brief < ordinary, "a vanished beam kept suppressing subsequent shots")
+check(mixedDuel(6, true) == brief, "a vanished familiar beam kept suppressing shots")
+check(mixedDuel(6, true, true) == brief, "an expired familiar beam still counted as active")
+check(mixedDuel(0, false, true) == ordinary, "an inactive beam changed tear damage")
+
+w = new(root)
+local short = w:laser(3.5, w.host, w.twin)
+local inflight = w:shot(8)
+inflight.Position.X = 50
+w:step()
+short.Timeout = 0
+inflight.Position.X = 100
+w:step()
+check(w.guest.hearts == 6, "missing or expiring the beam repriced a tear already in flight")
+w:step(9)
+shoot(w, 8)
+check(w.guest.hearts == 5, "the next tear still counted the expired beam")
+
 w = new(root)
 local ring = w:laser(3.5)
 ring.circle, ring.Radius = true, 100

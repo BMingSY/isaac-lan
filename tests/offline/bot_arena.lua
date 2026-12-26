@@ -2,7 +2,7 @@
 -- inputs at 60 Hz with independent delays in each direction.
 return function(root)
     local modules = {}
-    for _, name in ipairs({ "navigation", "hazards", "combat", "items", "greed", "planner" }) do
+    for _, name in ipairs({ "navigation", "hazards", "pvp", "combat", "items", "greed", "planner" }) do
         modules["lanbot/" .. name] = dofile(root .. "/src/bridge/lanbot/" .. name .. ".lua")
     end
     local create = dofile(root .. "/src/bridge/lanbot.lua")
