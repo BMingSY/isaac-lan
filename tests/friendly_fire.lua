@@ -214,11 +214,41 @@ w.guest.room = "0:1"
 shoot(w, 1000, nil, w.guest, w.host)
 check(w.host.hearts == 3, "guest attack was ignored")
 
+for _, lockstep in ipairs({ 0, 1 }) do
+    w = new(root)
+    w.info.authority, w.info.lockstep = 1 - lockstep, lockstep
+    local leftBehind = w:shot(1000)
+    leftBehind.Position.X = 150
+    w:step()
+    w.host.room, w.twin.room = "0:2", "0:2"
+    leftBehind.Position.X = 100
+    w:step()
+    check(w.guest.hearts == 6 and not leftBehind.dead, "the departed owner still hit a player")
+    local leftoverBomb = w.entity(4, 100, 100)
+    leftoverBomb.SpawnerEntity = w.host
+    w:damage(w.guest, 2, 4, leftoverBomb)
+    check(w.guest.hearts == 6, "the departed owner's bomb still hit a player")
+    w.host.room, w.twin.room = "0:1", "0:1"
+    leftBehind.Position.X = 50
+    w:step()
+    check(w.guest.hearts == 6, "returning to the room replayed an old trajectory")
+    shoot(w, 8)
+    check(w.guest.hearts == 5, "returning attacker could no longer hurt a player")
+end
+
 w = new(root)
 local fast = w:shot(1000)
 fast.Position.X, fast.Velocity.X = 150, 100
 w:step()
 check(w.guest.hearts == 3, "swept contact missed a fast projectile")
+
+w = new(root)
+w.twin.Position.X = w.guest.Position.X
+shoot(w, 1000, nil, w.third)
+check(
+    w.twin.hearts == 3 and w.guest.hearts == 6,
+    "simultaneous contacts did not prefer the lower owner slot"
+)
 
 w = new(root)
 local piercing = w:shot(3.5)
@@ -259,6 +289,49 @@ ring = w:laser(3.5)
 ring.circle, ring.Radius = true, 140
 w:step(30)
 check(w.guest.hearts == 6, "empty ring center hurt")
+
+local function sweepRing(from, to, change)
+    local duel = new(root)
+    local beam = duel:laser(8)
+    beam.circle, beam.OneHit, beam.Radius = true, true, 50
+    beam.Position.X = from
+    duel:step()
+    check(#duel.events == 0, "ring test started in contact")
+    beam.Velocity.X = to - from
+    if change then
+        change(duel, beam)
+    end
+    beam.Position.X = to
+    duel:step()
+    return duel.guest.hearts
+end
+check(sweepRing(40, 60) == 5, "a ring crossed the player into the hollow center")
+check(sweepRing(60, 40) == 5, "a ring crossed the player from the hollow center")
+check(sweepRing(40, 160) == 5, "a ring crossing twice should cause one hit")
+check(sweepRing(60, 140) == 6, "movement within a hollow ring caused damage")
+check(sweepRing(10, 40) == 6, "a ring missed the player but caused damage")
+check(sweepRing(40, 60, function(_, beam)
+    beam.Velocity.X = 0
+end) == 6, "a relocated beam swept through the player")
+check(sweepRing(40, 40, function(duel)
+    duel.guest.Position.X, duel.guest.Velocity.X = 80, -10
+end) == 5, "a player moving through the ring escaped damage")
+check(sweepRing(40, 40, function(duel)
+    duel.guest.Position.X = 80
+end) == 6, "a teleport through a ring caused damage")
+check(sweepRing(40, 60, function(duel)
+    duel.guest.InitSeed = duel.guest.InitSeed + 1
+end) == 6, "new body inherited a sweep")
+check(sweepRing(40, 60, function(duel)
+    duel.guest.room = "0:2"
+    duel:step()
+    duel.guest.room = "0:1"
+end) == 6, "returning player inherited a sweep")
+check(sweepRing(40, 60, function(duel, beam)
+    beam.Timeout = 0
+    duel:step()
+    beam.Timeout = 10
+end) == 6, "inactive ring inherited a sweep")
 
 w = new(root)
 local knife = w.entity(8, 100, 10)

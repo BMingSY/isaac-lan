@@ -45,6 +45,7 @@ return function(nav, greed, items)
             self.waitingTrap = nil
             self.exitContact = nil
             self.breaking = nil
+            self.pendingPickup = nil
             self.progress = nil
             node.visits = node.visits + 1
             self.room = obs.room
@@ -89,7 +90,7 @@ return function(nav, greed, items)
             -- Count a disappeared reward after reaching it conservatively.
             if
                 obs.actor.items > self.pendingPickup.items
-                or self.pendingPickup.near and not found
+                or self.pendingPickup.near and not found and not obs.waitForLoot
             then
                 self.bossClaims[obs.room] = (self.bossClaims[obs.room] or 0) + 1
                 self.pendingPickup = nil
@@ -600,6 +601,11 @@ return function(nav, greed, items)
         end
         if mode == "hold" then
             return nil, "room_clear"
+        end
+        -- Do not leave (or take the floor exit) before a nearby teammate
+        -- gets a chance at a reserved item or the next native Boss reward.
+        if obs.waitForLoot and not self.advance then
+            return nil, "wait_for_party"
         end
         local function exitGoal()
             if not self.advance and not obs.partyReady then

@@ -211,10 +211,19 @@ return function(deps)
         -- would let Curse of the Maze send the winner to an unrelated room.
         assert(native.rooms_teleport(slot, encounterRoom, 0), "Battle royale boss entry failed")
     end
+    local function inEncounter(current)
+        return current == phase.boss or current == phase.reward or current == phase.trophy
+    end
+    local function finish()
+        if not finishing then
+            assert(native.net_finish_challenge(), "Battle royale completion rejected")
+            finishing = true
+        end
+    end
     local function step(info)
         initialize(info)
         local game, state = deps.game(), model.state
-        if state.phase == phase.loading or not layout or deps.paused(info) then
+        if finishing or state.phase == phase.loading or not layout or deps.paused(info) then
             return
         end
         local frame = game:GetFrameCount()
@@ -226,7 +235,10 @@ return function(deps)
         local players = party()
         local alive, reviving = living(info, players, frame)
         local action = model.step(delta, alive, reviving)
-        if action == "next" then
+        if action == "finish" then
+            finish()
+            return
+        elseif action == "next" then
             nextRound()
             return
         elseif action == "winner" then
@@ -297,12 +309,12 @@ return function(deps)
             return
         end
         if
-            state.phase == phase.boss
+            inEncounter(state.phase)
             and not moving
             and (at.index ~= encounterRoom or at.dimension ~= 0)
         then
             -- Native extra lives may revive in the previous room. Resume the
-            -- same encounter without recreating the boss or the temporary item.
+            -- same fight or reward room without recreating its contents.
             assert(
                 native.rooms_teleport(slot, encounterRoom, 0),
                 "Battle royale boss return failed"
@@ -402,9 +414,7 @@ return function(deps)
         local desc = deps.game():GetLevel():GetRoomByIdx(ctx.room, ctx.dimension)
         local boss = desc and desc.Data and desc.Data.Type == enums.room.ROOM_BOSS
         local state = model.state
-        local encounter = state.phase == phase.boss
-            or state.phase == phase.reward
-            or state.phase == phase.trophy
+        local encounter = inEncounter(state.phase)
         if boss then
             local player = party()[ctx.slot]
             local spectator = eliminated[ctx.slot] and player and player:IsCoopGhost()
@@ -467,10 +477,8 @@ return function(deps)
                 and not player:IsDead()
                 and not player:IsCoopGhost()
                 and pickup.Wait <= 0
-                and not finishing
             then
-                assert(native.net_finish_challenge(), "Battle royale completion rejected")
-                finishing = true
+                finish()
             end
             return true
         end,

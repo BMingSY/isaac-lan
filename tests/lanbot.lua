@@ -2014,9 +2014,9 @@ test("lobby companions protect pedestals and share only nearby usable hearts", f
         return 9
     end
     assert(#view(0).pickups == 2, "Greed reserved an item for a companion who cannot take it")
-    host.GetCollectibleCount, greed = nil, false
-    info.bots = 0
+    greed, info.bots = false, 0
     assert(not view(1).squad and #view(1).pickups == 2, "Bot policy leaked to ordinary loot")
+    host.GetCollectibleCount = nil
     positions["0"].index, positions["2"], roster[3] = previous, nil, nil
     host.GetHearts, first.GetHearts, native.api_actors, entities = nil, nil, previousActors, {}
 end)
@@ -3573,6 +3573,157 @@ test("team items balance equipment, benefit and budgets with stable ownership", 
     client.coins, client.available = 20, false
     assert(items.recipient(meta, { host, client }, 0) == host)
     assert(not items.recipient({ active = true }, { host, client }, 0))
+end)
+test("ordinary pedestal yields to one eligible seat in the same room and expires", function()
+    local host, guest = roster[0], roster[2]
+    local oldHost, oldGuest = host.GetCollectibleCount, guest.GetCollectibleCount
+    local oldActors, oldRoom = native.api_actors, positions["0"].index
+    local hostItems, guestItems = 9, 2
+    host.GetCollectibleCount = function()
+        return hostItems
+    end
+    guest.GetCollectibleCount = function()
+        return guestItems
+    end
+    native.api_actors = function()
+        return { { owner = 2, index = 2 }, { owner = 1, index = 0 } }
+    end
+    local function seat(slot)
+        local reader = modules["lanbot/observe"](
+            native,
+            bridge,
+            nav,
+            modules["lanbot/terrain"],
+            modules["lanbot/items"]
+        )
+        local info = {
+            slot = slot,
+            authority = 1 - slot,
+            connected = 3,
+            ready = 1,
+            runId = "loot",
+            worldEpoch = 1,
+            tick = 1,
+            nowMs = 0,
+        }
+        local function read(tick)
+            info.tick = tick
+            return assert(reader.read(tick * 2, info))
+        end
+        return read, info
+    end
+    local first, info = seat(0)
+    local second = seat(1)
+    local item = fakeEntity(5)
+    item.Variant, item.SubType, item.Price, item.Wait = PickupVariant.PICKUP_COLLECTIBLE, 1, 0, 0
+    item.Position = Vector(155, 160)
+    entities = { item }
+    -- Alias cells of the same large room must agree on the winner.
+    positions["0"].index = 3
+    aliases[3] = positions["1"].index
+    local function goal(plan, obs)
+        plan:observe(obs)
+        return plan:choose(obs, "run", "balanced")
+    end
+    local a, b, p, q = first(100), second(100), planner.new(), planner.new()
+    assert(#a.pickups == 0 and #b.pickups == 1, "Host rushed a less equipped seat")
+    assert(not nav.line(a.map, a.actor, b.actor, a.actor.radius), "Route crossed the reserved item")
+    assert(select(2, goal(p, a)) == "wait_for_party")
+    assert(goal(q, b).task == "pickup")
+    assert(#first(100).pickups == 0 and #first(219).pickups == 0)
+    a = first(220)
+    assert(#a.map.zones == 0 and goal(p, a).task == "pickup", "Idle peer blocked the pedestal")
+    item.SubType = 2
+    assert(#first(221).pickups == 1, "Cycling items should not renew the reservation")
+    item.InitSeed = item.InitSeed + 1
+    assert(#first(222).pickups == 0, "A new pedestal retained another's expiry")
+    assert(#first(342).pickups == 1)
+    info.worldEpoch = 2
+    assert(#first(342).pickups == 0)
+    aliases[3] = nil
+    assert(#first(343).pickups == 1 and #second(343).pickups == 1, "Waited for another room")
+    positions["0"].index = positions["1"].index
+    assert(#first(344).pickups == 0)
+    guest.CanPickupItem = function()
+        return false
+    end
+    assert(#first(345).pickups == 1)
+    guest.CanPickupItem = nil
+    info.connected = 1
+    assert(#first(346).pickups == 1)
+    info.connected, info.bots = 3, 2
+    assert(#first(347).pickups == 1, "Reserved an item for a follower")
+    local battleRoyale = 1003
+    info.bots, info.challenge = 0, battleRoyale
+    assert(#first(348).pickups == 1, "An opponent received a reservation")
+    info.challenge = 0
+    hostItems, guestItems = 2, 2
+    assert(#first(349).pickups == 1 and #second(349).pickups == 0)
+    guestItems = 1
+    assert(#first(350).pickups == 0 and #second(350).pickups == 1)
+    roster[3] = fakePlayer(170)
+    native.api_actors = function()
+        return { { owner = 2, index = 2 }, { owner = 1, index = 0 }, { owner = 1, index = 3 } }
+    end
+    assert(
+        #first(351).pickups == 0 and #second(351).pickups == 1,
+        "Both seats waited for the uncontrolled twin"
+    )
+    roster[3], native.api_actors = nil, oldActors
+    entities = {}
+    assert(#first(352).map.zones == 0)
+    positions["0"].index = oldRoom
+    host.GetCollectibleCount, guest.GetCollectibleCount = oldHost, oldGuest
+end)
+test("Boss refills allow another seat to collect before departing", function()
+    local oldRoom, oldType, oldCount =
+        positions["0"].index, room.GetType, roster[2].GetCollectibleCount
+    positions["0"].index = positions["1"].index
+    room.GetType = function()
+        return RoomType.ROOM_BOSS
+    end
+    local count = 1
+    roster[2].GetCollectibleCount = function()
+        return count
+    end
+    local item = fakeEntity(5)
+    item.Variant, item.SubType, item.Price, item.Wait = PickupVariant.PICKUP_COLLECTIBLE, 1, 0, 0
+    item.Position = Vector(200, 160)
+    entities = { item }
+    local info = {
+        slot = 1,
+        authority = 0,
+        connected = 3,
+        ready = 1,
+        runId = "boss",
+        worldEpoch = 1,
+        nowMs = 0,
+    }
+    local function choose(plan, tick)
+        info.tick = tick
+        local obs = assert(observe.read(tick * 2, info))
+        obs.exit = { id = "exit", x = 320, y = 160 }
+        plan:observe(obs)
+        return plan:choose(obs, "run", "balanced")
+    end
+    local claimed, nearby = planner.new(), planner.new()
+    assert(choose(nearby, 1).task == "pickup")
+    assert(choose(claimed, 1).task == "pickup")
+    item.SubType, item.Wait = 2, 12
+    assert(select(2, choose(nearby, 2)) == "wait_for_party")
+    item.Wait = 0
+    assert(choose(nearby, 14).task == "pickup", "A teammate's pickup counted as our own")
+    count = 2
+    assert(select(2, choose(claimed, 14)) == "wait_for_party", "Took the exit during a refill")
+    assert(select(2, choose(claimed, 120)) == "wait_for_party")
+    assert(choose(claimed, 121).task == "move_to_exit", "Stalled on an unclaimed reward")
+    info.worldEpoch = 2
+    assert(choose(claimed, 122).task == "pickup")
+    count = 3
+    assert(select(2, choose(claimed, 123)) == "wait_for_party")
+    assert(claimed:nextExit() and choose(claimed, 124).task == "move_to_exit")
+    entities = {}
+    positions["0"].index, room.GetType, roster[2].GetCollectibleCount = oldRoom, oldType, oldCount
 end)
 test("Greed reserves a free item across rooms and releases stale or departed claims", function()
     local host, client = roster[0], roster[2]

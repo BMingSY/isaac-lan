@@ -60,7 +60,11 @@ return function(deps)
             local dx, dy =
                 actor.player.Position.X - position.X, actor.player.Position.Y - position.Y
             local squared = dx * dx + dy * dy
-            if not distance or squared < distance then
+            if
+                not distance
+                or squared < distance
+                or squared == distance and deps.precedes(actor, target)
+            then
                 target, distance = actor, squared
             end
         end
@@ -92,6 +96,12 @@ return function(deps)
             for id in pairs(beforeUse) do
                 if not actors[id] then
                     beforeUse[id] = nil
+                end
+            end
+            -- Drop departed casts before any room can retarget a late beam.
+            for id, cast in pairs(casts) do
+                if not actors[id] or actors[id].room ~= cast.room then
+                    casts[id] = nil
                 end
             end
         end,
@@ -246,11 +256,7 @@ return function(deps)
                 end
             end
             for id, value in pairs(casts) do
-                if
-                    not actors[id]
-                    or actors[id].room ~= value.room
-                    or tick - value.at > SOURCE_GRACE
-                then
+                if tick - value.at > SOURCE_GRACE then
                     casts[id] = nil
                 end
             end

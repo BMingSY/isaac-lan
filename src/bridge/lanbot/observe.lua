@@ -4,6 +4,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
     local observedTick, observedAt
     local contactWorld, contactRoom, contactSpeeds = nil, nil, {}
     local claimWorld, claimRoom, claims = nil, nil, {}
+    local roomClaimTicks, greedClaimTicks = 120, 600
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
     local maxDangers, threatHorizon = 64, 1 / 3
     local meleeReach, baseTearSpeed = 72, 300
@@ -142,6 +143,30 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
         end
         return false
     end
+    local function recipients(teammates, obs, roomKey)
+        local party, represented = {}, 0
+        for _, teammate in ipairs(teammates) do
+            local bit = 1 << (teammate.owner - 1)
+            -- Ordinary exploration can split the party for an entire floor.
+            -- Keep the first living body of each seat, as in movement control.
+            if obs.greed or (represented & bit) == 0 and roomKey(teammate.room) == obs.room then
+                represented = represented | bit
+                local peer = teammate.player
+                local deficit = math.max(0, peer:GetEffectiveMaxHearts() - peer:GetHearts())
+                party[#party + 1] = {
+                    id = teammate.id,
+                    player = peer,
+                    items = peer:GetCollectibleCount(),
+                    keys = peer:GetNumKeys(),
+                    coins = peer:GetNumCoins(),
+                    needsHeal = peer:CanPickRedHearts() and deficit > 0,
+                    redDeficit = deficit,
+                    available = peer:CanPickupItem(),
+                }
+            end
+        end
+        return party
+    end
     function observe.read(frame, info)
         if info.ready ~= 1 or not bridge.ready() then
             return nil, "view_not_ready"
@@ -186,7 +211,12 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 and not player:IsCoopGhost()
                 and not player:IsDead()
             then
-                local teammate = { player = player, id = actor.owner .. ":" .. actor.index }
+                local teammate = {
+                    player = player,
+                    id = actor.owner .. ":" .. actor.index,
+                    owner = actor.owner,
+                    room = at.index,
+                }
                 teammates[#teammates + 1] = teammate
             end
         end
@@ -389,24 +419,50 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             if claimWorld ~= result.world or claimRoom ~= result.room then
                 claimWorld, claimRoom, claims = result.world, result.room, {}
             end
-            local party = {}
-            if result.greed and not companion then
-                for _, teammate in ipairs(teammates) do
-                    local peer = teammate.player
-                    party[#party + 1] = {
-                        id = teammate.id,
-                        player = peer,
-                        items = peer:GetCollectibleCount(),
-                        keys = peer:GetNumKeys(),
-                        coins = peer:GetNumCoins(),
-                        needsHeal = peer:CanPickRedHearts()
-                            and peer:GetHearts() < peer:GetEffectiveMaxHearts(),
-                        redDeficit = math.max(0, peer:GetEffectiveMaxHearts() - peer:GetHearts()),
-                        available = peer:CanPickupItem(),
-                    }
+            local party, nextClaims = nil, {}
+            local function reserveItem(value, pickup, meta)
+                if not localActor or not value.itemScore or pickup.Price < 0 then
+                    return
+                end
+                if
+                    not result.greed
+                    and (
+                        (info.challenge or 0) ~= 0
+                        or not result.clear
+                        or pickup.Price ~= 0
+                        or pickup.SubType <= 0
+                        or #teammates < 2
+                    )
+                then
+                    return
+                end
+                -- Only read team inventory when there is a pedestal to share.
+                party = party or recipients(teammates, result, roomKey)
+                if not result.greed and #party < 2 then
+                    return
+                end
+                -- A cycling pedestal can change subtype many times per second.
+                -- Refresh the ranking but never renew its deadline by rerolling.
+                local first = claims[value.id] or info.tick
+                nextClaims[value.id] = first
+                local pending = info.tick - first
+                    < (result.greed and greedClaimTicks or roomClaimTicks)
+                if not result.greed and result.boss then
+                    -- Native Boss pedestals refill for successive players. The
+                    -- planner already limits each seat to one reward per room.
+                    result.waitForLoot = result.waitForLoot or pending
+                    return
+                end
+                for _, peer in ipairs(party) do
+                    peer.owned = peer.player:HasCollectible(pickup.SubType)
+                end
+                local recipient = items.recipient(meta, party, pickup.Price)
+                value.recipient = recipient and recipient.id
+                value.reserved = pending and recipient and recipient.id ~= localActor
+                if not result.greed and value.reserved then
+                    result.waitForLoot = true
                 end
             end
-            local nextClaims = {}
             result.shop = room:GetType() == RoomType.ROOM_SHOP
             if info.authority == 0 then
                 local status = networkStatus and networkStatus() or {}
@@ -703,25 +759,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 owned = player:HasCollectible(pickup.SubType),
                             }
                             value.itemScore = items.score(meta, p)
-                            if
-                                result.greed
-                                and not companion
-                                and value.itemScore
-                                and pickup.Price >= 0
-                            then
-                                for _, peer in ipairs(party) do
-                                    peer.owned = peer.player:HasCollectible(pickup.SubType)
-                                end
-                                local recipient = items.recipient(meta, party, pickup.Price)
-                                local first = claims[value.id] or info.tick
-                                nextClaims[value.id] = first
-                                -- Do not reserve forever for a peer that cannot
-                                -- reach/collect it. The floor FSM also bounds loot.
-                                value.reserved = recipient
-                                    and recipient.id ~= localActor
-                                    and info.tick - first < 600
-                                value.recipient = recipient and recipient.id
-                            end
+                            reserveItem(value, pickup, meta)
                         end
                         value.key = variant == PickupVariant.PICKUP_KEY
                         value.recovery = variant == PickupVariant.PICKUP_HEART
