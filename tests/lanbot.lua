@@ -581,6 +581,54 @@ test("combat styles change actual positioning and ignore invulnerable targets", 
     local corner = assert(combat.goal(obs, target, "balanced"))
     assert(nav.passable(obs.map, corner.x, corner.y, obs.actor.radius))
 end)
+test("delayed tears use the edge of range only against a lone contact boss", function()
+    local obs = snapshot()
+    local boss = {
+        id = "boss",
+        x = 390,
+        y = 160,
+        radius = 29,
+        attackable = true,
+        contact = true,
+        boss = true,
+    }
+    obs.clear, obs.dangers, obs.actor.tearSpeed = false, { boss }, 300
+    local function distance()
+        local lane = assert(combat.goal(obs, boss, "balanced"))
+        assert(nav.passable(obs.map, lane.x, lane.y, obs.actor.radius))
+        return nav.distance(lane, boss)
+    end
+    local direct = distance()
+    obs.controlDelay = 1 / 30 + 0.15
+    local delayed = distance()
+    assert(delayed > direct and delayed <= obs.actor.range + boss.radius)
+    obs.actor.tearSpeed = nil
+    assert(distance() == direct, "Overextended an unsupported weapon")
+    obs.actor.tearSpeed = 300
+    obs.dangers[2] = { x = 410, y = 40, radius = 4 }
+    assert(distance() < direct, "Prioritized a boss lane over other hazards")
+end)
+test("a delayed sidestep follows the incoming charge axis", function()
+    local obs = snapshot()
+    obs.clear, obs.actor.tearSpeed, obs.controlDelay = false, 300, 1 / 30 + 0.15
+    local p = obs.actor
+    p.x, p.y = 220, 180
+    for _, axis in ipairs({ { 1, 0, 12 }, { -1, 0, 12 }, { 0, 1, 3 }, { 0, -1, 3 } }) do
+        obs.dangers = {
+            {
+                x = p.x + axis[1] * 175,
+                y = p.y + axis[2] * 175,
+                vx = -axis[1] * 560,
+                vy = -axis[2] * 560,
+                radius = 25,
+                contact = true,
+                boss = true,
+            },
+        }
+        local move = combat.move(obs, nil, "balanced", 0)
+        assert(move ~= 0 and move & axis[3] == move, "Failed to move across a head-on charge")
+    end
+end)
 test("all nine movements evaluated; incoming bullet is avoided", function()
     local obs = snapshot()
     obs.dangers = { { x = 250, y = 160, vx = -300, vy = 0, radius = 5 } }

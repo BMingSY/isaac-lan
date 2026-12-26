@@ -147,13 +147,29 @@ return function(nav, hazards, items)
             end
         end
     end
+    local tapRangeFraction, tapHorizon = 0.75, 0.35
+    local contactSteps, tapSteps = 16, 1
+    local function loneBoss(obs, enemy)
+        return enemy and enemy.boss and enemy.contact and not obs.actor.melee and #obs.dangers == 1
+    end
+    local function needsLeadRoom(obs)
+        local p = obs.actor
+        -- Commands still in flight can consume the usual ten percent of range.
+        return p.tearSpeed
+            and ((obs.controlDelay or 1 / 30) - 1 / 30) * p.speed
+                > p.range * (1 - bossRangeFraction)
+    end
     function combat.goal(obs, target, style, available, previous)
         local p, settings = obs.actor, combat.styles[style]
         local distance = math.max(p.radius + target.radius + 18, p.range * settings.distance)
         -- Against a lone contact boss allow time to sidestep its first rush.
         -- Keep normal lanes during volleys, with adds, and for melee swings.
-        if target.boss and target.contact and not p.melee and #obs.dangers == 1 then
+        if loneBoss(obs, target) then
             distance = math.max(distance, p.range * bossRangeFraction)
+            if needsLeadRoom(obs) then
+                -- Aim at the near edge, with one render step to spare.
+                distance = math.max(distance, p.range + target.radius - p.speed / 60)
+            end
         end
         local best, score
         -- Shorten tear flight against a crossing target before it can turn.
@@ -313,6 +329,14 @@ return function(nav, hazards, items)
         end
         return (minimumTurns - open) * settings.risk * cornerPenalty
     end
+    local function rushCrosses(obs, boss, vx, vy, horizon, margin)
+        local p = obs.actor
+        if vx * (p.x - boss.x) + vy * (p.y - boss.y) <= 0 then
+            return false
+        end
+        local x, y = boss.x + vx * horizon, boss.y + vy * horizon
+        return nav.segmentDistance(p.x, p.y, boss.x, boss.y, x, y) < p.radius + boss.radius + margin
+    end
     function combat.move(obs, goal, style, previous, door, entering, target)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
@@ -399,6 +423,22 @@ return function(nav, hazards, items)
                 startVy = 0
             end
             elapsed = elapsed + dt
+        end
+        local boss = obs.dangers[1]
+        local prepare = not obs.clear and not door and loneBoss(obs, boss) and needsLeadRoom(obs)
+        local brake, chargeX, chargeY, preserveLane
+        if prepare then
+            local vx, vy = boss.vx or 0, boss.vy or 0
+            local speed = math.sqrt(vx * vx + vy * vy)
+            local horizon = delay + (obs.age or 0) + contactSteps / 30
+            if speed > p.speed and rushCrosses(obs, boss, vx, vy, horizon, settings.margin) then
+                chargeX, chargeY = vx / speed, vy / speed
+            elseif goal and target and target.id == boss.id then
+                brake = speed < p.speed
+                    and nav.distance(p, boss) >= p.range * tapRangeFraction
+                    and nav.distance(p, goal) < p.speed * tapHorizon
+                preserveLane = combat.aimed(obs, target)
+            end
         end
         local function trajectory(state, direction, steps)
             local x, y, vx, vy = state.x, state.y, state.vx, state.vy
@@ -493,7 +533,13 @@ return function(nav, hazards, items)
                         then
                             nextY, vy = y, 0
                         end
-                        if nextX == x and nextY == y and direction[3] ~= 0 then
+                        -- Tiny residual motion along a wall is not progress
+                        -- when every commanded axis is blocked.
+                        if
+                            direction[3] ~= 0
+                            and (nextX == x or prepare and target and direction[1] == 0)
+                            and (nextY == y or prepare and target and direction[2] == 0)
+                        then
                             score = score + settings.risk * 0.1
                         end
                     elseif arrived then
@@ -553,13 +599,16 @@ return function(nav, hazards, items)
                 score = score
                     + (math.min(dx, dy) + math.abs(math.max(dx, dy) - space)) * distanceWeight
             end
+            if preserveLane then
+                local offset = math.min(math.abs(state.x - boss.x), math.abs(state.y - boss.y))
+                score = score + offset * distanceWeight
+            end
             if surrounded then
                 score = score + escapeCost(obs, state, settings)
             end
             if goal then
-                score = score
-                    + nav.distance({ x = state.progressX, y = state.progressY }, goal)
-                        * distanceWeight
+                local progress = brake and state or { x = state.progressX, y = state.progressY }
+                score = score + nav.distance(progress, goal) * distanceWeight
                 -- Under fire, prefer dodges which leave the target in range.
                 -- The capped cost is far below even one imminent collision.
                 if projectilePressure and target then
@@ -595,10 +644,23 @@ return function(nav, hazards, items)
             time = delay,
         }
         for _, direction in ipairs(directions) do
-            local predicted = trajectory(initial, direction, contact and 16 or 10)
+            local predicted
+            if brake then
+                -- Score a tap followed by the full coast to the edge of range.
+                local prefix = trajectory(initial, direction, tapSteps)
+                predicted = prefix and trajectory(prefix, directions[1], contactSteps - tapSteps)
+            else
+                predicted = trajectory(initial, direction, contact and contactSteps or 10)
+            end
             if predicted then
-                local continuity = direction[3] ~= previous and (contact and 12 or 3) or 0
+                local continuity = direction[3] ~= previous and (contact and not brake and 12 or 3)
+                    or 0
                 local score = value(predicted) + continuity
+                if chargeX then
+                    -- Prefer a lateral escape when a charge can outpace us.
+                    local along = chargeX * direction[1] + chargeY * direction[2]
+                    score = score + settings.risk * math.abs(along)
+                end
                 if score < bestScore then
                     best, bestScore = direction[3], score
                 end
