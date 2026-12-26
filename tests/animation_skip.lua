@@ -34,9 +34,14 @@ local function setup(players)
                 return requested
             end,
             skip = function(kind, id, epoch)
+                if node.blockSkip then
+                    return false
+                end
                 if node.view.kind == kind and node.view.id == id and node.view.epoch == epoch then
                     node.skips[#node.skips + 1] = { kind, id, epoch }
-                    node.view.kind, node.view.floorReady = kinds.none, true
+                    if not node.holdScene then
+                        node.view.kind, node.view.floorReady = kinds.none, true
+                    end
                 elseif slot ~= 0 or kind ~= kinds.boss then
                     return false
                 end
@@ -228,6 +233,43 @@ spoof[1] = 2
 nodes[0].inbox = { spoof, { 1, "invalid" } }
 poll()
 assert(#nodes[0].skips == 0)
+-- Only historical floor dreams can be accelerated locally. A rejected
+-- native confirmation is retried, while a fading scene is only confirmed once.
+setup(2)
+watch(kinds.floor, 1, 3)
+for _, node in pairs(nodes) do
+    node.status.lockstep, node.status.replaying, node.status.replayChangingFloor = true, true, true
+    node.status.replayTick, node.status.replayTarget = 150, 180
+end
+local replay = nodes[1]
+replay.blockSkip, replay.holdScene = true, true
+poll()
+assert(#replay.skips == 0)
+replay.blockSkip = false
+poll()
+assert(#replay.skips == 1 and #nodes[0].skips == 0)
+assert(#nodes[0].inbox == 0 and #replay.inbox == 0 and nodes[0].status.skipVotes == 0)
+for _, packet in ipairs(sent) do
+    assert(packet.sender == 0, "Replaying a dream voted on the live event")
+end
+replay.view.epoch, replay.view.id = 2, 2
+poll()
+assert(#replay.skips == 2 and replay.skips[2][3] == 2)
+replay.view.epoch, replay.view.id = 3, 2
+poll()
+replay.view.id, replay.status.replayTick = 3, 180
+poll()
+replay.status.replayTick, replay.status.replayChangingFloor = 150, false
+poll()
+replay.status.replayChangingFloor, replay.status.lockstep = true, false
+poll()
+replay.status.lockstep, replay.status.replaying = true, false
+poll()
+replay.status.replaying, replay.view.kind = true, kinds.boss
+poll()
+replay.view.kind = kinds.personal
+poll()
+assert(#replay.skips == 2, "Replay confirmation escaped its historical floor event")
 -- Native personal scenes use the same button without sending a team vote.
 setup(2)
 nodes[1].view.kind, nodes[1].view.id = kinds.personal, 1

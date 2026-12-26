@@ -68,23 +68,43 @@ local function probe(...)
     end, sameRoom)
 end
 local baseline = probe(player, tear, enemy)
+sameRoom.player_owner = function()
+    return 1
+end
+local traced, trace = probe(player, tear, enemy)
+assert(traced == baseline and trace:match("^room=0/84 p1%.0=%x+%[%]$"))
+player.GetNumCoins = function()
+    return 9
+end
+local changed, coins = probe(enemy, tear)
+assert(changed ~= baseline and coins:find("coins=9", 1, true))
+player.GetNumCoins = zero
 owned = { { id = 2, count = 1 } }
-local passive = probe(enemy, tear)
+local passive, itemTrace = probe(enemy, tear)
+assert(itemTrace:find("passive.2=1", 1, true))
 owned[1].id = 3
 assert(probe(enemy, tear) ~= passive)
+for i = 1, 300 do
+    owned[i] = { id = i, count = 1 }
+end
+local full, clipped = probe(enemy, tear)
+assert(clipped:find("truncated", 1, true) and not clipped:find("passive.300=", 1, true))
+owned[300].count = 2
+assert(probe(enemy, tear) ~= full, "Diagnostic limit truncated the digest")
 owned = {}
-for _, name in ipairs({
-    "GetActiveItem",
-    "GetActiveCharge",
-    "GetBatteryCharge",
-    "GetTrinket",
-    "GetCard",
-    "GetPill",
+for name, field in pairs({
+    GetActiveItem = "active",
+    GetActiveCharge = "charge",
+    GetBatteryCharge = "battery",
+    GetTrinket = "trinket",
+    GetCard = "card",
+    GetPill = "pill",
 }) do
     player[name] = function(_, slot)
         return slot == 1 and 2 or 0
     end
-    assert(probe(enemy, tear) ~= baseline, name)
+    local value, details = probe(enemy, tear)
+    assert(value ~= baseline and details:find(field .. ".1=2", 1, true), name)
     player[name] = zero
 end
 assert(probe(enemy, effect, tear) == baseline)
@@ -123,7 +143,8 @@ assert(probe(pedestal) ~= generated)
 active = -2
 local held = probe(pedestal)
 active = 0xfffffffe
-assert(probe(pedestal) == held)
+local normalized, details = probe(pedestal)
+assert(normalized == held and details:find("active.0=4294967294", 1, true))
 active = 0
 assert(probe(pedestal) ~= held)
 

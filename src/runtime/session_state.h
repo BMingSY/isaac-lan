@@ -28,9 +28,11 @@ struct SessionView {
     std::optional<std::pair<std::uint8_t, std::uint8_t>> autosaveFloor;
     std::optional<lan::WorldState> authoritative, replicaPending;
     std::optional<unsigned> pendingChallengeFinish;
+    std::string lockstepInventory;
     void stop() {
         gated = pendingHalf = playingEnding = playingCinematic = cinematicReady = false;
         pendingChallengeFinish.reset();
+        lockstepInventory.clear();
         firstFloor = false;
         autosaveFloor.reset();
     }

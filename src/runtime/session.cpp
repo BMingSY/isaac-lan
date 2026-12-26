@@ -2791,15 +2791,22 @@ std::uint64_t lockstepDigest() {
     }
     std::size_t size = 0;
     const auto details = lua.toString(state, -1, nullptr);
-    const std::string detail = details ? details : "";
+    std::string detail = details ? details : "";
     const auto data = lua.toString(state, -2, &size);
     const auto hash = lan::snapshotHash({reinterpret_cast<const std::uint8_t*>(data), size});
     lua.setTop(state, top);
     if (!size)
         throw std::runtime_error("Empty lockstep digest");
-    if (logger)
+    if (logger) {
+        // Each run log is independently readable. Unchanged inventories
+        // refer to the last complete record, including room and actor keys.
+        const bool changed = detail != view.lockstepInventory;
+        if (changed)
+            view.lockstepInventory = std::move(detail);
         logger("lockstep_check tick=" + std::to_string(currentTick) +
-               " digest=" + std::to_string(hash) + " " + detail);
+               " digest=" + std::to_string(hash) +
+               (changed ? " inventory=full " + view.lockstepInventory : " inventory=same"));
+    }
     return hash;
 }
 } // namespace

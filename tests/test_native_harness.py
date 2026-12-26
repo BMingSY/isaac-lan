@@ -1515,12 +1515,17 @@ def test_lockstep_warm_and_cold_rejoin(tmp_path, change, expected):
     guest = (
         start
         + prefix
-        + "lockstep_replay=START from=8\nlockstep_replay=LIVE tick=43\n"
-        + "lockstep_replay=START from=0\n"
+        + "[2026-12-26 14:30:00.000+08:00] floor_transaction=BEGIN\n"
+        + "[2026-12-26 14:30:03.000+08:00] floor_transaction=COMPLETE stage=2\n"
+        + "[2026-12-26 14:30:04.000+08:00] lockstep_replay=START from=8\n"
+        + "[2026-12-26 14:30:04.200+08:00] lockstep_replay=LIVE tick=43\n"
+        + "[2026-12-26 14:30:05.000+08:00] lockstep_replay=START from=0\n"
         + start
         + prefix
+        + "[2026-12-26 14:30:05.300+08:00] floor_transaction=BEGIN\n"
+        + "[2026-12-26 14:30:05.550+08:00] floor_transaction=COMPLETE stage=2\n"
         + resumed
-        + "lockstep_replay=LIVE tick=74\n"
+        + "[2026-12-26 14:30:06.000+08:00] lockstep_replay=LIVE tick=74\n"
     )
     host = {
         "host_restart": host + start + prefix,
@@ -1540,6 +1545,11 @@ def test_lockstep_warm_and_cold_rejoin(tmp_path, change, expected):
     report = {"passed": True}
     check_lockstep(tmp_path, report, replay=True)
     assert report["passed"] is expected
+    if change == "ok":
+        assert report["lockstep"]["handoffs"] == [
+            {"from": 8, "live": 43, "elapsed_ms": 200, "floors_ms": []},
+            {"from": 0, "live": 74, "elapsed_ms": 1000, "floors_ms": [250]},
+        ]
 
 
 @pytest.mark.parametrize(
