@@ -7,7 +7,8 @@ from statistics import mean
 
 from offline_lua import LuaWorker
 
-SCENARIOS = ("strafe", "dash", "barrage")
+DEFAULT_SCENARIOS = ("strafe", "dash", "barrage")
+BOSS_SCENARIOS = ("boss-charge", "boss-slam")
 SEEDS = (1, 7, 19)
 LATENCIES = (0, 75)
 
@@ -40,12 +41,12 @@ def measure(worker, scenario, latency, seeds, timing):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scenario", choices=SCENARIOS, action="append")
+    parser.add_argument("--scenario", choices=DEFAULT_SCENARIOS + BOSS_SCENARIOS, action="append")
     parser.add_argument("--latency-ms", type=int, action="append", help="One-way delay")
     parser.add_argument("--seed", type=int, action="append")
     parser.add_argument("--timing", action="store_true", help="Include Lua decision CPU times")
     args = parser.parse_args()
-    scenarios = args.scenario or SCENARIOS
+    scenarios = args.scenario or DEFAULT_SCENARIOS
     latencies = args.latency_ms or LATENCIES
     seeds = args.seed or SEEDS
     if any(len(set(values)) != len(values) for values in (scenarios, latencies, seeds)):

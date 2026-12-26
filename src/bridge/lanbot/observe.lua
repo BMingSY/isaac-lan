@@ -1,4 +1,4 @@
-return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
+return function(native, bridge, nav, terrain, items, actorPose, networkStatus, weaponPose)
     local observe = {}
     terrain = terrain()
     local observedTick, observedAt
@@ -7,6 +7,52 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
     local maxDangers, threatHorizon = 64, 1 / 3
     local meleeReach, baseTearSpeed = 72, 300
+    local chargeWeapons = {
+        WeaponType.WEAPON_BRIMSTONE,
+        WeaponType.WEAPON_KNIFE,
+        WeaponType.WEAPON_TECH_X,
+    }
+    local framesPerTick, fallbackCycles, minimumHold = 2, 3, 30
+    local function observeWeapon(p, player, authority, bytes)
+        for _, kind in ipairs(chargeWeapons) do
+            if player:HasWeaponType(kind) then
+                p.weapon = kind
+                break
+            end
+        end
+        if p.weapon and weaponPose then
+            if authority == 1 and native.actor_pose then
+                bytes = native.actor_pose(player:GetSprite())
+            end
+            local weapon = bytes and weaponPose.read(bytes)[weaponPose.primarySlot]
+            if
+                weapon
+                and weapon.kind == p.weapon
+                and weapon.chargeLimit > 0
+                and weapon.charge >= 0
+            then
+                -- Native charge counts 30 Hz updates. LANBot uses 60 Hz frame numbers.
+                p.charge = math.ceil(weapon.chargeLimit) * framesPerTick
+                p.chargeProgress = math.min(1, weapon.charge / weapon.chargeLimit)
+                return
+            end
+        end
+        if p.weapon or player:HasCollectible(CollectibleType.COLLECTIBLE_CHOCOLATE_MILK) then
+            local estimate = (player.MaxFireDelay + 1) * fallbackCycles * framesPerTick
+            p.charge = math.max(minimumHold, math.ceil(estimate))
+        elseif
+            player:HasWeaponType(WeaponType.WEAPON_BONE)
+            or player:HasWeaponType(WeaponType.WEAPON_SPIRIT_SWORD)
+        then
+            p.melee, p.range, p.homing = true, math.min(meleeReach, p.range), false
+        elseif
+            not p.homing
+            and player:HasWeaponType(WeaponType.WEAPON_TEARS)
+            and player.ShotSpeed > 0
+        then
+            p.tearSpeed = player.ShotSpeed * baseTearSpeed
+        end
+    end
     local function closestApproach(p, danger, age, horizon)
         if danger.bx then
             return nav.segmentDistance(p.x, p.y, danger.x, danger.y, danger.bx, danger.by)
@@ -189,8 +235,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
             -- Players integrate movement at 60 Hz; NPC/projectile velocities
             -- belong to the ordinary 30 Hz simulation updates.
             p.vx, p.vy = player.Velocity.X * 60, player.Velocity.Y * 60
+            local pose, poseBytes
             if info.authority == 0 and actorPose then
-                local pose = actorPose(player)
+                pose, poseBytes = actorPose(player)
                 if not pose then
                     return
                 end
@@ -211,25 +258,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
             if player:GetPlayerType() == PlayerType.PLAYER_AZAZEL then
                 p.range = math.min(p.range, 120)
             end
-            if
-                player:HasWeaponType(WeaponType.WEAPON_BRIMSTONE)
-                or player:HasWeaponType(WeaponType.WEAPON_KNIFE)
-                or player:HasWeaponType(WeaponType.WEAPON_TECH_X)
-                or player:HasCollectible(CollectibleType.COLLECTIBLE_CHOCOLATE_MILK)
-            then
-                p.charge = math.max(30, math.ceil((player.MaxFireDelay + 1) * 6))
-            elseif
-                player:HasWeaponType(WeaponType.WEAPON_BONE)
-                or player:HasWeaponType(WeaponType.WEAPON_SPIRIT_SWORD)
-            then
-                p.melee, p.range, p.homing = true, math.min(meleeReach, p.range), false
-            elseif
-                not p.homing
-                and player:HasWeaponType(WeaponType.WEAPON_TEARS)
-                and player.ShotSpeed > 0
-            then
-                p.tearSpeed = player.ShotSpeed * baseTearSpeed
-            end
+            observeWeapon(p, player, info.authority, poseBytes)
             local origin = room:GetGridPosition(0)
             local level = game:GetLevel()
             local function roomKey(index)
@@ -545,10 +574,15 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                         and e.HitPoints > 0
                         and not friendly(e)
                     then
-                        value.attackable = (e:GetEntityFlags() & EntityFlag.FLAG_NO_TARGET) == 0
+                        local targetable = (e:GetEntityFlags() & EntityFlag.FLAG_NO_TARGET) == 0
+                        value.attackable = targetable
                             and not e:IsInvincible()
                             and (info.authority == 0 or e:IsVulnerableEnemy())
-                        value.threat = e:IsBoss() and 2 or 1
+                        value.boss = e:IsBoss()
+                        if value.boss then
+                            value.hidden = not targetable or e.Visible == false
+                        end
+                        value.threat = value.boss and 2 or 1
                         value.health = e.HitPoints
                         -- Replica collision classes are deliberately disabled;
                         -- the synchronized damage value still describes danger.

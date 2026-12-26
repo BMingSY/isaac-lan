@@ -39,7 +39,7 @@ player.ToPlayer = function()
 end
 local vector
 vector = function(value)
-    return setmetatable({ value[1], value[2] }, {
+    return setmetatable({ value[1], value[2], X = value[1], Y = value[2] }, {
         __mul = function(a, b)
             return vector({ a[1] * b, a[2] * b })
         end,
@@ -97,6 +97,7 @@ local replica = createReplica({
         end,
     },
     vec = vector,
+    pose = dofile(root .. "/src/bridge/sync/actor_pose.lua"),
     playerType = 1,
     pointer = function(p)
         local pointer = { Ref = p }
@@ -306,7 +307,7 @@ local function packet(tick, nextEpoch)
                 { 123, 1, 0, 0, 1, { 10, 20 }, { 0, 0 }, {}, {}, {} },
                 { 0, {}, 0, {}, 0, {}, 0, {}, false },
                 {},
-                false,
+                "pose-" .. tick,
                 false,
                 false,
                 { 1, 1, 0 },
@@ -340,6 +341,8 @@ assert(refreshItems, "First inventory was not reconciled")
 assert(table.concat(trace, ",") == expected)
 local tick, actors, motion = replica.present("", 0)
 assert(tick == 1 and #actors == 1 and motion[123], "Room entry lost the arriving actor")
+local position, pose = replica.actorPose(player)
+assert(position.x == 10 and pose == "pose-1")
 trace = {}
 committed, modStates = replica.apply(packet(1), 1, 0)
 assert(committed and modStates[1][4][1][2] == "1")
@@ -375,11 +378,14 @@ fail = "music"
 assert(not pcall(replica.apply, packet(3), 3, 0))
 assert(trace[#trace] == "music" and not scope)
 assert(replica.present("", 0) == 2)
+assert(select(2, replica.actorPose(player)) == "pose-2", "Exposed an uncommitted weapon pose")
 fail, trace, roomIndex = nil, {}, 85
 current = { -1, 0 }
 assert(replica.apply(packet(3), 3, 0))
 assert(table.concat(trace, ",") == expected)
 replica.resetView()
+position, pose = replica.actorPose(player)
+assert(not position and not pose, "Previous room's weapon pose survived a reset")
 epoch, roomIndex = 2, 84
 current = { 0, 0 }
 assert(not replica.apply(packet(4, 1), 4, 0))

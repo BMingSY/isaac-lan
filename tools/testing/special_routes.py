@@ -301,6 +301,10 @@ def lanbot_behavior_passed(checkpoints):
         "red-fire-obstacle",
         "follow-party",
         "moving-target",
+        "brimstone",
+        "tech-x",
+        "knife",
+        "boss",
     }
     checks = [
         re.search(r"LANBOT_CASE (\S+) passed=(true|false)(?: |$)", line) for line in checkpoints

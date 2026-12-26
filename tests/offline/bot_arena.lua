@@ -16,11 +16,15 @@ return function(root)
         end
         return result
     end
+    local left, right, top, bottom = 72, 568, 152, 408
+    local function atWall(e)
+        return e.x <= left or e.x >= right or e.y <= top or e.y >= bottom
+    end
     local function physical(e, dx, dy, dt)
         -- Native walking slides along solid boundaries. Grid queries are not
         -- delegated to the navigation module under test.
-        e.x = math.max(72, math.min(568, e.x + dx * dt))
-        e.y = math.max(152, math.min(408, e.y + dy * dt))
+        e.x = math.max(left, math.min(right, e.x + dx * dt))
+        e.y = math.max(top, math.min(bottom, e.y + dy * dt))
     end
     return function(latency, stationary, timing)
         local frame, mask, previous = 0, 0, 0
@@ -46,8 +50,14 @@ return function(root)
             keys = 0,
             items = 0,
         }
-        local world =
-            { player = player, switches = 0, blocked = 0, physical = physical, decisionTime = 0 }
+        local world = {
+            player = player,
+            switches = 0,
+            blocked = 0,
+            physical = physical,
+            atWall = atWall,
+            decisionTime = 0,
+        }
         local function copies(values)
             local result = {}
             for i, e in ipairs(values) do
@@ -113,6 +123,7 @@ return function(root)
                         speed = player.speed * 0.7,
                     },
                     clear = false,
+                    boss = world.boss,
                     partyReady = false,
                     pickups = {},
                     doors = {},

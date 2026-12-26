@@ -45,7 +45,7 @@ def test_response_suite_selects_only_requested_cases(tmp_path):
         build_suite(output, ["unknown"])
 
 
-def test_lanbot_behavior_requires_all_ten_successes():
+def test_lanbot_behavior_requires_all_successes():
     names = [
         "exit-pickup",
         "arrival",
@@ -59,6 +59,10 @@ def test_lanbot_behavior_requires_all_ten_successes():
         "red-fire-obstacle",
         "follow-party",
         "moving-target",
+        "brimstone",
+        "tech-x",
+        "knife",
+        "boss",
     ]
     checks = ["LANBOT_CASE " + name + " passed=true detail" for name in names]
     assert lanbot_behavior_passed(checks)

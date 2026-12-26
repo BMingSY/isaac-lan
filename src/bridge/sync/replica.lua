@@ -445,7 +445,9 @@ return function(fields)
                 local id = actor[Actor.entity][Entity.id]
                 local current = ref(id)
                 if current and deps.hash(current) == hash then
-                    return deps.pose(motion, id, native.player_owner(player), deps.now())
+                    local pose = deps.pose(motion, id, native.player_owner(player), deps.now())
+                    -- The replica's rendered weapon may already include pending input.
+                    return pose, pose and actor[Actor.pose]
                 end
             end
         end
