@@ -1,4 +1,4 @@
-return function(nav, hazards)
+return function(nav, hazards, items)
     local combat = {}
     combat.styles = {
         aggressive = { risk = 1900, margin = 5, distance = 0.55 },
@@ -18,12 +18,33 @@ return function(nav, hazards)
     }
     local crowdSize = 3
     local aimTimeout, retryDelay = 240, 150
-    local escapeHold, healRange = 8, 150
+    local escapeHold = 8
+    local sharedTargetCost, maxTargetCost = 85, 170
+    local lanePenalty, movementPenalty = 140, 45
+    -- Prefer separate shooting positions, but don't turn an ally into a
+    -- solid obstacle in a doorway or a reason to run through a projectile.
+    local function crowding(obs, point)
+        if not obs.squad then
+            return 0
+        end
+        local clearance = obs.map.step + obs.actor.radius
+        local nearest = clearance
+        for _, ally in ipairs(obs.squad.allies) do
+            nearest = math.min(nearest, nav.distance(ally, point))
+        end
+        if obs.assignments then
+            for _, lane in ipairs(obs.assignments.lanes) do
+                nearest = math.min(nearest, nav.distance(lane, point))
+            end
+        end
+        return 1 - nearest / clearance
+    end
     function combat.target(obs, style, previous, ignored)
         local target, best
         for _, enemy in ipairs(obs.enemies) do
             if enemy.attackable then
-                local score = nav.distance(obs.actor, enemy) - (enemy.threat or 0) * 25
+                local distance = nav.distance(obs.actor, enemy)
+                local score = distance - (enemy.threat or 0) * 25
                 if style == "aggressive" then
                     score = score - (enemy.threat or 0) * 40
                 end
@@ -35,11 +56,11 @@ return function(nav, hazards)
                 end
                 local dx, dy = enemy.x - obs.actor.x, enemy.y - obs.actor.y
                 local closing = dx * (enemy.vx or 0) + dy * (enemy.vy or 0) < 0
-                if
-                    closing
-                    and nav.distance(obs.actor, enemy) < obs.actor.radius + enemy.radius + 60
-                then
+                if closing and distance < obs.actor.radius + enemy.radius + 60 then
                     score = score - 125
+                elseif obs.assignments then
+                    local covering = obs.assignments.targets[enemy.id] or 0
+                    score = score + math.min(maxTargetCost, covering * sharedTargetCost)
                 end
                 if enemy.id == previous then
                     score = score - 40
@@ -100,13 +121,13 @@ return function(nav, hazards)
         if obs.frame < (memory.escapeUntil or 0) then
             return { task = "evade" }
         end
-        if p.health <= 2 and not obs.clear then
+        if p.health <= items.criticalHealth and (not obs.clear or obs.squad) then
             local best, distance
             for _, item in ipairs(obs.pickups) do
                 if item.heal and not item.paid and not item.reserved and available(item.id) then
                     local d = nav.distance(p, item)
                     if
-                        d < (distance or healRange)
+                        d < (distance or items.recoveryRange)
                         and nav.line(obs.map, p, item, p.radius)
                         and hazards.risk(obs, p, item, 0, d / p.speed + horizon, settings)
                             < settings.risk * 0.05
@@ -136,6 +157,7 @@ return function(nav, hazards)
                 }
                 local value = nav.distance(p, goal)
                     + (distance - range) * 0.7
+                    + lanePenalty * crowding(obs, goal)
                     + hazards.risk(obs, goal, goal, 0, 0.35, settings)
                 if goal.id == previous then
                     value = value - 20
@@ -474,6 +496,9 @@ return function(nav, hazards)
         end
         local function value(state)
             local score = state.score
+            if obs.squad and not obs.clear and goal and not door then
+                score = score + movementPenalty * crowding(obs, state)
+            end
             if surrounded then
                 score = score + escapeCost(obs, state, settings)
             end

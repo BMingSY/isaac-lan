@@ -1,6 +1,7 @@
 return function(env, modules)
     local nav = modules["lanbot/navigation"]
-    local combat = modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav))
+    local combat =
+        modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav), modules["lanbot/items"])
     local planner = modules["lanbot/planner"](nav, modules["lanbot/greed"], modules["lanbot/items"])
     local bot = {
         state = "off",
@@ -154,7 +155,7 @@ return function(env, modules)
         end
         return bot.status()
     end
-    local function decide(frame)
+    local function decide(frame, assignments)
         local info = env.info()
         if info.active ~= 1 then
             bot.reset()
@@ -198,12 +199,17 @@ return function(env, modules)
         obs.map.allowedExit = nil
         obs.map.allowedPickup = nil
         obs.map.gridRecovery = obs.clear == true
+        obs.assignments = nil
+        if assignments and obs.squad then
+            local team = assignments[obs.room] or { targets = {}, lanes = {} }
+            assignments[obs.room], obs.assignments = team, team
+        end
         local breaking = bot.plan:obstacle(obs)
         local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
         local goal = bot.plan:arrival(obs)
         local interrupt = not goal
-            and not obs.clear
+            and (not obs.clear or obs.squad and obs.leader and obs.leader.room == obs.room)
             and combat.interrupt(obs, bot, function(id)
                 return bot.plan:available(id, frame)
             end)
@@ -290,13 +296,25 @@ return function(env, modules)
         while #inputs > 32 or #inputs > 1 and inputs[2].at < obs.now - 0.4 do
             table.remove(inputs, 1)
         end
+        if
+            obs.assignments
+            and target
+            and not blocked
+            and (bot.task == "attack" or bot.task == "kite")
+        then
+            local team = obs.assignments
+            team.targets[target.id] = (team.targets[target.id] or 0) + 1
+            if bot.task == "attack" and goal then
+                team.lanes[#team.lanes + 1] = goal
+            end
+        end
         local shoot = combat.shoot(obs, target, bot)
         env.input(true, move | shoot)
         bot.stats.frames = bot.stats.frames + 1
         bot.stats.maxMs = math.max(bot.stats.maxMs, env.clock() - start)
     end
-    function bot.step(frame)
-        local ok, error = pcall(decide, frame)
+    function bot.step(frame, assignments)
+        local ok, error = pcall(decide, frame, assignments)
         if not ok then
             release()
             bot.state, bot.task, bot.reason = "paused", "wait", "decision_error"

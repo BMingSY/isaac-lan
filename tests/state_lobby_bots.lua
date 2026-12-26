@@ -4,10 +4,11 @@ local native, config = _IsaacLan, _IsaacLanTest
 local frame, phase = _IsaacLanFrame, native.net_phases()
 local solo = config.soloMode ~= nil
 local hosting = config.host or solo
-local bots = config.route == "lobby-solo" and 0 or 1
+local teamwork = config.route == "lobby-teamwork"
+local bots = config.route == "lobby-solo" and 0 or teamwork and 2 or 1
 local humans = solo and 1 or 2
 local renders, linked, chosen, started, done = 0, false, false, false, false
-local placed, followed, saving, resuming, savedOptions, savedMode
+local placed, followed, spreadAt, saving, resuming, savedOptions, savedMode
 local port = assert(tonumber(config.port)) + (config.host and 0 or 1)
 local function actor(slot)
     return Isaac.GetPlayer(assert(native.rooms_heads()[tostring(slot)]))
@@ -24,7 +25,27 @@ native.net_gate = function(capture, update, ...)
             local center = Game():GetRoom():GetCenterPos()
             leader.Position, bot.Position = center - Vector(120, 0), center + Vector(120, 0)
             leader.Velocity, bot.Velocity = Vector.Zero, Vector.Zero
+            if teamwork then
+                local other = actor(humans + 1)
+                other.Position, other.Velocity = bot.Position, Vector.Zero
+            end
             placed = tick
+        elseif teamwork then
+            local other = actor(humans + 1)
+            -- Both followers spawn on the same point. A momentary divergence
+            -- while passing through the player is not sustained separation.
+            if
+                leader.Position:Distance(bot.Position) < 130
+                and leader.Position:Distance(other.Position) < 130
+                and other.Position:Distance(bot.Position) > 48
+            then
+                spreadAt = spreadAt or tick
+                if tick - spreadAt >= 12 then
+                    followed = true
+                end
+            else
+                spreadAt = nil
+            end
         elseif leader.Position:Distance(bot.Position) < 130 then
             followed = true
         end
@@ -39,7 +60,9 @@ function _IsaacLanFrame()
             _IsaacLanCommand("host", solo and (port .. " " .. config.soloMode) or port)
             if bots > 0 then
                 _IsaacLanCommand("bots", { 0, 0 })
-                _IsaacLanCommand("bots", { 0 })
+                if not teamwork then
+                    _IsaacLanCommand("bots", { 0 })
+                end
             end
         else
             _IsaacLanCommand("join", "127.0.0.1:" .. config.port)
@@ -71,7 +94,7 @@ function _IsaacLanFrame()
                 linked, renders = false, 300
             end
             chosen, started, saving, resuming = false, false, false, true
-            placed, followed = nil, nil
+            placed, followed, spreadAt = nil, nil, nil
         end
         return status
     end
@@ -116,7 +139,9 @@ function _IsaacLanFrame()
             assert(status.roomOptions == savedOptions)
         end
         assert(status.connected == (1 << humans) - 1)
-        assert(info.connected == (1 << status.players) - 1 and info.bots == bots << humans)
+        assert(
+            info.connected == (1 << status.players) - 1 and info.bots == ((1 << bots) - 1) << humans
+        )
         assert(actor(0) and Game():GetNumPlayers() == status.players)
         if
             status.verified > (hosting and 185 or 120) and (not hosting or bots == 0 or followed)

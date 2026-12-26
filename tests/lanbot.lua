@@ -14,7 +14,8 @@ for _, name in ipairs({
 end
 modules.lanbot = dofile(root .. "/src/bridge/lanbot.lua")
 local nav = modules["lanbot/navigation"]
-local combat = modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav))
+local combat =
+    modules["lanbot/combat"](nav, modules["lanbot/hazards"](nav), modules["lanbot/items"])
 local planner = modules["lanbot/planner"](nav, modules["lanbot/greed"], modules["lanbot/items"])
 local count = 0
 local function test(name, fn)
@@ -761,6 +762,7 @@ HeartSubType = {
     HEART_BONE = 11,
     HEART_GOLDEN = 7,
     HEART_ROTTEN = 12,
+    HEART_BLENDED = 10,
     HEART_ETERNAL = 4,
 }
 Vector = function(x, y)
@@ -1359,6 +1361,86 @@ local function fakeEntity(kind, flags)
     end
     return e
 end
+test("lobby companions protect pedestals and share only nearby usable hearts", function()
+    local host, first, second = roster[0], roster[2], fakePlayer(300)
+    local previous = positions["0"].index
+    local previousActors = native.api_actors
+    positions["0"].index, positions["2"], roster[3] = 2, { index = 2, dimension = 0 }, second
+    native.api_actors = function()
+        -- Not seat order. A companion must not choose a different recipient.
+        return { { index = 3, owner = 3 }, { index = 0, owner = 1 }, { index = 2, owner = 2 } }
+    end
+    local hp = { [host] = 2, [first] = 2, [second] = 2 }
+    for player in pairs(hp) do
+        player.GetHearts = function(p)
+            return hp[p]
+        end
+    end
+    local heart, pedestal = fakeEntity(5), fakeEntity(5)
+    heart.Variant, heart.SubType, heart.Price, heart.Wait =
+        PickupVariant.PICKUP_HEART, HeartSubType.HEART_SOUL, 0, 0
+    heart.Position = Vector(250, 160)
+    pedestal.Variant, pedestal.SubType, pedestal.Price, pedestal.Wait =
+        PickupVariant.PICKUP_COLLECTIBLE, 1, 0, 0
+    pedestal.Position = Vector(140, 160)
+    entities = { heart, pedestal }
+    local info = {
+        active = 1,
+        authority = 1,
+        bots = 6,
+        connected = 7,
+        slot = 1,
+        ready = 1,
+        runId = "team",
+        worldEpoch = 1,
+        tick = 0,
+    }
+    local function view(slot)
+        info.slot = slot
+        return assert(observe.read(1, info))
+    end
+    local a, b = view(1), view(2)
+    assert(a.squad.rank == 0 and b.squad.rank == 1 and b.squad.count == 2)
+    assert(#a.pickups == 0 and #b.pickups == 0, "Human tie must win")
+    assert(not nav.line(a.map, a.actor, a.leader, a.actor.radius), "Path crossed free pedestal")
+    assert(
+        not nav.line(a.map, a.actor, { x = 300, y = 160 }, a.actor.radius),
+        "Path crossed reserved heart"
+    )
+    heart.SubType = HeartSubType.HEART_BLENDED
+    hp[host] = 6
+    assert(#view(1).pickups == 1 and #view(2).pickups == 0, "Equal bots contested a heart")
+    heart.Position.X = 275
+    assert(#view(1).pickups == 0 and #view(2).pickups == 1, "Nearer bot lost a tie")
+    hp[first] = 1
+    assert(#view(1).pickups == 1 and #view(2).pickups == 0, "Low health must outrank distance")
+    hp[host] = 1
+    host.CanPickSoulHearts = function()
+        return false
+    end
+    assert(#view(1).pickups == 1, "Ineligible human reserved the heart")
+    host.CanPickSoulHearts = nil
+    positions["0"].index = 5
+    assert(#view(1).pickups == 1 and view(2).leader.room == "0:5")
+    hp[first], hp[second] = 5, 5
+    assert(#view(1).pickups == 0 and #view(2).pickups == 0, "Healthy bots took spare healing")
+    host.IsDead = function()
+        return true
+    end
+    assert(not view(2).leader, "Bots should not chase each other without a human")
+    host.IsDead = nil
+    positions["0"].index = 2
+    greed = true
+    host.GetCollectibleCount = function()
+        return 9
+    end
+    assert(#view(0).pickups == 2, "Greed reserved an item for a companion who cannot take it")
+    host.GetCollectibleCount, greed = nil, false
+    info.bots = 0
+    assert(not view(1).squad and #view(1).pickups == 2, "Bot policy leaked to ordinary loot")
+    positions["0"].index, positions["2"], roster[3] = previous, nil, nil
+    host.GetHearts, first.GetHearts, native.api_actors, entities = nil, nil, previousActors, {}
+end)
 test("client replicas remain targets; friendly OR charmed entities excluded", function()
     entities = {
         fakeEntity(20, 0),
@@ -2162,7 +2244,7 @@ test("latency forecast replays controls rather than extending the latest key", f
             first = first or from.x
             return 0
         end,
-    })
+    }, modules["lanbot/items"])
     obs.now, obs.controlDelay = 1, 0.18
     obs.inputHistory = { { at = 0.8, buttons = 1 }, { at = 0.95, buttons = 2 } }
     measured.move(obs, nil, "balanced", 2)
@@ -2958,6 +3040,107 @@ test("Greed bounds a shop that cannot be reached and its following loot phase", 
     obs.frame = 3001
     flow:update(obs, "run")
     assert(flow.phase == "gather" and flow.reason == "loot_unreachable")
+end)
+test("companions divide targets, share a lone threat and reset claims each frame", function()
+    local left = { id = "left", x = 30, y = 160, radius = 10, attackable = true }
+    local right = { id = "right", x = 290, y = 160, radius = 10, attackable = true }
+    local views, brains = {}, {}
+    local service = dofile(root .. "/src/bridge/lanbot/takeover.lua")({
+        enabled = false,
+        info = function()
+            return { active = 1, authority = 1, runId = "run" }
+        end,
+        create = function(slot, input)
+            local _, _, obs, _, env = fixture()
+            obs.clear, obs.enemies, obs.squad = false, { left, right }, { allies = {} }
+            env.input = input
+            views[slot], brains[slot] = obs, modules.lanbot(env, modules)
+            return brains[slot]
+        end,
+    })
+    local function step(tick)
+        local bytes, mask = service.step(tick, 1, 3, 6)
+        assert(mask == 6 and brains[1].state == "running" and brains[2].state == "running")
+        return bytes:byte(1) & 240, bytes:byte(2) & 240
+    end
+    step(0)
+    local a, b = step(1)
+    assert(a == 16 and b == 32, "Two companions overcommitted to one enemy")
+    views[2].enemies = { left }
+    a, b = step(2)
+    assert(a == 16 and b == 16, "Lone target lost fire support")
+    views[2].enemies = { left, right }
+    left.vx = 100
+    views[2].actor.x = 100
+    a, b = step(3)
+    assert(a == 16 and b == 16, "Coverage overrode an imminent threat")
+    left.vx, views[2].actor.x = 0, 160
+    views[2].room = "0:2"
+    step(4)
+    a, b = step(5)
+    assert(a == 16 and b == 16, "Targets from another room leaked into scoring")
+    views[1].enemies = { right }
+    views[2].room = "0:1"
+    step(6)
+    a, b = step(7)
+    assert(a == 32 and b == 16, "A stale assignment survived a room change")
+    service.reset()
+end)
+test("companions spread on arrival and stay still at their positions", function()
+    local leader = { owner = 1, room = "0:1", x = 180, y = 160 }
+    local first, second = snapshot(), snapshot()
+    local planA, planB = planner.new(), planner.new()
+    first.leader, second.leader = leader, leader
+    first.squad = { count = 2, rank = 0, allies = { second.actor } }
+    second.squad = { count = 2, rank = 1, allies = { first.actor } }
+    planA:observe(first)
+    planB:observe(second)
+    local a, b = planA:choose(first, "follow"), planB:choose(second, "follow")
+    assert(a and b and nav.distance(a, b) > 80)
+    assert(nav.line(first.map, first.actor, a, first.actor.radius))
+    first.map.zones = { { x = a.x, y = a.y, radius = 20, purchase = true, id = "shop" } }
+    assert(not planA:choose(first, "follow"), "Formation pushed a bot onto a shop item")
+    first.map.zones = {}
+    first.actor.x, first.actor.y = a.x, a.y
+    second.actor.x, second.actor.y = b.x, b.y
+    assert(not planA:choose(first, "follow") and not planB:choose(second, "follow"))
+    first.clear = false
+    local target = { id = "target", x = 320, y = 160, radius = 12, attackable = true }
+    local initial = combat.goal(first, target, "balanced")
+    first.assignments = { targets = {}, lanes = { initial } }
+    local support = combat.goal(first, target, "balanced")
+    assert(nav.distance(initial, support) > 40, "A companion occupied the same firing lane")
+end)
+test("a full party assigns seven separate, reachable positions around the human", function()
+    local obs = snapshot()
+    obs.leader = { owner = 1, room = obs.room, x = 160, y = 160 }
+    local spots = {}
+    for rank = 0, 6 do
+        obs.squad = { count = 7, rank = rank, allies = { obs.leader } }
+        local plan = planner.new()
+        plan:observe(obs)
+        local spot = assert(plan:choose(obs, "follow"))
+        assert(nav.line(obs.map, obs.actor, spot, obs.actor.radius))
+        for _, other in ipairs(spots) do
+            assert(nav.distance(spot, other) > obs.map.step)
+        end
+        spots[#spots + 1] = spot
+    end
+end)
+test("companion recovers after clearing but interrupts for an incoming shot", function()
+    local bot, source, obs = fixture()
+    obs.actor.health = 1
+    obs.squad = { count = 1, rank = 0, allies = {} }
+    obs.leader = { owner = 1, room = obs.room, x = 100, y = 160 }
+    obs.pickups = { { id = "heart", heal = true, x = 222, y = 160 } }
+    bot.command("mode follow")
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "recover" and (source.mask & 2) ~= 0)
+    obs.dangers = { { x = 160, y = 125, vx = 0, vy = 240, radius = 8 } }
+    bot.step(3)
+    assert(bot.task == "evade" and (source.mask & 15) ~= 0)
 end)
 test("takeover uses independent seats, releases on reconnect and respects disable", function()
     local active, created, modes = {}, 0, {}

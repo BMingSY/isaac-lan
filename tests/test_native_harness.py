@@ -871,7 +871,7 @@ return {
     [
         (["greed", "greedier"], False),
         (["greed", "greedier", "endings"], True),
-        (["lobby-solo", "lobby-companion", "lobby-bots"], False),
+        (["lobby-solo", "lobby-companion", "lobby-bots", "lobby-teamwork"], False),
         (["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"], False),
         (["campaign", "ascent-compat"], False),
         (["local-hud", "guest-visuals", "character-revival"], False),
