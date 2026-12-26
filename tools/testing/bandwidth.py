@@ -9,6 +9,7 @@ from testing.delivery import distribution
 
 TICKS_PER_SECOND = 30
 PROJECTILES = 96
+FAMILIARS_PER_PLAYER = 3
 # Allow natural removals during an update, but reject a different room's incidental bullets.
 MIN_PROJECTILE_FRACTION = 0.9
 BYTES_PER_KBIT = 1000 // 8
@@ -84,7 +85,7 @@ def traffic(path, boundaries):
     return result
 
 
-def observations(text, stages):
+def observations(text, stages, *, split=False):
     """Count distinct verified ticks: a state replica can jump over unsent views."""
     groups = [[] for _ in stages]
     for line in text.splitlines():
@@ -120,4 +121,33 @@ def observations(text, stages):
                 median_projectiles=shots,
             )
         )
+        if split:
+            rooms = {s.get("room") for s in samples}
+            if len(rooms) != 1 or None in rooms:
+                raise ValueError("Missing or changing split-party room")
+            result[-1].update(
+                room=rooms.pop(), median_familiars=median(s.get("familiars", 0) for s in samples)
+            )
     return result
+
+
+def verify_split(peers):
+    rooms = {}
+    for peer in peers.values():
+        rooms.setdefault(peer["room"], []).append(peer["median_familiars"])
+    if len(rooms) != 2 or any(len(group) < len(peers) // 2 for group in rooms.values()):
+        raise ValueError("Expected two balanced occupied rooms")
+    for group in rooms.values():
+        if min(group) < FAMILIARS_PER_PLAYER * len(group):
+            raise ValueError("Missing familiar workload in a split room")
+
+
+def capture_cost(summary):
+    runs = [
+        s["costs"]["capture"]
+        for path, s in summary.items()
+        if path.replace("\\", "/").startswith("host/") and "capture" in s["costs"]
+    ]
+    if len(runs) != 1 or not runs[0]["count"]:
+        raise ValueError("Missing or ambiguous host capture measurements")
+    return runs[0]

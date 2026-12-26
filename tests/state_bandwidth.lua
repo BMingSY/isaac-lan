@@ -47,7 +47,7 @@ local function sample(s)
     tick = t
     local room = Game():GetLevel():GetCurrentRoomIndex()
     initialRoom = initialRoom or room
-    assert(t >= ending or room == initialRoom, "Player left the benchmark room")
+    assert(scenario.split or t >= ending or room == initialRoom, "Player left the benchmark room")
     local now = native.api_info().nowMs
     t0 = t0 or now
     if lastTick ~= t then
@@ -67,7 +67,7 @@ local function sample(s)
         local tears = #Isaac.FindByType(EntityType.ENTITY_TEAR)
         maxGap = math.max(maxGap, now - lastTime)
         report(
-            ("BW phase=%d kind=%s ms=%d tick=%d updates=%d skips=%d gap=%d ping=%d shots=%d tears=%d"):format(
+            ("BW phase=%d kind=%s ms=%d tick=%d updates=%d skips=%d gap=%d ping=%d shots=%d tears=%d room=%d familiars=%d"):format(
                 i,
                 kind,
                 now - t0,
@@ -77,7 +77,9 @@ local function sample(s)
                 maxGap,
                 s["ping" .. (host and 1 or s.slot)] or -1,
                 shots,
-                tears
+                tears,
+                room,
+                scenario.split and #Isaac.FindByType(EntityType.ENTITY_FAMILIAR) or 0
             )
         )
         current, lastReport, maxGap = i, now, 0
@@ -167,7 +169,7 @@ end
 -- Update the same set of hostile projectiles. Player invulnerability prevents an
 -- early game over from turning a stress window into a low-rate ending screen.
 local shots = {}
-local function pressure(t)
+local function pressure(t, shots)
     for i = 1, projectileCount do
         local ref = shots[i] and shots[i].Ref
         if not ref or not ref:Exists() then
@@ -185,6 +187,79 @@ local function pressure(t)
         shot.Velocity = Vector.FromAngle((t * 5 + i * 47) % 360) * 2
     end
 end
+-- Put half the team in another real room. Each room owns its projectile
+-- references. Only the host creates the workload; guests measure applied views.
+local splitTick, remoteShots, populated = 30, {}, false
+local function splitParty(t)
+    local remote = count // 2
+    if t == splitTick then
+        local level = Game():GetLevel()
+        local list, destination = level:GetRooms()
+        for i = 0, list.Size - 1 do
+            local room = list:Get(i)
+            if
+                room.Data
+                and room.Data.Type == RoomType.ROOM_DEFAULT
+                and room.SafeGridIndex ~= level:GetCurrentRoomIndex()
+            then
+                destination = room.SafeGridIndex
+                break
+            end
+        end
+        for slot = remote, count - 1 do
+            assert(native.rooms_move(slot, assert(destination), 0, -1))
+        end
+    end
+    if t <= splitTick then
+        return
+    end
+    -- Room moves are queued. Creating both workloads before the move commits
+    -- would put all the initial projectiles in the starting room.
+    if not populated then
+        local positions = native.rooms_positions()
+        local origin, other = positions["0"].index, positions[tostring(remote)].index
+        for slot = 0, count - 1 do
+            if
+                origin == other
+                or positions[tostring(slot)].index ~= (slot < remote and origin or other)
+            then
+                assert(t < splitTick + settleTicks, "Team did not finish splitting")
+                return
+            end
+        end
+    end
+    local function populate(slot, projectiles)
+        assert(native.rooms_with_player(slot, function()
+            local game = Game()
+            for index = 0, game:GetNumPlayers() - 1 do
+                local player = Isaac.GetPlayer(index)
+                assert(not player:IsDead() and not player:IsCoopGhost())
+                player:SetMinDamageCooldown(cooldown)
+                if not populated then
+                    for _, item in ipairs({
+                        CollectibleType.COLLECTIBLE_BROTHER_BOBBY,
+                        CollectibleType.COLLECTIBLE_SISTER_MAGGY,
+                        CollectibleType.COLLECTIBLE_LITTLE_STEVEN,
+                    }) do
+                        player:AddCollectible(item, 0, false)
+                    end
+                end
+            end
+            if t < ending then
+                pressure(t, projectiles)
+            elseif t == ending then
+                for _, ptr in ipairs(projectiles) do
+                    if ptr.Ref then
+                        ptr.Ref:Remove()
+                    end
+                end
+            end
+        end))
+    end
+    populate(0, shots)
+    populate(remote, remoteShots)
+    populated = true
+end
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
     local samples = 0
     local function controls()
@@ -197,11 +272,15 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         local off = cfg.peerIndex
         local dir = walk[(math.floor(t / walkTicks) + off * 2) % 4 + 1]
         local aim = fire[(math.floor(t / aimTicks) + off) % 4 + 1]
-        return input.buttons((1 << dir) | (1 << aim))
+        return input.buttons((scenario.split and 0 or (1 << dir)) | (1 << aim))
     end
     return gate(controls, function(t, n, bytes)
         before(t, n, bytes)
         if not (host or scenario.lockstep) then
+            return
+        end
+        if scenario.split then
+            splitParty(t)
             return
         end
         controlDoors(t)
@@ -213,7 +292,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         end
         local _, kind = phase(t)
         if kind == "stress" then
-            pressure(t)
+            pressure(t, shots)
         elseif #shots > 0 then
             for _, ptr in ipairs(shots) do
                 if ptr.Ref then

@@ -61,9 +61,10 @@ return function(fields)
             local actors = {}
             local view = assert(locations[tostring(slot)])
             for index = 0, game:GetNumPlayers() - 1 do
-                local p = deps.player(index)
+                local p
                 local base = captureActors[index]
                 if not base then
+                    p = deps.player(index)
                     base = {
                         [Actor.index] = index,
                         [Actor.controller] = native.player_owner(p),
@@ -93,6 +94,7 @@ return function(fields)
                 then
                     local full = captureVisuals[index]
                     if not full then
+                        p = p or deps.player(index)
                         local actorEntity
                         -- Held entities and minecarts use room-local indices.
                         -- Resolve them in the actor's room, including remote views.
@@ -128,7 +130,8 @@ return function(fields)
                 else
                     -- A visible actor already has a complete entity tuple. Only
                     -- collect its nonvisual tuple if another room needs it.
-                    base[Actor.entity] = base[Actor.entity] or entity(p, false)
+                    base[Actor.entity] = base[Actor.entity]
+                        or entity(p or deps.player(index), false)
                     actors[#actors + 1] = base
                 end
                 local shared = actors[#actors]

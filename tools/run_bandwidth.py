@@ -30,6 +30,11 @@ def main():
         help="First guest on the weak UDP profile, extra guests on loopback",
     )
     parser.add_argument("--lockstep", action="store_true")
+    parser.add_argument(
+        "--split-party",
+        action="store_true",
+        help="Measure state capture with two populated rooms, familiars and projectile pressure",
+    )
     parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
     parser.add_argument(
         "--limit-from-start", action="store_true", help="Apply the first cap during connection"
@@ -44,6 +49,12 @@ def main():
     args = parser.parse_args()
     if args.latency_ms < 1:
         parser.error("The recording relay requires positive latency")
+    if args.split_party:
+        if args.lockstep or args.mixed or not 4 <= len(args.extra_client) + 2 <= 8:
+            parser.error("--split-party requires 4 to 8 state-sync peers without --mixed")
+        args.step = args.step or [("stress", 16, 0, 0)]
+        if any(stage[0] != "stress" for stage in args.step):
+            parser.error("--split-party measures stress stages only")
     try:
         stages = bandwidth.plan(
             args.step or [(kind, 20, 0, 0) for kind in ("idle", "action", "stress")]
@@ -76,6 +87,7 @@ def main():
             "stages": stages,
             "lockstep": args.lockstep,
             "mixed": args.mixed,
+            "split": args.split_party,
             "projectileCount": bandwidth.PROJECTILES,
         }
         script.write_text(
@@ -110,6 +122,8 @@ def main():
             "--scenario-timeout",
             str(90 + stages[-1]["finish"] // 10),
         )
+        if args.split_party:
+            command.append("--performance")
         if args.mixed:
             command.append("--direct-extra-clients")
             anchor = delivery.windows_clock()
@@ -171,8 +185,15 @@ def main():
                 report["delivery"][role] = delivery.mixed_delivery(
                     sources, log, report["relay"]["resume_times"], anchor
                 )
-            for step, values in zip(stages, bandwidth.observations(log, stages)):
+            for step, values in zip(
+                stages, bandwidth.observations(log, stages, split=args.split_party)
+            ):
                 step["peers"][role] = values
+        if args.split_party:
+            for step in stages:
+                bandwidth.verify_split(step["peers"])
+            summary = json.loads((engine / "performance-summary.json").read_text())
+            report["host_capture"] = bandwidth.capture_cost(summary)
         report["passed"] = True
         if args.lockstep:
             check_lockstep(output, report, expected_runs=1, roles=roles)
