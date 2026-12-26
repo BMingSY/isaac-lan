@@ -1,5 +1,6 @@
 """Measure same-machine view freshness from the weak-network fixture."""
 
+from bisect import bisect_left
 import math
 import re
 
@@ -132,7 +133,7 @@ def windows_clock():
     return min(samples)
 
 
-def mixed_delivery(host_log, guest_log, resume_times, anchor):
+def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
 
     def readings(text):
@@ -153,8 +154,8 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor):
     # boundary upwards before matching so a previous tick cannot claim recovery.
     errors = 16 + math.ceil(rtt * 500)
     samples = []
-    for stamp in resume_times:
-        resumed = tick + (stamp - relay) * 1000
+    resumes = sorted(tick + (stamp - relay) * 1000 for stamp in resume_times)
+    for resumed in resumes:
         if resumed < max(host[0][1], guest[0][1]) or resumed + 500 > min(host[-1][1], guest[-1][1]):
             continue
         first = next((n for n, ms in host if ms >= resumed + errors), None)
@@ -162,8 +163,22 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor):
         if applied is None:
             raise ValueError("No fresh view after the relay resumed")
         samples.append(applied - resumed)
-    return {
+    report = {
         "clock_uncertainty_ms": errors,
         "first_fresh_view_ms": distribution(samples),
         "update_gap_ms": distribution(b[1] - a[1] for a, b in zip(guest, guest[1:])),
     }
+    if stall_ms is not None:
+        # Only the impaired peer traverses the relay. Exclude even partial
+        # overlaps and both uncertain clock boundaries. Random loss still applies.
+        outside = []
+        for (before, start), (after, end) in zip(guest, guest[1:]):
+            i = bisect_left(resumes, start - errors)
+            if i == len(resumes) or resumes[i] - stall_ms > end + errors:
+                outside.append((end - start, before, after))
+        report["outside_stall_gap_ms"] = None
+        if outside:
+            _, first, last = max(outside, key=lambda gap: gap[0])
+            report["outside_stall_gap_ms"] = distribution(gap[0] for gap in outside)
+            report["longest_outside_stall"] = {"from_tick": first, "to_tick": last}
+    return report

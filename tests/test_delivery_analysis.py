@@ -62,5 +62,27 @@ def test_mixed_recovery_ignores_backlog_and_uses_windows_clock_wrap():
     guest = trace([(60, 1050), (61, 1120), (63, 1290), (80, 2070)])
     result = mixed_delivery(host, guest, [7.1], (0, 7, 1000))
     assert result["first_fresh_view_ms"]["mean"] == 190
+    assert "outside_stall_gap_ms" not in result
     with pytest.raises(ValueError):
         mixed_delivery(host, guest, [], (0, 7, 1000))
+
+
+def test_mixed_delivery_separates_injected_stalls_from_other_gaps():
+    from testing.delivery import mixed_delivery
+
+    def trace(times):
+        return "\n".join(f"BW_STATE tick={tick} ms={ms}" for tick, ms in enumerate(times, 60))
+
+    host = trace([900, 1120, 1200, 1300, 1500, 1600, 1610, 2100])
+    guest = trace([1000, 1210, 1280, 1350, 1540, 1600, 1900, 2310])
+    # Stall [1250, 1500], expanded by 17 ms on each side. A second stall
+    # near the end cannot yield a recovery sample, but still blocks a gap.
+    report = mixed_delivery(host, guest, [7.5, 8.5], (0.001, 7, 1000), stall_ms=250)
+    assert report["update_gap_ms"]["max"] == 410
+    assert report["outside_stall_gap_ms"]["samples"] == 3
+    assert report["outside_stall_gap_ms"]["max"] == 300
+    assert report["longest_outside_stall"] == {"from_tick": 65, "to_tick": 66}
+    near = trace([1100, 1234, 1300, 1500, 1516, 2010, 2040, 2300])
+    report = mixed_delivery(host, near, [7.5, 8.25], (0.001, 7, 1000), stall_ms=250)
+    assert report["outside_stall_gap_ms"] is None
+    assert "longest_outside_stall" not in report

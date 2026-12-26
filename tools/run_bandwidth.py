@@ -183,7 +183,11 @@ def main():
             log = (engine / role / "log.txt").read_text(errors="replace")
             if args.mixed and role != "host":
                 report["delivery"][role] = delivery.mixed_delivery(
-                    sources, log, report["relay"]["resume_times"], anchor
+                    sources,
+                    log,
+                    report["relay"]["resume_times"],
+                    anchor,
+                    stall_ms=report["relay"]["stall_ms"] if role == "client" else None,
                 )
             for step, values in zip(
                 stages, bandwidth.observations(log, stages, split=args.split_party)
