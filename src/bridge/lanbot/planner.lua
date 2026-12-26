@@ -1,6 +1,8 @@
 return function(nav, greed, items)
     local planner = {}
     local followStart, followStop = 150, 80
+    local formationStop = 20
+    local formationRadius = followStop - formationStop
     local doorClearance, arrivalDistance = 70, 84
     local methods = {}
     methods.__index = methods
@@ -403,6 +405,34 @@ return function(nav, greed, items)
         end
         return best, waiting
     end
+    local function formation(obs, leader, approaching)
+        local squad = obs.squad
+        if not squad or squad.count < 2 then
+            return nil
+        end
+        local p = obs.actor
+        if not approaching and nav.distance(p, leader) <= followStart then
+            local crowded = false
+            for _, ally in ipairs(squad.allies) do
+                if nav.distance(p, ally) < obs.map.step then
+                    crowded = true
+                    break
+                end
+            end
+            if not crowded then
+                return nil
+            end
+        end
+        -- Stable seat order prevents swapping places when paths cross.
+        local angle = math.pi / 2 + 2 * math.pi * squad.rank / squad.count
+        local goal = {
+            x = leader.x + formationRadius * math.cos(angle),
+            y = leader.y + formationRadius * math.sin(angle),
+        }
+        if nav.distance(p, goal) > formationStop and nav.line(obs.map, leader, goal, p.radius) then
+            return goal
+        end
+    end
     function methods:follow(obs)
         if not obs.clear then
             return nil, "room_not_clear"
@@ -421,13 +451,18 @@ return function(nav, greed, items)
         end
         local id = "follow:" .. leader.owner
         local approaching = self.goal and self.goal.id == id
-        if nav.distance(obs.actor, leader) <= (approaching and followStop or followStart) then
+        local spot = formation(obs, leader, approaching)
+        if
+            not spot
+            and nav.distance(obs.actor, leader) <= (approaching and followStop or followStart)
+        then
             return nil, "with_party"
         end
         if not self:available(id, obs.frame) then
             return nil, "route_blocked"
         end
-        return { id = id, task = "follow", x = leader.x, y = leader.y }
+        local goal = spot or leader
+        return { id = id, task = "follow", x = goal.x, y = goal.y }
     end
     function methods:choose(obs, mode, style)
         self.mode = mode

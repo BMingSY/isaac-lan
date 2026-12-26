@@ -23,6 +23,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
     local function usefulHeart(player, subtype)
         if subtype == HeartSubType.HEART_SOUL or subtype == HeartSubType.HEART_HALF_SOUL then
             return player:CanPickSoulHearts()
+        elseif subtype == HeartSubType.HEART_BLENDED then
+            return player:CanPickRedHearts() or player:CanPickSoulHearts()
         elseif subtype == HeartSubType.HEART_BLACK then
             return player:CanPickBlackHearts()
         elseif subtype == HeartSubType.HEART_BONE then
@@ -36,6 +38,24 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
         end
         return player:CanPickRedHearts()
     end
+    local function reserveHeart(p, peers, pickup, subtype)
+        if p.health > items.criticalHealth or not pickup.recovery then
+            return true
+        end
+        local distance = nav.distance(p, pickup)
+        if distance >= items.recoveryRange then
+            return true
+        end
+        for _, peer in ipairs(peers) do
+            if
+                items.yieldHeart(p, peer, distance, nav.distance(peer, pickup))
+                and usefulHeart(peer.player, subtype)
+            then
+                return true
+            end
+        end
+        return false
+    end
     function observe.read(frame, info)
         if info.ready ~= 1 or not bridge.ready() then
             return nil, "view_not_ready"
@@ -47,6 +67,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
         if not position then
             return nil, "view_not_ready"
         end
+        local bots = info.bots or 0
+        local companion = (bots & (1 << info.slot)) ~= 0
         local partyReady = true
         for _, actor in ipairs(actors) do
             local player = Isaac.GetPlayer(actor.index)
@@ -66,9 +88,13 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                         { player = player, index = at.index, owner = actor.owner }
                 end
             end
+            -- A follower will never collect a pedestal. Reserving Greed
+            -- equipment for that seat would block a player using /lanbot.
             local at = locations[tostring(actor.owner - 1)]
             if
-                (info.connected & (1 << (actor.owner - 1))) ~= 0
+                not companion
+                and (bots & (1 << (actor.owner - 1))) == 0
+                and (info.connected & (1 << (actor.owner - 1))) ~= 0
                 and at
                 and at.dimension == position.dimension
                 and not player:IsCoopGhost()
@@ -137,6 +163,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 and player:GetHearts() < player:GetEffectiveMaxHearts()
             p.redDeficit = math.max(0, player:GetEffectiveMaxHearts() - player:GetHearts())
             p.health = player:GetHearts() + player:GetSoulHearts()
+            p.owner = info.slot + 1
             p.damage = player.Damage
             p.range = math.max(60, math.min(600, player.TearRange))
             p.homing = player:HasCollectible(CollectibleType.COLLECTIBLE_SACRED_HEART)
@@ -161,9 +188,14 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                     .. (descriptor and descriptor.Data and descriptor.SafeGridIndex or index)
             end
             local currentRoom, leader = roomKey(position.index)
+            -- Count seats once even for characters with more than one body.
+            local squad = companion and { count = 1, rank = 0, allies = {} } or nil
+            local peers, seen = {}, 0
             for _, entry in ipairs(remotePlayers) do
                 local roomId = roomKey(entry.index)
-                if not leader or entry.owner < leader.owner then
+                local bit = 1 << (entry.owner - 1)
+                local bot = (bots & bit) ~= 0
+                if not bot and (not leader or entry.owner < leader.owner) then
                     leader = { owner = entry.owner, room = roomId }
                     if roomId == currentRoom then
                         local pos = entry.player.Position
@@ -172,6 +204,21 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 end
                 if roomId == currentRoom then
                     roomPlayers[#roomPlayers + 1] = entry.player
+                    if squad then
+                        local actor = entry.player
+                        local point = { x = actor.Position.X, y = actor.Position.Y }
+                        squad.allies[#squad.allies + 1] = point
+                        entry.x, entry.y = point.x, point.y
+                        entry.health, entry.bot = actor:GetHearts() + actor:GetSoulHearts(), bot
+                        peers[#peers + 1] = entry
+                        if bot and (seen & bit) == 0 then
+                            seen = seen | bit
+                            squad.count = squad.count + 1
+                            if entry.owner < p.owner then
+                                squad.rank = squad.rank + 1
+                            end
+                        end
+                    end
                 else
                     partyReady = false
                 end
@@ -194,6 +241,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 world = info.runId .. ":" .. info.worldEpoch,
                 room = currentRoom,
                 leader = leader,
+                squad = squad,
                 clear = room:IsClear(),
                 boss = room:GetType() == RoomType.ROOM_BOSS,
                 actor = p,
@@ -262,7 +310,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 claimWorld, claimRoom, claims = result.world, result.room, {}
             end
             local party = {}
-            if result.greed then
+            if result.greed and not companion then
                 for _, teammate in ipairs(teammates) do
                     local peer = teammate.player
                     party[#party + 1] = {
@@ -556,7 +604,12 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                                 owned = player:HasCollectible(pickup.SubType),
                             }
                             value.itemScore = items.score(meta, p)
-                            if result.greed and value.itemScore and pickup.Price >= 0 then
+                            if
+                                result.greed
+                                and not companion
+                                and value.itemScore
+                                and pickup.Price >= 0
+                            then
                                 for _, peer in ipairs(party) do
                                     peer.owned = peer.player:HasCollectible(pickup.SubType)
                                 end
@@ -577,6 +630,13 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                             and pickup.SubType ~= HeartSubType.HEART_ETERNAL
                         value.heal = variant == PickupVariant.PICKUP_HEART
                             and usefulHeart(player, pickup.SubType)
+                        -- Following or dodging can still trigger a pickup without
+                        -- explicitly selecting it. Protect it throughout routing.
+                        if companion then
+                            value.reserved = value.collectible and pickup.SubType ~= 0
+                                or variant == PickupVariant.PICKUP_TRINKET
+                                or value.heal and reserveHeart(p, peers, value, pickup.SubType)
+                        end
                         local useful = value.heal
                             or value.collectible and not activeSwap and pickup.SubType ~= 0 and player:CanPickupItem()
                             or variant == PickupVariant.PICKUP_COIN and player:GetNumCoins() < 99

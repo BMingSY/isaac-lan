@@ -1,5 +1,18 @@
 -- Item metadata and budgets only; collection and effects stay native.
-local items = {}
+-- Heart units are half a heart. Leave routine healing to humans.
+local items = { criticalHealth = 2, recoveryRange = 150 }
+function items.yieldHeart(actor, peer, distance, peerDistance)
+    if peer.bot and peerDistance >= items.recoveryRange then
+        return false
+    end
+    if peer.health ~= actor.health then
+        return peer.health < actor.health
+    end
+    if not peer.bot then
+        return true
+    end
+    return peerDistance < distance or peerDistance == distance and peer.owner < actor.owner
+end
 function items.score(meta, actor)
     if meta.active or meta.quest or meta.maxHearts < 0 then
         return nil
