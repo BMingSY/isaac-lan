@@ -132,13 +132,7 @@ local function lootAllocation()
     })
 end
 local allocation = lootAllocation()
-local placeNear = _IsaacLanModules["runtime/room_placement"]({
-    native = native,
-    game = Game,
-    player = Isaac.GetPlayer,
-    vector = Vector,
-    collision = GridCollisionClass,
-}).near
+local placeNear = _IsaacLanState.placeNear
 local challenge
 local roomRules = _IsaacLanModules["runtime/room_rules"]({
     native = native,

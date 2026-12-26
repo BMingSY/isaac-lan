@@ -70,6 +70,25 @@ local cases = {
         end,
     },
     { name = "return-start", setup = start },
+    {
+        name = "open-room-player",
+        near = true,
+        setup = function()
+            -- Center the target on a cell so the original nearest-cell
+            -- behavior would reliably put both players in the same spot.
+            for slot = 0, 1 do
+                assert(native.api_with_owner(slot, function()
+                    local room = Game():GetRoom()
+                    local center = room:GetGridPosition(room:GetGridIndex(room:GetCenterPos()))
+                    local point = center + Vector(slot * 120, 0)
+                    assert(room:GetGridCollisionAtPos(point) == GridCollisionClass.COLLISION_NONE)
+                    local player = Isaac.GetPlayer(0)
+                    player.Position, player.Velocity = point, Vector.Zero
+                end))
+            end
+            return "/tp 1p", roomOf(0).index
+        end,
+    },
     { name = "ultra-secret", setup = destination("/tp us", RoomType.ROOM_ULTRASECRET) },
     { name = "return-hidden", setup = start },
     { name = "shop", setup = destination("/tp sh", RoomType.ROOM_SHOP) },
@@ -279,10 +298,24 @@ function _IsaacLanFrame()
                 "Stationary teammate moved"
             )
             if case.near then
-                assert(
-                    (actor(0).Position - actor(1).Position):Length() < 90,
-                    "Player teleport did not arrive nearby"
-                )
+                local leader, follower = actor(1 - current.owner), actor(current.owner)
+                local distance = leader.Position:Distance(follower.Position)
+                assert(distance < 90, "Player teleport did not arrive nearby")
+                if case.name == "open-room-player" then
+                    local clearance = leader.Size + follower.Size
+                    report(
+                        string.format(
+                            "spacing %s distance=%.2f clearance=%.2f",
+                            case.name,
+                            distance,
+                            clearance
+                        )
+                    )
+                    assert(
+                        distance >= clearance,
+                        "Player teleport stacked both players on open ground"
+                    )
+                end
             end
             local isOwner = host and current.owner == 0 or not host and current.owner == 1
             if isOwner then

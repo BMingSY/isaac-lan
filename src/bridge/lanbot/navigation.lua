@@ -204,14 +204,15 @@ local function pop(heap)
     return first
 end
 function nav.path(map, from, to, radius, limit, door, ignoreTimed)
-    if not nav.passable(map, to.x, to.y, radius, door, 0, nil, ignoreTimed) then
+    local exact = nav.passable(map, to.x, to.y, radius, door, 0, nil, ignoreTimed)
+    if not exact and not to.approachRadius then
         return nil
     end
-    if nav.line(map, from, to, radius, door, nil, nil, ignoreTimed) then
+    if exact and nav.line(map, from, to, radius, door, nil, nil, ignoreTimed) then
         return { to }
     end
     local start, target = nav.cell(map, from.x, from.y), nav.cell(map, to.x, to.y)
-    if not start or not target then
+    if not start or not target and not to.approachRadius then
         return nil
     end
     local heap, cost, prior, closed = {}, { [start] = 0 }, {}, {}
@@ -221,8 +222,15 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
             return nil
         end
         local cell = pop(heap).cell
-        if cell == target then
-            local path = { to }
+        -- A nearby destination can be reached without stepping on its
+        -- center (for example, a flying teammate over a pit). Only accept
+        -- cells reached through the usual collision and timing checks.
+        local p = nav.position(map, cell)
+        local nearby = to.approachRadius
+            and cell ~= start
+            and nav.distance(p, to) <= to.approachRadius
+        if nearby or exact and cell == target then
+            local path = nearby and {} or { to }
             while cell ~= start do
                 table.insert(path, 1, nav.position(map, cell))
                 cell = prior[cell]
@@ -231,7 +239,6 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
         end
         if not closed[cell] then
             closed[cell] = true
-            local p = nav.position(map, cell)
             local deltas = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }
             if map.gridRecovery then
                 -- Restocking can leave the actor inside a protected purchase

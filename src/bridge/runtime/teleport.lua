@@ -339,26 +339,34 @@ return function(deps)
             return
         end
         local info = native.api_info()
-        for slot, task in pairs(pending) do
-            local message
-            if not simulating(info) or info.runId ~= task.run or info.worldEpoch ~= task.epoch then
-                pending[slot] = nil
-                message = "传送已取消：局次或楼层已变化"
-            elseif info.ready ~= 1 or not connected(info, slot) then
-                cancel(slot, task)
-                message = "传送已取消：角色不可用"
-            else
-                local ok, result = pcall(arrival, slot, task, info)
-                message = ok and result or nil
-                if not ok then
-                    message = "传送已取消：无法读取角色或房间状态"
-                end
-                if message then
+        -- Simultaneous arrivals reserve positions in the same order on all peers.
+        for slot = 0, party.capacity - 1 do
+            local task = pending[slot]
+            if task then
+                local message
+                if
+                    not simulating(info)
+                    or info.runId ~= task.run
+                    or info.worldEpoch ~= task.epoch
+                then
+                    pending[slot] = nil
+                    message = "传送已取消：局次或楼层已变化"
+                elseif info.ready ~= 1 or not connected(info, slot) then
                     cancel(slot, task)
+                    message = "传送已取消：角色不可用"
+                else
+                    local ok, result = pcall(arrival, slot, task, info)
+                    message = ok and result or nil
+                    if not ok then
+                        message = "传送已取消：无法读取角色或房间状态"
+                    end
+                    if message then
+                        cancel(slot, task)
+                    end
                 end
-            end
-            if message and info.authority == 1 then
-                deps.output(message, { owner = slot })
+                if message and info.authority == 1 then
+                    deps.output(message, { owner = slot })
+                end
             end
         end
     end

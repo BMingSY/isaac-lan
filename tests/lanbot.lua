@@ -655,6 +655,57 @@ test("follow catches up, keeps its distance, stops on disconnect and leaves loot
     assert(bot.reason == "wait_for_party" and not bot.plan.goal)
     assert(bot.command("next"):find("next_requires_run_or_explore"))
 end)
+test("followers approach a teammate on protected loot, a pit or a doorway", function()
+    for _, kind in ipairs({ "shop", "pedestal", "pit", "door" }) do
+        local bot, source, obs = fixture()
+        obs.leader = { owner = 1, room = obs.room, x = 400, y = 160 }
+        if kind ~= "shop" then
+            obs.squad = { count = 1, rank = 0, allies = { obs.leader } }
+        end
+        local map, p = obs.map, obs.actor
+        if kind == "shop" or kind == "pedestal" then
+            map.zones = { { x = 400, y = 160, radius = 32, purchase = true, id = kind } }
+        else
+            if kind == "door" then
+                obs.doors, obs.leader.x = { door(2, "0:5") }, 440
+            end
+            map.walk[nav.cell(map, obs.leader.x, obs.leader.y)] = false
+        end
+        assert(not nav.path(map, p, obs.leader, p.radius), "Exact destination became passable")
+        bot.command("mode follow")
+        bot.command("on")
+        for frame = 1, 120 do
+            bot.step(frame)
+            local mask = source.mask
+            local dx = (mask & 2 ~= 0 and 1 or 0) - (mask & 1 ~= 0 and 1 or 0)
+            local dy = (mask & 8 ~= 0 and 1 or 0) - (mask & 4 ~= 0 and 1 or 0)
+            local speed = p.speed / (dx ~= 0 and dy ~= 0 and math.sqrt(2) or 1)
+            p.vx, p.vy = p.vx * 0.88 + dx * speed * 0.12, p.vy * 0.88 + dy * speed * 0.12
+            p.x, p.y = p.x + p.vx / 60, p.y + p.vy / 60
+            assert(not map.allowedPickup and not map.allowedExit)
+            assert(nav.passable(map, p.x, p.y, p.radius), "Crossed protected " .. kind)
+        end
+        assert(nav.distance(p, obs.leader) <= 80, "Did not approach " .. kind)
+        assert(bot.reason == "with_party" and source.mask & 15 == 0)
+    end
+end)
+test("a stranded teammate can return without waiting for the old route cooldown", function()
+    local bot, source, obs = fixture()
+    obs.leader = { owner = 1, room = obs.room, x = 440, y = 160 }
+    for y = 0, 360, 40 do
+        obs.map.walk[nav.cell(obs.map, 360, y)] = false
+    end
+    bot.command("mode follow")
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.reason == "route_blocked" and source.mask & 15 == 0)
+    bot.step(3)
+    assert(bot.task == "wait" and bot.reason == "route_blocked")
+    obs.leader.x = 320
+    bot.step(4)
+    assert(bot.task == "follow" and source.mask & 2 ~= 0, "Blocked a new follow destination")
+end)
 test("follow can retrace known doors but never pays or guesses a route", function()
     local obs, plan = snapshot(), planner.new()
     obs.leader = { owner = 2, room = "0:5" }

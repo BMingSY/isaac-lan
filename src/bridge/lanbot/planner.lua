@@ -536,11 +536,21 @@ return function(nav, greed, items)
         then
             return nil, "with_party"
         end
-        if not self:available(id, obs.frame) then
+        local goal = spot or leader
+        -- Keep distance hysteresis tied to the leader, but never let an
+        -- unreachable position block that seat after it moves elsewhere.
+        local routeId = id .. ":" .. tostring(nav.cell(obs.map, goal.x, goal.y))
+        if not self:available(routeId, obs.frame) then
             return nil, "route_blocked"
         end
-        local goal = spot or leader
-        return { id = id, task = "follow", x = goal.x, y = goal.y }
+        return {
+            id = id,
+            routeId = routeId,
+            task = "follow",
+            x = goal.x,
+            y = goal.y,
+            approachRadius = not spot and followStop or nil,
+        }
     end
     function methods:choose(obs, mode, style)
         self.mode = mode
@@ -797,7 +807,7 @@ return function(nav, greed, items)
             return nil
         end
         local p, door = obs.actor, goal.door
-        if not self.goal or self.goal.id ~= goal.id then
+        if not self.goal or self.goal.id ~= goal.id or self.goal.routeId ~= goal.routeId then
             self.goal, self.path, self.lastPosition, self.stuckAt = goal, nil, nil, nil
             self.waitingTrap = nil
         end
@@ -812,7 +822,7 @@ return function(nav, greed, items)
         elseif not self.lastPosition then
             self.lastPosition, self.stuckAt = { x = p.x, y = p.y }, obs.frame
         elseif obs.frame - self.stuckAt > 120 and nav.distance(p, goal) > 16 then
-            self:block(goal.id, obs.frame + 300)
+            self:block(goal.routeId or goal.id, obs.frame + 300)
             self.goal, self.path, self.lastPosition = nil, nil, nil
             return nil, "route_blocked"
         end
@@ -862,7 +872,7 @@ return function(nav, greed, items)
                 end
                 return nav.approachTimed(obs.map, p, spatial, p.radius, door), "wait_for_trap"
             end
-            self:block(goal.id, obs.frame + 180)
+            self:block(goal.routeId or goal.id, obs.frame + 180)
             return nil, "route_blocked"
         end
         self.waitingTrap = nil

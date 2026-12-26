@@ -484,18 +484,37 @@ function _IsaacLanFrame()
                     assert(level.DungeonReturnRoomIndex == crawlspaceSource)
                 end)
             end
+            local maxLandingDistance = 100
             if host and (allRooms or selectedRooms and not case.split) and case.name ~= "floor" then
                 local leader
                 actor(current.owner, function(player)
                     leader = player.Position
                 end)
                 actor(1 - current.owner, function(player)
-                    local maxLandingDistance = 100
                     assert(
                         player.Position:Distance(leader) <= maxLandingDistance,
                         "Follower did not land near the departing player: " .. case.name
                     )
                 end)
+            end
+            -- Returning from the angel room gathers both players into the
+            -- open starting room. Check the authoritative and replica bodies.
+            if allRooms and case.name == "host-before-card" then
+                local heads = native.rooms_heads()
+                local leader = Isaac.GetPlayer(assert(heads["0"]))
+                local follower = Isaac.GetPlayer(assert(heads["1"]))
+                local distance = leader.Position:Distance(follower.Position)
+                local clearance = leader.Size + follower.Size
+                report(
+                    string.format(
+                        "spacing %s distance=%.2f clearance=%.2f",
+                        case.name,
+                        distance,
+                        clearance
+                    )
+                )
+                assert(distance >= clearance, "Gather stacked both players on open ground")
+                assert(distance <= maxLandingDistance, "Gather did not land nearby")
             end
             current.checked = true
             report(
