@@ -208,6 +208,15 @@ return function(env, modules)
         local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
         local goal = bot.plan:arrival(obs)
+        if
+            not goal
+            and obs.royale
+            and obs.royale.outside
+            and (bot.mode == "run" or bot.mode == "explore")
+        then
+            -- Open doors can lead out of danger before room combat ends.
+            goal = bot.plan:routes(obs, bot.style)
+        end
         local interrupt = not goal
             and (not obs.clear or obs.squad and obs.leader and obs.leader.room == obs.room)
             and combat.interrupt(obs, bot, function(id)

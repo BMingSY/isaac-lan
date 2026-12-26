@@ -3,12 +3,12 @@
 return function(deps)
     local seats = {}
     local enabled = deps.enabled
-    local function seat(slot, permanent)
+    local function seat(slot, permanent, solo)
         local state = { buttons = 0, permanent = permanent }
         state.bot = deps.create(slot, function(active, buttons)
             state.buttons = active and buttons or 0
         end)
-        state.bot.command(permanent and "mode follow" or "mode hold")
+        state.bot.command(solo and "mode run" or permanent and "mode follow" or "mode hold")
         state.bot.command("on")
         seats[slot] = state
         return state
@@ -35,7 +35,8 @@ return function(deps)
         local standby = enabled and (info.challenge or 0) == 0
         -- Coordination is local to one confirmed tick. It never outlives a
         -- departed seat, a different room or a takeover returning to its owner.
-        local assignments = bots ~= 0 and {} or nil
+        local solo = deps.solo and deps.solo(info)
+        local assignments = bots ~= 0 and not solo and {} or nil
         local bytes, mask = {}, 0
         for slot = 1, players - 1 do
             local state = seats[slot]
@@ -51,7 +52,7 @@ return function(deps)
             end
             if control then
                 mask = mask | bit
-                state = state or seat(slot, permanent)
+                state = state or seat(slot, permanent, solo)
                 state.bot.step(tick * 2, permanent and assignments or nil)
             end
             bytes[slot] = state and state.buttons or 0

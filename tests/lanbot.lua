@@ -7,6 +7,7 @@ for _, name in ipairs({
     "combat",
     "items",
     "greed",
+    "royale",
     "planner",
     "observe",
 }) do
@@ -907,6 +908,7 @@ end)
 EntityFlag = { FLAG_FRIENDLY = 1, FLAG_CHARM = 2, FLAG_NO_TARGET = 4 }
 EntityType = {
     ENTITY_PLAYER = 1,
+    ENTITY_TEAR = 2,
     ENTITY_FAMILIAR = 3,
     ENTITY_SLOT = 6,
     ENTITY_PROJECTILE = 9,
@@ -1576,6 +1578,238 @@ local function fakeEntity(kind, flags)
         return nil
     end
     return e
+end
+do
+    local previous = positions["0"].index
+    local rules = dofile(root .. "/src/bridge/compat/challenges/battle_royale_rules.lua")
+    local function royaleFixture(actorPose)
+        positions["0"].index = 1
+        local model = rules.new(2)
+        local bot, source, _, info, env = fixture()
+        for k, v in pairs(localInfo) do
+            info[k] = v
+        end
+        info.bots, info.challenge, info.authority = 2, rules.id, actorPose and 0 or 1
+        model.start({ 0, 3, 3, 3 })
+        model.step(1, 3)
+        local royale = modules["lanbot/royale"](rules, function()
+            return model.state
+        end, function(e)
+            return e
+        end)
+        env.observe = modules["lanbot/observe"](
+            native,
+            bridge,
+            nav,
+            modules["lanbot/terrain"],
+            modules["lanbot/items"],
+            actorPose,
+            nil,
+            nil,
+            royale
+        ).read
+        local function read()
+            return env.observe(info.tick * 2, info)
+        end
+        bot.command("on")
+        return read, model, info, bot, source, env, royale
+    end
+    test("royale sees only visible living rivals and ignores own or unidentified tears", function()
+        local read, model, info = royaleFixture()
+        local function tear(source)
+            local e = fakeEntity(EntityType.ENTITY_TEAR)
+            e.SpawnerEntity = source
+            e.Velocity = Vector(5, 0)
+            return e
+        end
+        local host, twin = roster[0], fakePlayer(215)
+        local oldActors = native.api_actors
+        roster[3] = twin
+        native.api_actors = function()
+            return { { index = 0, owner = 1 }, { index = 2, owner = 2 }, { index = 3, owner = 2 } }
+        end
+        local own, unknown, hidden = tear(twin), tear(), tear(host)
+        own.Parent, unknown.Parent, hidden.Visible = host, unknown, false
+        local familiar = fakeEntity(EntityType.ENTITY_FAMILIAR)
+        familiar.ToFamiliar = function()
+            return { Player = host }
+        end
+        entities = { tear(host), tear(roster[2]), own, unknown, hidden, tear(tear(familiar)) }
+        local function empty()
+            local obs = assert(read())
+            assert(#obs.enemies == 0 and #obs.dangers == 0 and not obs.leader and not obs.squad)
+        end
+        empty()
+        aliases[1] = 2
+        local obs = read()
+        assert(#obs.enemies == 1 and obs.enemies[1].attackable and not obs.enemies[1].contact)
+        assert(not obs.clear and #obs.dangers == 2 and obs.dangers[1].vx == 150)
+        host.Visible = false
+        empty()
+        host.Visible, host.IsCoopGhost = true, function()
+            return true
+        end
+        empty()
+        host.IsCoopGhost, host.IsDead = nil, function()
+            return true
+        end
+        empty()
+        host.IsDead, positions["0"].dimension = nil, 1
+        empty()
+        positions["0"].dimension, info.connected = 0, 2
+        empty()
+        info.connected, model.state.alive = 3, 2
+        empty()
+        info.challenge, info.roomOptions = 0, 0xffff
+        obs = read()
+        assert(obs.leader and obs.squad and #obs.enemies == 0 and #obs.dangers == 0)
+        aliases[1], roster[3], native.api_actors, entities = nil, nil, oldActors, {}
+    end)
+    test("royale replica targets accepted poses and drops unavailable actors", function()
+        local accepted = { x = 310, y = 150, vx = 30, vy = 20 }
+        local read = royaleFixture(function(p)
+            if p == roster[0] then
+                return accepted
+            end
+            return { x = 200, y = 160, vx = 0, vy = 0 }
+        end)
+        positions["0"].index = 2
+        local enemy = read().enemies[1]
+        assert(enemy.x == accepted.x and enemy.vx == accepted.vx)
+        accepted = nil
+        assert(#read().enemies == 0)
+        positions["0"].index = 1
+    end)
+    test("royale lobby bots shoot rivals, evade incoming tears and stop on elimination", function()
+        local _, model, info, _, _, env, royale = royaleFixture()
+        local brain
+        local takeover = dofile(root .. "/src/bridge/lanbot/takeover.lua")({
+            info = env.info,
+            solo = royale.active,
+            create = function(slot, input)
+                assert(slot == info.slot)
+                env.input = input
+                brain = modules.lanbot(env, modules)
+                return brain
+            end,
+        })
+        local function step(tick)
+            info.tick = tick
+            local bytes, mask = takeover.step(tick, 1, 2, 2)
+            assert(mask == 2 and brain.state == "running")
+            return bytes:byte(1)
+        end
+        positions["0"].index = 2
+        assert(step(0) == 0 and brain.mode == "run")
+        assert(step(1) & 240 == 16)
+        local tear = fakeEntity(EntityType.ENTITY_TEAR)
+        tear.Position, tear.Velocity, tear.SpawnerEntity = Vector(200, 125), Vector(0, 8), roster[0]
+        entities = { tear }
+        assert(step(2) & 15 ~= 0 and brain.task == "evade")
+        positions["0"].index, entities = 1, {}
+        assert(step(3) & 240 == 0 and not brain.targetId)
+        model.step(1, 1)
+        assert(step(4) == 0 and not brain.targetId)
+        assert(model.enter(0) and step(5) == 0)
+        takeover.reset()
+    end)
+    test(
+        "royale explores without a leader and retreats through known doors after a shrink",
+        function()
+            local read, model, _, bot, source = royaleFixture()
+            local oldDoor = room.GetDoor
+            local function open(index, x, kind)
+                return {
+                    TargetRoomIndex = index,
+                    TargetRoomType = kind or 1,
+                    Position = Vector(x, 160),
+                    IsOpen = function()
+                        return true
+                    end,
+                    IsLocked = function()
+                        return false
+                    end,
+                }
+            end
+            local doors = { [0] = open(1, 0, RoomType.ROOM_TREASURE), [2] = open(3, 440) }
+            room.GetDoor = function(_, slot)
+                return doors[slot]
+            end
+            bot.step(1)
+            bot.step(2)
+            assert(bot.task == "move_to_door" and source.mask & 1 ~= 0)
+            model.step(rules.shrinkFrames[1], 3)
+            positions["0"].index = 2
+            bot.step(3)
+            assert(
+                bot.task == "move_to_door" and source.mask & 2 ~= 0,
+                "Fought a rival outside the circle"
+            )
+            positions["1"].index = 3
+            doors[0], doors[2] = open(2, 0), open(4, 440, RoomType.ROOM_BOSS)
+            local obs = read()
+            local plan = planner.new()
+            plan:observe(obs)
+            assert(not plan:choose(obs, "run"), "Left the circle or entered a forbidden Boss room")
+            room.GetDoor, positions["0"].index, positions["1"].index = oldDoor, 1, 2
+        end
+    )
+    test(
+        "royale winner leaves and re-enters the round exit, then collects the final trophy",
+        function()
+            local read, model, info, bot, source = royaleFixture()
+            assert(model.step(1, 2) == "winner" and not read())
+            assert(model.enter(1))
+            local boss = fakeEntity(20)
+            boss.IsVulnerableEnemy = function()
+                return true
+            end
+            entities = { boss }
+            assert(#read().enemies == 1)
+            assert(model.clear(1))
+            local portal = { kind = "next", dimension = 0, room = 1, x = 200, y = 160 }
+            model.state.portal = portal
+            local coin = fakeEntity(5)
+            coin.Variant, coin.Price, coin.Wait = PickupVariant.PICKUP_COIN, 0, 0
+            entities = { coin }
+            assert(not read().exit)
+            portal.room, portal.dimension = 2, 1
+            assert(not read().exit)
+            portal.dimension = 0
+            local function step(tick)
+                info.tick = tick
+                bot.step(tick * 2)
+                assert(bot.state == "running")
+            end
+            step(1)
+            step(2)
+            assert(bot.task == "wait_for_exit" and source.mask & 15 ~= 0)
+            roster[2].Position.X = 300
+            step(3)
+            step(32)
+            assert(bot.task ~= "move_to_exit")
+            step(35)
+            assert(
+                bot.task == "move_to_exit" and source.mask & 1 ~= 0 and not portal.contactBlocked
+            )
+            assert(model.leave(1))
+            step(36)
+            assert(source.mask == 0)
+            model.state.portal = nil
+            model.start({ 0, 3, 3, 3 })
+            assert(model.step(1, 2) == "winner" and model.enter(1) and model.clear(1))
+            local trophy = fakeEntity(5)
+            trophy.Variant, trophy.Wait, trophy.Position.X = PickupVariant.PICKUP_TROPHY, 30, 140
+            entities = { trophy, coin }
+            assert(not read().exit)
+            step(37)
+            trophy.Wait = 0
+            step(68)
+            assert(bot.task == "move_to_exit" and source.mask & 1 ~= 0)
+            roster[2].Position.X, entities = 200, {}
+        end
+    )
+    positions["0"].index = previous
 end
 test("a visible boss can signal a landing, hidden bodies cannot", function()
     local boss = fakeEntity(20)

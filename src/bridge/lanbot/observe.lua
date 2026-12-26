@@ -1,4 +1,4 @@
-return function(native, bridge, nav, terrain, items, actorPose, networkStatus, weaponPose)
+return function(native, bridge, nav, terrain, items, actorPose, networkStatus, weaponPose, royale)
     local observe = {}
     terrain = terrain()
     local observedTick, observedAt
@@ -178,8 +178,15 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
         if not position then
             return nil, "view_not_ready"
         end
+        local match
+        if royale and royale.active(info) then
+            match = royale.read(info, position)
+            if not match then
+                return nil, "view_not_ready"
+            end
+        end
         local bots = info.bots or 0
-        local companion = (bots & (1 << info.slot)) ~= 0
+        local companion = not match and (bots & (1 << info.slot)) ~= 0
         local partyReady = true
         for _, actor in ipairs(actors) do
             local player = Isaac.GetPlayer(actor.index)
@@ -203,7 +210,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             -- equipment for that seat would block a player using /lanbot.
             local at = locations[tostring(actor.owner - 1)]
             if
-                not companion
+                not match
+                and not companion
                 and (bots & (1 << (actor.owner - 1))) == 0
                 and (info.connected & (1 << (actor.owner - 1))) ~= 0
                 and at
@@ -300,12 +308,13 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             local currentRoom, leader = roomKey(position.index)
             -- Count seats once even for characters with more than one body.
             local squad = companion and { count = 1, rank = 0, allies = {} } or nil
+            local enemies = {}
             local peers, seen = {}, 0
             for _, entry in ipairs(remotePlayers) do
                 local roomId = roomKey(entry.index)
                 local bit = 1 << (entry.owner - 1)
                 local bot = (bots & bit) ~= 0
-                if not bot and (not leader or entry.owner < leader.owner) then
+                if not match and not bot and (not leader or entry.owner < leader.owner) then
                     leader = { owner = entry.owner, room = roomId }
                     if roomId == currentRoom then
                         local pos = entry.player.Position
@@ -314,7 +323,12 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 end
                 if roomId == currentRoom then
                     roomPlayers[#roomPlayers + 1] = entry.player
-                    if squad then
+                    if match then
+                        local rival = match:opponent(entry, info.authority == 0 and actorPose)
+                        if rival then
+                            enemies[#enemies + 1] = rival
+                        end
+                    elseif squad then
                         local actor = entry.player
                         local point = { x = actor.Position.X, y = actor.Position.Y }
                         squad.allies[#squad.allies + 1] = point
@@ -348,7 +362,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 frame = frame,
                 age = age,
                 controlDelay = 1 / 30,
-                world = info.runId .. ":" .. info.worldEpoch,
+                world = info.runId .. ":" .. info.worldEpoch .. (match and ":" .. match.key or ""),
+                royale = match,
                 room = currentRoom,
                 leader = leader,
                 squad = squad,
@@ -356,7 +371,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 boss = room:GetType() == RoomType.ROOM_BOSS,
                 actor = p,
                 map = map,
-                enemies = {},
+                enemies = enemies,
                 dangers = {},
                 pickups = {},
                 shopOffers = {},
@@ -364,7 +379,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 buttons = {},
                 breakables = {},
                 exits = {},
-                partyReady = partyReady,
+                partyReady = match ~= nil or partyReady,
                 shotLine = function(from, to)
                     local origin, destination = Vector(from.x, from.y), Vector(to.x, to.y)
                     if to.attackable and not to.breakable and not to.clearable then
@@ -485,12 +500,24 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 if value.cell then
                     map.walk[value.cell], map.exitCells[value.cell] = false, true
                 end
-                if usable then
+                if
+                    usable
+                    and (
+                        not match
+                        or value == match.portal
+                        or match.trophy and value.kind == "trophy"
+                    )
+                then
                     result.exits[#result.exits + 1] = value
                     if not result.exit or value.kind == "bigchest" then
                         result.exit = value
                     end
                 end
+            end
+            if match and match.portal then
+                local portal = match.portal
+                portal.contactBlocked = nav.distance(p, portal) <= portal.contactRadius
+                addExit(portal, true)
             end
             for index = 0, room:GetGridSize() - 1 do
                 local grid, collision = room:GetGridEntity(index), room:GetGridCollision(index)
@@ -574,7 +601,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             end
             for slot = 0, 7 do
                 local door = room:GetDoor(slot)
-                if door then
+                if door and (not match or match.survival) then
                     local cell = nav.cell(map, door.Position.X, door.Position.Y)
                     if cell then
                         map.walk[cell] = false
@@ -588,6 +615,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         dx = direction[1],
                         dy = direction[2],
                         to = roomKey(door.TargetRoomIndex),
+                        index = door.TargetRoomIndex,
                         open = door:IsOpen(),
                         locked = door:IsLocked(),
                         cost = door:IsLocked(),
@@ -596,6 +624,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         shop = targetType == RoomType.ROOM_SHOP,
                         greedExit = result.greed ~= nil and targetType == RoomType.ROOM_GREED_EXIT,
                         skip = door.TargetRoomIndex < 0
+                            or match and targetType == RoomType.ROOM_BOSS
                             or targetType == RoomType.ROOM_CURSE
                             or targetType == RoomType.ROOM_SACRIFICE
                             or targetType == RoomType.ROOM_SECRET
@@ -667,6 +696,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         if value.contact then
                             result.dangers[#result.dangers + 1] = value
                         end
+                    elseif match and e.Type == EntityType.ENTITY_TEAR and match:threat(e) then
+                        result.dangers[#result.dangers + 1] = value
                     elseif e.Type == EntityType.ENTITY_PROJECTILE and not friendly(e) then
                         result.dangers[#result.dangers + 1] = value
                     elseif laser and not friendly(e) then
@@ -822,6 +853,14 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                             result.pickups[#result.pickups + 1] = value
                         end
                     end
+                end
+            end
+            if match and match.survival and next(match.rivals) then
+                result.clear = false
+            elseif match and not match.survival then
+                result.buttons = {}
+                if result.exit then
+                    result.pickups = {}
                 end
             end
             claims = nextClaims -- Bound reservations to items still in this view.

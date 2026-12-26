@@ -22,15 +22,18 @@ flowchart LR
 | [terrain.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/terrain.lua)、[hazards.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/hazards.lua) | 地形、周期机关和连续碰撞预测 |
 | [combat.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/combat.lua) | 站位、短时轨迹评分、射击与受阻恢复 |
 | [greed.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/greed.lua)、[items.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/items.lua) | 贪婪阶段、购物预算与道具分配 |
+| [royale.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/royale.lua) | 吃鸡生存阶段的同房对手、泪弹来源、安全区与胜者出口 |
 | [automation_input.h](https://github.com/BMingSY/isaac-lan/blob/main/src/core/automation_input.h) 与版本输入后端 | 输入来源、边沿、过期释放和预测共用 |
 
 组件通过嵌入清单装配，使用既有输入协议，不依赖测试夹具或实验目录。
 
-[托管输入](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/takeover.lua) 在房主端为每个机器人和被托管的离线玩家分别建立观察器和决策状态，使用各自的房间视图。大厅添加的机器人使用 `follow`，普通对局的断线托管使用 `hold`。关闭断线托管或玩家归队后，对应的离线席位停止托管。会话结束时清理全部状态。
+[托管输入](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/lanbot/takeover.lua) 在房主端为每个机器人和被托管的离线玩家分别建立观察器和决策状态，使用各自的房间视图。大厅机器人在吃鸡挑战使用 `run`，其他对局使用 `follow`。普通对局的断线托管使用 `hold`。关闭断线托管或玩家归队后，对应的离线席位停止托管。会话结束时清理全部状态。
 
 房主将两类托管输入合入同一模拟帧。帧同步客机重放确认帧中的输入。网络在线名单只包含真人。玩法可见的队伍包含大厅机器人，投票、连接和个人通关奖励按真人席位处理。
 
-每个模拟帧按席位顺序为大厅机器人选择目标。同房内已选的敌人和射击位置会影响后续席位的评分，逼近的近身威胁仍有优先权。队友位置只影响候选动作的分值。记录随该帧的托管调用结束而释放，断线托管与个人自动输入不共享这些记录。
+吃鸡挑战中，各席位独立选择目标，不共享射击位置或分配资源。生存阶段仅将同房、同维度的可见存活对手列为目标，按当前视图的发射者和父实体识别对手泪弹。圈外沿已观察的房门向当前安全区移动。淘汰、等待自动传送或切换阶段时清空旧输入。胜者先离开奖励传送门的接触范围，再等待并返回。最终奖杯沿用原生出口拾取。
+
+其他对局的大厅机器人在每个模拟帧按席位顺序选择目标。同房内已选的敌人和射击位置会影响后续席位的评分，逼近的近身威胁仍有优先权。队友位置只影响候选动作的分值。记录随该帧的托管调用结束而释放，断线托管与个人自动输入不共享这些记录。
 
 ## 状态与观察
 
