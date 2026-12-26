@@ -12,6 +12,8 @@ local poop, tears, poopTears = nil, 0, 0
 local obstacleAt, firstObstacleShot, fire = nil, nil, nil
 local fireDamage
 local plates, spawned, results = {}, {}, {}
+local targetStart, targetDuration = 2650, 240
+local target, targetOrigin, targetHits, targetShots, targetSpeed
 local trace = host and io and assert(io.open("./lan-test-digest-lanbot.csv", "w"))
 if trace then
     trace:write("time_ms,tick,room,x,y,health,damage\n")
@@ -103,7 +105,7 @@ function _IsaacLanFrame()
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
     native.test_gamepad(0)
-    if s.verified >= 2660 and not done then
+    if s.verified >= targetStart + targetDuration + 20 and not done then
         done = true
         command("off")
         if trace then
@@ -122,7 +124,7 @@ function _IsaacLanFrame()
             end
             file:close()
         end
-        local passed = not host or #results == 11
+        local passed = not host or #results == 12
         if host then
             for _, result in ipairs(results) do
                 passed = passed and result.passed
@@ -134,7 +136,21 @@ function _IsaacLanFrame()
     return s
 end
 local owner = { Name = "LANBOT damage observer" }
-local damageCallback = function(_, e)
+-- Only the target path is scripted. Shooting, tear flights and collisions
+-- must all be native. Ignore damage from sources other than this bot's tears.
+Isaac.AddCallback(owner, ModCallbacks.MC_PRE_NPC_UPDATE, function(_, npc)
+    if target and npc.InitSeed == target.InitSeed then
+        return true
+    end
+end, EntityType.ENTITY_ATTACKFLY)
+local damageCallback = function(_, e, _, _, source)
+    if target and e.InitSeed == target.InitSeed and source.Type == EntityType.ENTITY_TEAR then
+        local tear = source.Entity
+        local player = tear and tear.SpawnerEntity and tear.SpawnerEntity:ToPlayer()
+        if player and player.InitSeed == ownerSeed then
+            targetHits = targetHits + 1
+        end
+    end
     if host and e:ToPlayer() and e.InitSeed == ownerSeed then
         damage = damage + 1
     end
@@ -144,6 +160,9 @@ local tearCallback = function(_, tear)
     local player = tear.SpawnerEntity and tear.SpawnerEntity:ToPlayer()
     if host and player and player.InitSeed == ownerSeed then
         tears = tears + 1
+        if target then
+            targetSpeed = targetSpeed or tear.Velocity:Length()
+        end
         if obstacleAt and not firstObstacleShot then
             firstObstacleShot = Game():GetFrameCount() - obstacleAt
         end
@@ -525,6 +544,41 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 "together=" .. tostring(together) .. " distance=" .. distance
             )
             command("off")
+        elseif t == targetStart then
+            clean()
+            local mid = room:GetCenterPos()
+            player.Position, player.Velocity = mid - Vector(100, 0), Vector.Zero
+            targetOrigin = mid + Vector(90, 0)
+            target = Isaac.Spawn(
+                EntityType.ENTITY_ATTACKFLY,
+                0,
+                0,
+                targetOrigin - Vector(0, 80),
+                Vector(0, 2),
+                nil
+            )
+            target.MaxHitPoints, target.HitPoints = 1000, 1000
+            targetShots, targetHits = tears, 0
+            room:SetClear(false)
+            command("mode hold")
+            command("on")
+        elseif t > targetStart and t < targetStart + targetDuration then
+            -- Travel 160 units across the firing lane and reverse every 80 ticks.
+            local leg = (t - targetStart) % 160
+            target.Position = targetOrigin + Vector(0, 80 - 2 * math.abs(leg - 80))
+            target.Velocity = Vector(0, leg < 80 and 2 or -2)
+        elseif t == targetStart + targetDuration then
+            check(
+                "moving-target",
+                targetHits > 0 and tears > targetShots and target.HitPoints < target.MaxHitPoints,
+                ("shots=%d hits=%d launch_speed=%.2f"):format(
+                    tears - targetShots,
+                    targetHits,
+                    targetSpeed or 0
+                )
+            )
+            target = nil
+            clean()
         end
     end, collect, restore, present, beginFloor)
 end

@@ -58,6 +58,7 @@ def test_lanbot_behavior_requires_all_ten_successes():
         "brown-fire-obstacle",
         "red-fire-obstacle",
         "follow-party",
+        "moving-target",
     ]
     checks = ["LANBOT_CASE " + name + " passed=true detail" for name in names]
     assert lanbot_behavior_passed(checks)
