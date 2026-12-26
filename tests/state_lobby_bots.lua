@@ -7,7 +7,7 @@ local hosting = config.host or solo
 local bots = config.route == "lobby-solo" and 0 or 1
 local humans = solo and 1 or 2
 local renders, linked, chosen, started, done = 0, false, false, false, false
-local placed, followed, saving, resuming
+local placed, followed, saving, resuming, savedOptions, savedMode
 local port = assert(tonumber(config.port)) + (config.host and 0 or 1)
 local function actor(slot)
     return Isaac.GetPlayer(assert(native.rooms_heads()[tostring(slot)]))
@@ -55,18 +55,34 @@ function _IsaacLanFrame()
             and not status.prepared
             and status.draining == 0
         then
-            local count, _, _, mode, _, stored = native.net_saved_info()
-            assert(
-                count == humans + bots and mode == config.soloMode and #stored == bots,
-                "Saved bot roster missing"
-            )
-            _IsaacLanCommand("host_saved", port .. " " .. mode)
+            if hosting then
+                local count, options, stored, mode = native.net_saved_info()
+                assert(
+                    count == humans + bots
+                        and mode == savedMode
+                        and stored == bots
+                        and options == savedOptions,
+                    "Missing saved lobby configuration"
+                )
+                local otherMode = mode == "state" and "lockstep" or "state"
+                _IsaacLanCommand("host", port .. " " .. otherMode)
+            else
+                -- Let the host drain the old connection and bind the same port.
+                linked, renders = false, 300
+            end
             chosen, started, saving, resuming = false, false, false, true
             placed, followed = nil, nil
         end
         return status
     end
     if status.phase == phase.lobby and not chosen then
+        if resuming then
+            assert(status.botCount == 0 and status.players == (hosting and 1 or humans))
+            assert(status.lockstep ~= (savedMode == "lockstep"))
+            if hosting then
+                assert(native.net_configure_options(savedOptions ~ 1))
+            end
+        end
         chosen = true
         _IsaacLanCommand("choose", "0:1")
     end
@@ -74,15 +90,16 @@ function _IsaacLanFrame()
         hosting
         and not started
         and status.phase == phase.lobby
-        and status.players == humans + bots
+        and status.players == (resuming and humans or humans + bots)
         and status.ready0 == 1
         and (humans == 1 or status.ready1 == 1)
     then
-        assert(status.botCount == bots and (bots == 0 or status["ready" .. humans] == 1))
         started = true
         if resuming then
-            _IsaacLanCommand("resume")
+            assert(status.roomOptions ~= savedOptions)
+            assert(_IsaacLanCommand("resume") ~= false)
         else
+            assert(status.botCount == bots and (bots == 0 or status["ready" .. humans] == 1))
             _IsaacLanCommand("start", "HGQRLGKP:0" .. string.rep(":0", humans + bots))
         end
     end
@@ -94,13 +111,24 @@ function _IsaacLanFrame()
         and status.verified > 60
     then
         assert(status.players == humans + bots and status.botCount == bots)
+        if resuming then
+            assert(status.lockstep == (savedMode == "lockstep"))
+            assert(status.roomOptions == savedOptions)
+        end
         assert(status.connected == (1 << humans) - 1)
         assert(info.connected == (1 << status.players) - 1 and info.bots == bots << humans)
         assert(actor(0) and Game():GetNumPlayers() == status.players)
-        if status.verified > 185 and (not hosting or bots == 0 or followed) then
-            if solo and not resuming then
+        if
+            status.verified > (hosting and 185 or 120) and (not hosting or bots == 0 or followed)
+        then
+            if not resuming then
+                savedMode = status.lockstep and "lockstep" or "state"
+                savedOptions = status.roomOptions
+                assert(not solo or savedMode == config.soloMode)
                 saving = true
-                assert(native.net_command(native.net_commands().saveExit))
+                if hosting then
+                    assert(native.net_command(native.net_commands().saveExit))
+                end
             else
                 done = true
             end

@@ -2717,6 +2717,95 @@ void receiveIsolation() {
     listener->closing.store(true);
     io->signal();
 }
+void savedLobby() {
+    using Mode = isaac::SyncMode;
+    using Result = Session::StartResult;
+    struct Case {
+        Mode target;
+        bool early;
+        bool mismatch;
+    };
+    for (auto [target, early, mismatch] :
+         {Case{Mode::state, true, false}, Case{Mode::state, false, false},
+          Case{Mode::lockstep, false, false}, Case{Mode::lockstep, false, true}}) {
+        const auto initial = target == Mode::state ? Mode::lockstep : Mode::state;
+        TestSession host, guest;
+        require(host.host(0, "save", "same", testAccess(), {}, {}, initial), "Host failed");
+        auto saved = host.playerRoster();
+        saved.players.emplace_back(32, 'a');
+        saved.bots = 1;
+        Start settings;
+        settings.seed = "YV039KQF";
+        settings.snapshot = {5, 6, 7};
+        settings.characters = {1, 2, 3};
+        settings.rules.options = isaac::roomOptions::lootRoll;
+        const Session::SavedLobby lobby{target, 3};
+        if (early) {
+            const std::array<std::uint16_t, 2> others{1, 2};
+            require(host.configureBots(others), "Initial bot setup failed");
+            require(host.tryStart(settings, saved, lobby) == Result::waitingForParty &&
+                        !host.lockstep() && host.rules() == settings.rules && host.players() == 2 &&
+                        host.botCount() == 1 && host.choices()[1].character == 3,
+                    "Continue did not restore the saved room while waiting for its guest");
+        }
+        require(guest.join("127.0.0.1", host.port(), "save", saved.players[1],
+                           mismatch ? "different" : "same", testAccess()),
+                "Join failed");
+        auto poll = [&] {
+            host.poll();
+            guest.poll();
+            if (host.phase() == Phase::failed || guest.phase() == Phase::failed)
+                throw std::runtime_error(host.error() + guest.error());
+        };
+        until([&] {
+            poll();
+            return guest.phase() == Phase::lobby && guest.players() == (early ? 3 : 2);
+        });
+        const auto before = host.playerRoster();
+        const auto rules = host.rules();
+        const bool mode = host.lockstep();
+        auto wrong = saved;
+        std::swap(wrong.players[0], wrong.players[1]);
+        require(host.tryStart(settings, wrong, lobby) == Result::originalHost &&
+                    host.playerRoster() == before && host.rules() == rules &&
+                    host.lockstep() == mode,
+                "Refused save changed room settings");
+        if (mismatch) {
+            require(host.tryStart(settings, saved, lobby) == Result::modsRequired &&
+                        host.playerRoster() == before && host.rules() == rules && !host.lockstep(),
+                    "Lockstep restore bypassed the Mod check or changed the lobby");
+            continue;
+        }
+        auto unavailable = settings;
+        unavailable.characters[2] = 99;
+        require(host.tryStart(unavailable, saved, lobby) == Result::characterUnavailable &&
+                    host.playerRoster() == before && host.rules() == rules &&
+                    host.lockstep() == mode,
+                "Unavailable bot changed room settings");
+        require(host.choose({0, true}), "Host choice failed");
+        if (early)
+            require(host.tryStart(settings, saved, lobby) == Result::waitingForParty &&
+                        host.phase() == Phase::lobby,
+                    "Saved lobby started with an unready guest");
+        require(guest.choose({0, true}), "Guest choice failed");
+        until([&] {
+            poll();
+            return host.choices()[1].ready;
+        });
+        require(host.tryStart(settings, saved, lobby) == Result::started, "Continue failed");
+        until([&] {
+            poll();
+            return guest.phase() == Phase::running && host.phase() == Phase::running;
+        });
+        require(host.playerRoster() == saved && guest.slot() == 1 &&
+                    host.lockstep() == (target == Mode::lockstep) &&
+                    guest.lockstep() == host.lockstep() &&
+                    guest.settings().snapshot == settings.snapshot &&
+                    guest.rules() == settings.rules && guest.botMask() == 4 &&
+                    guest.settings().characters[2] == 3,
+                "Guest lost its seat or received the wrong saved configuration");
+    }
+}
 void lobbyBots() {
     const std::array<std::uint16_t, 2> bots{1, 2};
     const std::array<std::uint16_t, maxPlayers - 1> full{};
@@ -4669,6 +4758,7 @@ int main(int argc, char** argv) {
          {"mod-advisory", modAdvisory},
          {"run-rules", runRules},
          {"lobby-bots", lobbyBots},
+         {"saved-lobby", savedLobby},
          {"room-options", roomOptions},
          {"lobby-access", lobbyAccess},
          {"deferred-choice", deferredChoice},

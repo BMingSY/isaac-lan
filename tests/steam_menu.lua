@@ -99,7 +99,7 @@ deps.native.menu_text_begin = function(initial, kind)
     assert(initial == "192" and kind == "setting")
 end
 deps.native.net_saved_info = function()
-    return 2, 0, nil, "lockstep", "steam"
+    error("Opening a transport menu must not look up a save")
 end
 deps.settings = dofile(root .. "/src/bridge/presentation/settings.lua")(
     deps.native,
@@ -116,6 +116,7 @@ other.pingMs = nil
 status.steamAvailable = true
 assert(not byLabel()["设置"])
 byLabel()["局域网联机"].action()
+assert(byLabel()["创建房间"] and not byLabel()["按存档建房 · 状态同步"])
 byLabel()["设置"].action()
 assert(ui.page == "settings")
 byLabel()["建房同步模式  状态同步"].change(1)
@@ -133,8 +134,9 @@ byLabel()["返回"].action()
 assert(ui.page == "lan")
 byLabel()["返回"].action()
 byLabel()["Steam 联机"].action()
-byLabel()["按存档建房 · 帧同步"].action()
-assert(action == "steam_create" and value == "lockstep")
+assert(not byLabel()["按存档建房 · 帧同步"])
+byLabel()["创建私人房间"].action()
+assert(action == "steam_create" and value == "")
 byLabel()["公开房间"].action()
 byLabel()["筛选"].action()
 byLabel()["延迟上限  不限"].change(1)
@@ -170,9 +172,12 @@ status.choice0 = 0
 assert(byLabel()["开始游戏"].enabled)
 byLabel()["开始游戏"].action()
 assert(action == "start" and value == "RANDOM:0:0:0:0:0")
+status.savedPlayers = 1
+byLabel()["继续上次联机"].action()
+assert(action == "resume" and value == "")
 challenges["1"] = { requiredPlayers = 2, character = 1, name = "Challenge", id = 1 }
 status.challenge = 1
-assert(not byLabel()["需要 2 名玩家"].enabled)
+assert(not byLabel()["需要 2 名玩家"].enabled and not byLabel()["继续上次联机"])
 byLabel()["LANBot"].action()
 byLabel()["添加 LANBot"].action()
 assert(action == "bots" and value[1] == 1)
@@ -190,5 +195,8 @@ assert(ui.errorText == "房间已满")
 status.players = 2
 byLabel()["返回"].action()
 assert(ui.page == "lan" and byLabel()["开始游戏"].enabled)
+assert(byLabel()["继续上次联机"].enabled)
+status.botCount = 0
+assert(not byLabel()["继续上次联机"].enabled)
 status.hosting = 0
 assert(not byLabel()["LANBot"])

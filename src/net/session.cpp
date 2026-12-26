@@ -405,6 +405,29 @@ struct Session::Impl {
     unsigned botMask() const {
         return (1u << playerCount) - (1u << humanCount);
     }
+    // The original transport, identities and ready humans survive a saved-room restore.
+    // Send the mode on the reliable channel before the roster and checkpoint.
+    void restoreLobby(SyncMode target, const RunRules& rules, std::span<const std::uint16_t> bots) {
+        if (mode() == target && runRules == rules && std::ranges::equal(botCharacters, bots))
+            return;
+        if (mode() != target) {
+            Writer change(Message::lobbyMode);
+            change.u8(static_cast<std::uint8_t>(target));
+            if (target == SyncMode::lockstep) {
+                change.string(mods);
+                lockstep.emplace();
+            } else {
+                lockstep.reset();
+            }
+            broadcast(change);
+        }
+        runRules = rules;
+        botCharacters.assign(bots.begin(), bots.end());
+        ++rulesRevision;
+        choicesRequired = true;
+        arrangeLobby();
+        lobbyDirty = true;
+    }
     void arrangeLobby() {
         unsigned next = 1;
         for (unsigned i = 1; i < maxPlayers; ++i)
@@ -1180,6 +1203,21 @@ struct Session::Impl {
             receivedEnding = Ending{value, *progress, endingCompleted};
             receivedState.reset();
             receivedStage.reset();
+            return;
+        }
+        if (type == Message::lobbyMode && state == Phase::lobby) {
+            const auto target = static_cast<SyncMode>(r.u8());
+            if (target == SyncMode::lockstep && !lockstep) {
+                if (mods.empty() || mods != r.string()) {
+                    modFailure.emplace();
+                    throw ModRejected{};
+                }
+                lockstep.emplace();
+            } else if (target == SyncMode::state && lockstep) {
+                lockstep.reset();
+            } else {
+                throw std::runtime_error("Unexpected saved room mode");
+            }
             return;
         }
         if (type == Message::lobby && (state == Phase::lobby || state == Phase::returning)) {
@@ -2040,27 +2078,30 @@ void Session::abort(const std::string& reason) {
     impl->fail(reason);
 }
 Session::StartResult Session::tryStart(const Start& settings,
-                                       const std::optional<PlayerRoster>& savedRoster) {
-    if (!impl->hosting || impl->state != Phase::lobby || !impl->playerCount ||
+                                       const std::optional<PlayerRoster>& savedRoster,
+                                       std::optional<SavedLobby> savedLobby) {
+    const bool continuing = !settings.snapshot.empty();
+    const unsigned players = savedLobby ? savedLobby->players : impl->playerCount;
+    if (!impl->hosting || impl->state != Phase::lobby || !players || players > maxPlayers ||
         settings.seed.size() != 8 || settings.difficulty > 3 ||
-        settings.snapshot.size() > maxSnapshotSize || settings.rules != impl->runRules ||
-        !impl->rulesAvailable(settings.rules, !settings.snapshot.empty()))
+        settings.snapshot.size() > maxSnapshotSize ||
+        (settings.rules.difficulty != 255 && settings.difficulty != settings.rules.difficulty) ||
+        !impl->rulesAvailable(settings.rules, continuing))
+        return StartResult::unavailable;
+    if (savedLobby) {
+        if (!continuing || impl->runRules.id || settings.rules.id || settings.rules.transient ||
+            (savedLobby->mode != SyncMode::state && savedLobby->mode != SyncMode::lockstep))
+            return StartResult::unavailable;
+    } else if (settings.rules != impl->runRules)
         return StartResult::unavailable;
     for (unsigned i = 1; i < maxPlayers; ++i)
         if ((i < impl->humanCount && (!impl->peers[i] || !impl->peers[i]->accepted)) ||
             (i >= impl->humanCount && impl->peers[i]))
             return StartResult::unavailable;
-    if (impl->choicesRequired)
-        for (unsigned i = 0; i < impl->playerCount; ++i)
-            if (!impl->choices[i].ready ||
-                (settings.snapshot.empty() && !impl->choices[i].accepts(settings.characters[i])))
-                return StartResult::unavailable;
-    if ((settings.rules.difficulty != 255 && settings.difficulty != settings.rules.difficulty))
-        return StartResult::unavailable;
     if (savedRoster) {
-        if (settings.snapshot.empty() || !savedRoster->valid(impl->playerCount))
+        if (!continuing || !savedRoster->valid(players))
             return StartResult::unavailable;
-        if (savedRoster->bots != botCount())
+        if (!savedLobby && savedRoster->bots != botCount())
             return StartResult::originalParty;
         const auto steam = savedRoster->source == IdentitySource::steamAccount;
         if (steam != static_cast<bool>(impl->route))
@@ -2068,19 +2109,49 @@ Session::StartResult Session::tryStart(const Start& settings,
         if (savedRoster->players.front() != impl->identities[0])
             return StartResult::originalHost;
     }
-    for (unsigned i = 0; i < impl->playerCount; ++i) {
+    const unsigned bots = savedLobby ? (savedRoster ? savedRoster->bots : 0) : botCount();
+    const unsigned humans = players - bots;
+    if (impl->humanCount > humans)
+        return StartResult::originalParty;
+    bool ready = impl->humanCount == humans;
+    for (unsigned i = 0; i < impl->humanCount; ++i) {
         auto seat = i;
-        if (savedRoster && i < impl->humanCount) {
+        if (savedRoster) {
             const auto found = std::ranges::find(savedRoster->players, impl->identities[i]);
             if (found == savedRoster->players.end())
                 return StartResult::originalParty;
             seat = static_cast<unsigned>(found - savedRoster->players.begin());
         }
-        if (!impl->access[i].allowsCharacter(settings.characters[seat],
-                                             !settings.snapshot.empty()) ||
+        if (!impl->access[i].allowsCharacter(settings.characters[seat], continuing) ||
             (settings.rules.character != 65535 &&
              settings.characters[seat] != settings.rules.character))
             return StartResult::characterUnavailable;
+        if (savedLobby && savedLobby->mode == SyncMode::lockstep &&
+            (impl->mods.empty() || (i && impl->peers[i]->mods != impl->mods)))
+            return StartResult::modsRequired;
+        if (savedLobby && !impl->choices[i].ready)
+            ready = false;
+    }
+    if (savedLobby) {
+        const auto characters = std::span(settings.characters).subspan(humans, bots);
+        for (auto id : characters)
+            if (!impl->localAccess.allowsCharacter(id, true))
+                return StartResult::characterUnavailable;
+        // Validate the whole available party before changing any room settings.
+        impl->restoreLobby(savedLobby->mode, settings.rules, characters);
+        if (!ready)
+            return StartResult::waitingForParty;
+    } else {
+        for (unsigned i = impl->humanCount; i < players; ++i)
+            if (!impl->access[i].allowsCharacter(settings.characters[i], continuing) ||
+                (settings.rules.character != 65535 &&
+                 settings.characters[i] != settings.rules.character))
+                return StartResult::characterUnavailable;
+        if (impl->choicesRequired)
+            for (unsigned i = 0; i < players; ++i)
+                if (!impl->choices[i].ready ||
+                    (!continuing && !impl->choices[i].accepts(settings.characters[i])))
+                    return StartResult::unavailable;
     }
     auto runId = newPlayerIdentity();
     // All identities, readiness and saved characters matched before moving any peer.

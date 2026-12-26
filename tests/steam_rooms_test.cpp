@@ -530,6 +530,12 @@ void lockstepLobby() {
     require(platform.data[roomId]["il_sync"] == "lockstep" &&
                 rooms.creationMode() == isaac::SyncMode::lockstep,
             "Missing Steam synchronization mode");
+    rooms.setHostMode(isaac::SyncMode::state);
+    poll(true);
+    require(platform.data[roomId]["il_sync"] == "state", "Steam kept stale lockstep mode");
+    rooms.setHostMode(isaac::SyncMode::lockstep);
+    poll(true);
+    require(platform.data[roomId]["il_sync"] == "lockstep", "Steam kept stale state mode");
     auto challenge = [&](bool enabled) {
         platform.now += std::chrono::seconds(1);
         rooms.poll({"version", "fingerprint"}, true, {}, nullptr, enabled);

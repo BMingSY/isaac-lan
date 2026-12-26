@@ -63,7 +63,7 @@ function _IsaacLanSettingsVisible()
 end
 function _IsaacLanMenuOpen(returning, transport)
     local status = _IsaacLanStatus()
-    ui.savedRoom, ui.settingsReturn, ui.requestSettings = nil, nil, nil
+    ui.settingsReturn, ui.requestSettings = nil, nil
     ui.page = "lan"
     if idle(status.phase or Phase.idle) and not status.recovering then
         if transport == "steam" or status.transport == "steam" then
@@ -73,7 +73,7 @@ function _IsaacLanMenuOpen(returning, transport)
         end
     end
     ui.selection, ui.editing = 1, nil
-    ui.resumeError, ui.disabledReason = nil, nil
+    ui.resumeError, ui.resumeFor, ui.disabledReason = nil, nil, nil
     ui.ruleReturn, ui.listScroll, ui.modFocus = nil, nil, nil
     ui.autoReturn, ui.autoScroll = nil, nil
     _IsaacLan.menu_text_end()
@@ -296,7 +296,7 @@ function _IsaacLanMenuRender(
         ui.page, ui.selection, ui.listScroll = "lan", 1, nil
     end
     if phase ~= ui.lastPhase then
-        ui.modErrorPage, ui.savedRoom = nil, nil
+        ui.modErrorPage = nil
         if ui.settingsReturn then
             ui.settingsReturn, ui.page, ui.listScroll = nil, "lan", nil
         end
@@ -744,8 +744,8 @@ function _IsaacLanMenuRender(
         end
     end
     local selected = rows[ui.selection]
-    if not selected or not selected.resume or not selected.enabled then
-        ui.resumeError = nil
+    if not selected or selected.resume ~= ui.resumeFor or not selected.enabled then
+        ui.resumeError, ui.resumeFor = nil, nil
     end
     if not selected or ui.disabledReason ~= selected.disabledReason then
         ui.disabledReason = nil

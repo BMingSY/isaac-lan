@@ -1102,7 +1102,6 @@ status = {
     connected = 3,
     roomOptions = 0,
     savedPlayers = 2,
-    savedOptions = 1,
     transport = "udp",
     port = 29506,
     marks0 = { 0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2 },
@@ -1114,44 +1113,39 @@ assert(#renderedMarks == 2 and renderedMarks[1][1] == 0 and renderedMarks[2][1] 
 assert(
     labels["状态同步 · 规则：无"]
         and not labels["[ ] 队友伤害"]
-        and labels["载入上次规则"]
+        and labels["继续上次联机"]
+        and not labels["载入上次规则"]
 )
 do
-    local count = #commands
+    local dispatch, attempted = _IsaacLanCommand, 0
+    status.eligible0, status.eligible1 = true, true
     status.savedPlayers = 3
     for _ = 1, 6 do
         draw(40)
     end
-    for _, reason in ipairs({
-        "请切换到帧同步后续玩",
-        "请切换到状态同步后续玩",
-    }) do
-        status.savedModeError = reason
-        draw()
-        assert(
-            labels["继续上次联机"] and not labels["载入上次规则"] and not labels[reason]
-        )
-        draw(13)
-        assert(labels[reason] and #commands == count)
-        status.savedModeError = nil
-        draw()
-        assert(not labels[reason] and labels["载入上次规则"])
+    _IsaacLanCommand = function(action)
+        assert(action == "resume")
+        attempted = attempted + 1
+        return false
     end
     local warning = "上次联机需要 3 名玩家"
     assert(not labels[warning])
     draw(13)
-    assert(labels[warning] and #commands == count, "Disabled rules must explain the save size")
-    status.savedOptions = 0
+    assert(labels[warning] and attempted == 1)
     draw(38)
     assert(not labels[warning], "Moving away left an obsolete warning")
     draw(40)
     draw(32)
-    assert(labels[warning] and labels["继续上次联机"] and #commands == count)
+    assert(labels[warning] and labels["继续上次联机"] and attempted == 2)
     status.savedPlayers = 2
+    status.ready1 = 0
     draw()
     assert(not labels[warning], "Matching party size retained a warning")
-    status.eligible0, status.eligible1 = true, true
-    local dispatch = _IsaacLanCommand
+    draw(13)
+    assert(labels["请全员准备后续玩"] and attempted == 3)
+    status.ready1 = 1
+    draw()
+    assert(not labels["请全员准备后续玩"])
     _IsaacLanCommand = function(action)
         assert(action == "resume")
         error("请与上次的队友一起续玩")
@@ -1161,7 +1155,7 @@ do
     status.ready1 = 0
     draw()
     assert(not labels["请与上次的队友一起续玩"])
-    status.ready1, status.savedOptions = 1, 1
+    status.ready1 = 1
     status.eligible0, status.eligible1 = nil, nil
     _IsaacLanCommand = dispatch
     _IsaacLanMenuOpen(true)

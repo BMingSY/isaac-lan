@@ -194,7 +194,7 @@ return function(Phase, Command, endpoint, characters, text)
         local function command(action, value)
             local ok, reason = pcall(deps.command, action, value or "")
             ui.errorText = ok and "" or tostring(reason):gsub("^.-:%d+: ", "")
-            return ok
+            return ok, reason
         end
         local panel = deps.settings
         local function entry(name, page)
@@ -205,34 +205,6 @@ return function(Phase, Command, endpoint, characters, text)
             row(text(name), function()
                 panel.open(ui, page, index)
             end)
-        end
-        local function savedRoom(steam)
-            if not panel or not deps.native.net_saved_info then
-                return
-            end
-            if not ui.savedRoom then
-                local _, _, _, mode, source = deps.native.net_saved_info()
-                ui.savedRoom = { mode = mode, source = source }
-            end
-            local saved = ui.savedRoom
-            if
-                saved.mode and (saved.source == "" or saved.source == (steam and "steam" or "lan"))
-            then
-                row(
-                    text("按存档建房")
-                        .. " · "
-                        .. text(saved.mode == "lockstep" and "帧同步" or "状态同步"),
-                    function()
-                        if steam then
-                            command("steam_create", saved.mode)
-                        elseif validPort(ui) then
-                            remember(ui, deps.native)
-                            command("host_saved", ui.port .. " " .. saved.mode)
-                        end
-                    end,
-                    not status.steamBusy
-                )
-            end
         end
         local selectedRules, firstRule = 0, nil
         for _, definition in ipairs(deps.options or {}) do
@@ -416,7 +388,6 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.page, ui.selection, ui.listScroll, ui.steamRooms = "steamList", 1, 1, nil
                 end
             end, not status.steamBusy)
-            savedRoom(true)
             entry("设置", "settings")
             row(text("返回"), function()
                 command("steam_cancel")
@@ -482,7 +453,6 @@ return function(Phase, Command, endpoint, characters, text)
                     command("join", endpoint.format(ui.ip, ui.port))
                 end
             end, ui.ip ~= "")
-            savedRoom(false)
             entry("设置", "settings")
             row(text("返回"), function()
                 if deps.native.menu_official or status.steamAvailable then
@@ -694,26 +664,24 @@ return function(Phase, Command, endpoint, characters, text)
                     allReady
                 )
                 if not challenge and (status.savedPlayers or 0) > 0 then
-                    if status.savedModeError then
-                        row(text("继续上次联机"), function() end, false)
-                        rows[#rows].disabledReason = text(status.savedModeError)
-                    elseif (status.savedOptions or 0) ~= (status.roomOptions or 0) then
-                        row(text("载入上次规则"), function()
-                            command("room_options", tostring(status.savedOptions or 0))
-                        end, count == status.savedPlayers)
-                    else
-                        row(text("继续上次联机"), function()
-                            if command("resume") then
-                                deps.hide()
-                            else
-                                ui.resumeError, ui.errorText = ui.errorText, ""
-                            end
-                        end, allReady and count == status.savedPlayers)
-                        rows[#rows].resume = true
-                    end
-                    if not status.savedModeError and count ~= status.savedPlayers then
-                        rows[#rows].disabledReason =
-                            text("上次联机需要 %d 名玩家", status.savedPlayers)
+                    local humans = count - (status.botCount or 0)
+                    local key = status.savedPlayers .. ":" .. humans .. ":" .. tostring(allReady)
+                    local warning = text("上次联机需要 %d 名玩家", status.savedPlayers)
+                    local resume = row(text("继续上次联机"), function()
+                        local ok, started = command("resume")
+                        if ok and started ~= false then
+                            deps.hide()
+                        else
+                            ui.resumeFor = key
+                            ui.resumeError = not ok and ui.errorText
+                                or humans ~= status.savedPlayers and warning
+                                or text("请全员准备后续玩")
+                            ui.errorText = ""
+                        end
+                    end, humans <= status.savedPlayers)
+                    resume.resume = key
+                    if not resume.enabled then
+                        resume.disabledReason = warning
                     end
                 end
             end

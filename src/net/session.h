@@ -63,8 +63,15 @@ class Session {
         steamRequired,
         directRequired,
         characterUnavailable,
+        modsRequired,
+        waitingForParty,
     };
-    StartResult tryStart(const Start& settings, const std::optional<PlayerRoster>& savedRoster);
+    struct SavedLobby {
+        SyncMode mode;
+        unsigned players;
+    };
+    StartResult tryStart(const Start& settings, const std::optional<PlayerRoster>& savedRoster,
+                         std::optional<SavedLobby> savedLobby = {});
     bool start(const Start& settings, const std::optional<PlayerRoster>& savedRoster = {}) {
         return tryStart(settings, savedRoster) == StartResult::started;
     }

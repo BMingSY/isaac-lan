@@ -1105,7 +1105,7 @@ int steamAction(lua_State* L) {
                 ok = steamRooms.rejoin();
                 guestRecovery = ok;
             } else if (action == "create")
-                ok = steamRooms.create(requestedMode(lua.checkString(L, 2, nullptr)));
+                ok = steamRooms.create(hostMode);
             else if (action == "join")
                 ok = steamRooms.join(lan::steam::parseId(lua.checkString(L, 2, nullptr)));
             else if (action == "accept") {
@@ -2170,24 +2170,14 @@ int progressState(lua_State* L) {
     }
     return 1;
 }
-const char* resumeModeError(const lan::Archive& saved) {
-    if (!session || saved.mode == sessionMode())
-        return nullptr;
-    return saved.mode == SyncMode::lockstep ? "require_lockstep" : "require_state";
-}
 int resumeSession(lua_State* L) {
     const auto saved = readArchive();
-    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
-        lua.pushBoolean(L, false);
-        lua.pushString(L, error);
-        return 2;
-    }
     if (!saved || !save::supportsFormat(saved->game)) {
         lua.pushBoolean(L, false);
         lua.pushString(L, saved ? "game_format" : "archive");
         return 2;
     }
-    if (!session || !session->isHost() || saved->locations.size() != session->players() ||
+    if (!session || !session->isHost() || session->phase() != lan::Phase::lobby ||
         session->rules().id != 0 || saved->settings.rules.transient) {
         lua.pushBoolean(L, false);
         return 1;
@@ -2203,7 +2193,11 @@ int resumeSession(lua_State* L) {
         return 2;
     }
     using Result = lan::Session::StartResult;
-    const auto result = session->tryStart(settings, saved->roster);
+    const auto result = session->tryStart(
+        settings, saved->roster,
+        lan::Session::SavedLobby{saved->mode, static_cast<unsigned>(saved->locations.size())});
+    if (result == Result::started || result == Result::waitingForParty)
+        steamRooms.setHostMode(sessionMode());
     lua.pushBoolean(L, result == Result::started);
     switch (result) {
     case Result::started:
@@ -2219,6 +2213,12 @@ int resumeSession(lua_State* L) {
         break;
     case Result::directRequired:
         lua.pushString(L, "direct");
+        break;
+    case Result::modsRequired:
+        lua.pushString(L, "mods");
+        break;
+    case Result::waitingForParty:
+        lua.pushString(L, "waiting");
         break;
     case Result::characterUnavailable:
         lua.pushString(L, "character");
@@ -2246,25 +2246,11 @@ int savedInfo(lua_State* L) {
     const auto saved = readArchive();
     lua.pushInteger(L, saved ? saved->locations.size() : 0);
     lua.pushInteger(L, saved ? saved->settings.rules.options : 0);
-    if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
-        lua.pushString(L, error);
+    lua.pushInteger(L, saved && saved->roster ? saved->roster->bots : 0);
+    if (!saved || saved->settings.rules.transient || !save::supportsFormat(saved->game))
         return 3;
-    }
-    if (saved && !saved->settings.rules.transient && save::supportsFormat(saved->game)) {
-        lua.pushBoolean(L, false);
-        lua.pushString(L, saved->mode == SyncMode::lockstep ? "lockstep" : "state");
-        lua.pushString(L, !saved->roster                                               ? ""
-                          : saved->roster->source == lan::IdentitySource::steamAccount ? "steam"
-                                                                                       : "lan");
-        const auto bots = saved->roster ? saved->roster->bots : 0;
-        lua.createTable(L, bots, 0);
-        for (unsigned i = 0; i < bots; ++i) {
-            lua.pushInteger(L, saved->settings.characters[saved->locations.size() - bots + i]);
-            lua.rawSetI(L, -2, i + 1);
-        }
-        return 6;
-    }
-    return 2;
+    lua.pushString(L, saved->mode == SyncMode::lockstep ? "lockstep" : "state");
+    return 4;
 }
 lan::Archive captureArchiveMetadata() {
     lan::Archive archive;

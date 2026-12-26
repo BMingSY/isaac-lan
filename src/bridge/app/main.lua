@@ -390,7 +390,7 @@ local animationSkip = _IsaacLanModules["runtime/animation_skip"]({
 local status, tick = {}, 0
 local lifecycle
 local continuedRun = false
-local savedPlayers, savedOptions, savedModeError = 0, 0, nil
+local savedPlayers = 0
 local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
 local function log(s)
     Isaac.DebugString("ISAAC_LAN " .. s)
@@ -754,8 +754,7 @@ callback(ModCallbacks.MC_PRE_GAME_EXIT, function()
     end
 end)
 local resumeErrors = {
-    require_lockstep = "请切换到帧同步后续玩",
-    require_state = "请切换到状态同步后续玩",
+    mods = "帧同步续玩需要全员使用相同的 Mod",
     game_format = "当前游戏版本无法读取这份联机存档",
     archive = "无法读取联机存档",
     host = "请由上次的房主创建房间",
@@ -783,12 +782,15 @@ function _IsaacLanSaveSetting(key, value)
     end
     return true, warning
 end
-local steamSaved
+local function refreshSave()
+    local count, _, bots = native.net_saved_info()
+    savedPlayers = count - bots
+end
 local function setBots(characters)
     assert(native.net_bots(table.unpack(characters)), "房间已满或角色不可用")
 end
 function _IsaacLanCommand(action, value)
-    if action == "host" or action == "host_saved" then
+    if action == "host" then
         bot.reset()
         playerOpacity.reset()
         chat.reset()
@@ -806,15 +808,7 @@ function _IsaacLanCommand(action, value)
                 mode or ""
             )
         )
-        local _, bots
-        savedPlayers, savedOptions, savedModeError, _, _, bots = native.net_saved_info()
-        if action == "host_saved" and bots and #bots > 0 then
-            setBots(bots)
-        end
-        assert(
-            native.net_configure_options(mode and savedOptions or native.menu_room_options()),
-            "无法载入房间规则"
-        )
+        assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     elseif action == "join" then
         bot.reset()
         playerOpacity.reset()
@@ -842,7 +836,6 @@ function _IsaacLanCommand(action, value)
             mods, registrations = modFingerprint()
         end
         assert(native.net_steam(operation, value or "", mods, registrations))
-        steamSaved = operation == "create" and (value == "state" or value == "lockstep")
     elseif action == "challenge" then
         assert(native.net_challenge(assert(tonumber(value))), "无法选择联机挑战")
     elseif action == "bots" then
@@ -874,9 +867,12 @@ function _IsaacLanCommand(action, value)
         )
     elseif action == "retry_save" then
         assert(native.net_retry_save(), "联机存档保存失败")
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
+        refreshSave()
     elseif action == "resume" then
         local ok, reason = native.net_resume()
+        if reason == "waiting" then
+            return false
+        end
         assert(ok, resumeErrors[reason] or "暂时无法续玩，请重试")
     elseif action == "control" then
         assert(native.net_command(tonumber(value)), "当前玩家没有执行此操作的权限")
@@ -908,18 +904,10 @@ function _IsaacLanFrame()
         and game:GetRoom():IsClear()
     status = native.net_poll(_IsaacLanFingerprint, clear)
     if status.steamCreated then
-        local _, options, _, _, _, bots = native.net_saved_info()
-        if steamSaved and bots and #bots > 0 then
-            setBots(bots)
-        end
-        assert(
-            native.net_configure_options(steamSaved and options or native.menu_room_options()),
-            "无法载入房间规则"
-        )
-        steamSaved = nil
+        assert(native.net_configure_options(native.menu_room_options()), "无法载入房间规则")
     end
-    if status.phase == Phase.lobby and previousPhase ~= Phase.lobby then
-        savedPlayers, savedOptions, savedModeError = native.net_saved_info()
+    if status.phase == Phase.lobby and previousPhase ~= Phase.lobby and status.hosting == 1 then
+        refreshSave()
     end
     if
         status.phase == Phase.lobby
@@ -957,9 +945,7 @@ function _IsaacLanFrame()
     else
         chatUI.step(status)
     end
-    status.savedModeError = resumeErrors[savedModeError]
     status.savedPlayers = savedPlayers
-    status.savedOptions = savedOptions
     if lifecycle.ready() then
         status.positions = native.rooms_positions()
     end

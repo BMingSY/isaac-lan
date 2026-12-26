@@ -45,7 +45,7 @@ class Rooms {
     Clock::time_point nextListAt{}, estimateAt{}, requestLocationAt{};
     Clock::time_point membershipUntil{}, nextMembershipAt{}, recoveryUntil{}, nextRouteAt{};
     int publishedMembers = 0;
-    bool publishedChallenge = false;
+    bool publishedChallenge = false, modeDirty = false;
     std::string publishedLocation, publishedAdmission, connectValue, previousConnect;
     std::shared_ptr<Transport> transport;
     std::shared_ptr<Transport> recoveryRoute;
@@ -82,6 +82,7 @@ class Rooms {
     bool ownsLobby(Id id) const;
     void poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
               Logger log, bool challenge = false, unsigned bots = 0);
+    void setHostMode(SyncMode mode);
     SyncMode creationMode() const {
         return hostMode;
     }

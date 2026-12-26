@@ -135,10 +135,18 @@ bool Rooms::start(Op type, Call call) {
     event(std::string("request op=") + name(type));
     return true;
 }
+void Rooms::setHostMode(SyncMode mode) {
+    if (!hosting() || hostMode == mode)
+        return;
+    hostMode = mode;
+    modeDirty = true;
+    publishAt = {};
+}
 bool Rooms::create(SyncMode mode) {
     if (!available() || lobby || pending || abandoned.size() >= maxPlayers || !build.valid())
         return false;
     hostMode = mode;
+    modeDirty = false;
     return start(Op::create, api.create(api.match, privateLobby, maxPlayers));
 }
 bool Rooms::browse() {
@@ -604,6 +612,9 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
                     api.set(api.match, lobby, locationKey, location.c_str()))
                     publishedLocation = std::move(location);
             }
+            if (modeDirty && api.set(api.match, lobby, modeKey,
+                                     hostMode == SyncMode::lockstep ? "lockstep" : "state"))
+                modeDirty = false;
             if (challenge != publishedChallenge &&
                 api.set(api.match, lobby, challengeKey, challenge ? "1" : "0"))
                 publishedChallenge = challenge;
