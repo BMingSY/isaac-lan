@@ -341,7 +341,7 @@ return function(nav, greed, items)
                         and not edge.skip
                         and (not circle or circle.outside or circle:distance(edge.index) == 0)
                         and (edge.open or edge.locked)
-                        and not (destinationRoom and edge.locked)
+                        and not (destinationRoom and (edge.locked or edge.cost))
                     then
                         local first = entry.first or edge
                         local id = "door:" .. first.slot .. ":" .. first.to
@@ -886,6 +886,25 @@ return function(nav, greed, items)
             route = self:routes(obs, style, true)
             if route then
                 return route
+            end
+        end
+        -- A teammate can still be fighting in a room we briefly entered.
+        -- A visit is not a clear. Rejoin only after running out of other
+        -- destinations, never on an explicit exit order or in Greed or PvP.
+        local leader = obs.leader
+        local unfinished = leader and self.nodes[leader.room]
+        if
+            mode == "run"
+            and not self.advance
+            and not obs.royale
+            and not obs.greed
+            and unfinished
+            and not unfinished.clear
+            and leader.room ~= obs.room
+        then
+            local assist = self:routes(obs, style, false, false, leader.room)
+            if assist then
+                return assist
             end
         end
         return nil,

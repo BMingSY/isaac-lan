@@ -531,6 +531,27 @@ test("exploration returns through visited branches and terminates", function()
     local goal, reason = plan:choose(obs, "explore", "balanced")
     assert(not goal and reason == "exploration_complete")
 end)
+test("run rejoins an unfinished fight after exhausting the free branch", function()
+    local plan, obs = planner.new(), snapshot()
+    obs.room, obs.clear = "0:86", false
+    plan:observe(obs)
+    local entrance = door(2, "0:86")
+    obs.room, obs.clear, obs.doors = "0:85", true, { entrance }
+    obs.leader = { owner = 2, room = "0:86" }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door == entrance)
+    assert(not plan:choose(obs, "explore", "balanced"))
+    assert(not plan:choose(obs, "hold", "balanced"))
+    entrance.cost = true
+    assert(not plan:choose(obs, "run", "balanced"))
+    entrance.cost, obs.leader = nil, nil
+    assert(not plan:choose(obs, "run", "balanced"))
+    obs.room, obs.doors = "0:86", {}
+    plan:observe(obs)
+    obs.room, obs.doors, obs.leader = "0:85", { entrance }, { owner = 2, room = "0:86" }
+    plan:observe(obs)
+    assert(not plan:choose(obs, "run", "balanced"), "Exhausted bots can cross forever")
+end)
 test("explore ignores known exit until next", function()
     local plan, obs = planner.new(), snapshot()
     obs.exit = { x = 200, y = 200 }
