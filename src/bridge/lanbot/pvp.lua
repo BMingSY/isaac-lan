@@ -95,6 +95,12 @@ return function(nav, items, directions)
             focus.retreat = nil
             return
         end
+        local stride = obs.map.step * retreatStride
+        -- Knockback or a same-room relocation can put the old point much
+        -- farther away than a sidestep. Choose again from the current pose.
+        if focus.retreat and nav.distance(p, focus.retreat) > stride + p.radius then
+            focus.retreat, focus.retreatAt = nil, nil
+        end
         local elapsed = obs.frame - (focus.retreatAt or -math.huge)
         if elapsed < reengageFrames then
             local point = focus.retreat
@@ -121,7 +127,6 @@ return function(nav, items, directions)
             return
         end
         local best
-        local stride = obs.map.step * retreatStride
         for i = 2, #directions do
             local dir = directions[i]
             local point = {

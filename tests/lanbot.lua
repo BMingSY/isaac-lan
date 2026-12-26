@@ -299,6 +299,25 @@ do
             assert(recover().task == "recover", "Prevented movement away from an overlap")
         end
     )
+    test("knockback cannot turn a short retreat into a long run across the room", function()
+        local obs, a, b = skirmish()
+        obs.actor.health, obs.clear = 1, false
+        a.x, a.y, b.x = 64, 160, 256
+        local memory = { style = "balanced", focus = {} }
+        local function choose()
+            return combat.interrupt(obs, memory, function()
+                return true
+            end, a)
+        end
+        local point = assert(choose())
+        -- Move the fight far enough that a previous point still looks safe
+        -- but no longer represents a short sidestep from the new position.
+        local offset = point.y < obs.actor.y and 100 or -100
+        obs.actor.y, a.y, b.y = 160 + offset, 160 + offset, 160 + offset
+        obs.frame = 2
+        local nextPoint = assert(choose())
+        assert(nav.distance(nextPoint, obs.actor) <= obs.map.step * 2)
+    end)
     test("a firing lane can screen a second opponent without hiding the target", function()
         local obs, a, b = skirmish()
         a.x, a.y, b.x, b.y = 240, 160, 80, 80
