@@ -493,8 +493,18 @@ if enabled and not resume then
                     resizing.CollisionDamage = 3.5
                     resizing:SetTimeout(25)
                 end
-                resizing.Position = Vector(240, 200)
-                resizing.Radius = at % 2 == 0 and 40 or 160
+                -- Let the engine clamp the ring to the room. Forcing its
+                -- center back each tick would be a teleport, not a sweep.
+                local radius = at % 2 == 0 and 40 or 160
+                resizing.Radius = radius
+                assert(resizing.Radius == radius and resizing:IsCircleLaser())
+                report("ring_sample", {
+                    tick = at,
+                    radius = resizing.Radius,
+                    size = resizing.Size,
+                    x = resizing.Position.X,
+                    y = resizing.Position.Y,
+                })
             end)
         end
     end, function()
