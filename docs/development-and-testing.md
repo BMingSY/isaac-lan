@@ -40,6 +40,20 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 游戏文件、存档、测试产物与构建目录不提交。加载器在扩展初始化后恢复游戏入口，游戏对象和 Lua 在主线程处理，网络收发由独立线程负责。原生改动须核对调用约定、布局、签名和所有权，见[分层约定](https://github.com/BMingSY/isaac-lan/blob/main/docs/layers-and-compatibility.md)。
 
+### 发布包扫描与来源验证
+
+[Build and release](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/release.yml) 在 Windows 上按构建时校验过的 SHA-256 核对 ZIP，再由 [`scan_release.py`](https://github.com/BMingSY/isaac-lan/blob/main/tools/scan_release.py) 更新 Defender 安全智能，分别扫描 ZIP 和临时解压目录。自定义扫描忽略文件排除项，保留命令输出，不修改防护策略。检出威胁、更新或扫描失败、文件缺失或变化都会阻止发布。运行附件 `release-defender-<轮次>` 保留 30 天，包含扫描时的引擎和安全智能版本、哈希、各次扫描结果或失败原因。扫描结论仅适用于当时的文件和检测环境。
+
+修改发布工作流、Windows 构建工作流或扫描工具的 PR，以及手动选择分支运行该工作流时，只构建、测试和扫描。只有版本标签通过扫描后才生成 ZIP 的 GitHub 构建来源证明，发布前再次比对 ZIP 与 `.sha256` 附件。来源证明用于核验仓库、工作流和标签，不提供 Windows 发布者签名。
+
+下载正式 ZIP 后，在下载目录中用 [GitHub CLI](https://cli.github.com/manual/gh_attestation_verify) 核对目标标签，将 `vX.Y.Z` 换成实际版本。
+
+```sh
+tag=vX.Y.Z
+gh attestation verify "Isaac-LAN-$tag-windows-x86.zip" --repo BMingSY/isaac-lan \
+    --signer-workflow BMingSY/isaac-lan/.github/workflows/release.yml --source-ref "refs/tags/$tag"
+```
+
 ### 帧同步
 
 两个游戏后端的常规构建都支持状态同步和[帧同步](https://github.com/BMingSY/isaac-lan/blob/main/docs/lockstep.md)。标准安装包同时包含两种模式。自动化场景由房主通过 `--lockstep` 选择帧同步，客机保留默认配置。
