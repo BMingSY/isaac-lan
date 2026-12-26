@@ -186,9 +186,9 @@ return function(deps)
             boss = boss,
             finalBoss = finalBoss,
             spawns = spawns,
-            zones = rules.plan(candidates, deps.random),
+            players = players,
         }
-        deps.resources(level, layout)
+        deps.resources(level, layout, candidates)
         return layout
     end
     local function openResources(room)

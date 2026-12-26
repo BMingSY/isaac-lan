@@ -48,22 +48,22 @@ return function(env)
                 local index, depth = table.unpack(queue[head])
                 head = head + 1
                 local kind = level:GetRoomByIdx(index, 0).Data.Type
-                if kind == RoomType.ROOM_TREASURE then
+                if kind == RoomType.ROOM_TREASURE and depth <= 3 then
                     found = true
+                end
+                if found and seen[state.zones[#state.zones]] then
                     break
                 end
-                if depth < 3 then
-                    for _, target in ipairs(native.room_connections(index)) do
-                        if target >= 0 and not seen[target] then
-                            local nextKind = level:GetRoomByIdx(target, 0).Data.Type
-                            if
-                                nextKind == RoomType.ROOM_DEFAULT
-                                or nextKind == RoomType.ROOM_TREASURE
-                                or nextKind == RoomType.ROOM_SHOP
-                            then
-                                seen[target] = true
-                                queue[#queue + 1] = { target, depth + 1 }
-                            end
+                for _, target in ipairs(native.room_connections(index)) do
+                    if target >= 0 and not seen[target] then
+                        local nextKind = level:GetRoomByIdx(target, 0).Data.Type
+                        if
+                            nextKind == RoomType.ROOM_DEFAULT
+                            or nextKind == RoomType.ROOM_TREASURE
+                            or nextKind == RoomType.ROOM_SHOP
+                        then
+                            seen[target] = true
+                            queue[#queue + 1] = { target, depth + 1 }
                         end
                     end
                 end
@@ -89,7 +89,9 @@ return function(env)
                         .. table.concat(reachable, "; ")
                 )
             end
+            assert(seen[state.zones[#state.zones]], "No free route from spawn to the final room")
         end
+        report("BATTLE PASS free routes from both spawns to the final room")
         report("BATTLE PASS native resource quotas, first circle and nearby treasures")
     end
     local function auditRewards()

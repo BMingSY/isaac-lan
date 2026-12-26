@@ -154,6 +154,10 @@ return function(root)
         connected = 7,
         roomOptions = 1,
     }
+    local function position(player)
+        local dimension, index = player.room:match("^(%d+):(-?%d+)$")
+        return { dimension = tonumber(dimension), index = tonumber(index) }
+    end
     local native = {
         api_info = function()
             return world.info
@@ -171,9 +175,9 @@ return function(root)
         end,
         rooms_positions = function()
             return {
-                ["0"] = { dimension = 0, index = tonumber(world.host.room:match(":(%d+)$")) },
-                ["1"] = { dimension = 0, index = world.guest.room == "0:1" and 1 or 2 },
-                ["2"] = { dimension = 0, index = 1 },
+                ["0"] = position(world.host),
+                ["1"] = position(world.guest),
+                ["2"] = position(world.third),
             }
         end,
         rooms_with_player = function(slot, fn)

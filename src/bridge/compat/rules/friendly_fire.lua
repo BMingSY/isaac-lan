@@ -66,6 +66,7 @@ return function(deps)
                     player = player,
                     id = id,
                     slot = slot,
+                    index = actor.index,
                     room = tostring(room.dimension) .. ":" .. tostring(room.index),
                 }
                 actors[#actors + 1] = actor
@@ -99,6 +100,13 @@ return function(deps)
     end
     local function alive(player)
         return player:Exists() and not player:IsDead() and not player:IsCoopGhost()
+    end
+    -- Native pointer hashes and table traversal order differ between peers.
+    local function precedes(a, b)
+        if a.slot ~= b.slot then
+            return a.slot < b.slot
+        end
+        return a.index < b.index
     end
     local function protected(actor, tick)
         if not alive(actor.player) then
@@ -147,7 +155,7 @@ return function(deps)
             and attacker
             and victim.slot ~= attacker.slot
         then
-            if not enabled(info) or deps.paused(info) then
+            if attacker.room ~= victim.room or not enabled(info) or deps.paused(info) then
                 return false
             end
             local tick = deps.frame()
@@ -216,6 +224,7 @@ return function(deps)
         hit = hit,
         identity = identity,
         owner = owner,
+        precedes = precedes,
     })
     local function flush(actor, tick)
         local request, credit = pending[actor.id], credits[actor.id]
@@ -245,15 +254,54 @@ return function(deps)
             radius
         )
     end
-    local function laserContact(laser, player)
+    -- Player velocity is per render frame, laser velocity per simulation update.
+    -- A warp or a retargeted emitter must not paint a hit across the room.
+    local PLAYER_FRAMES_PER_UPDATE = 2
+    local POSITION_EPSILON = 0.001
+    local function plausibleStep(last, entity, frames)
+        local dx, dy = entity.Position.X - last.x, entity.Position.Y - last.y
+        local velocity = entity.Velocity
+        local motion = frames * (dx * velocity.X + dy * velocity.Y)
+        return dx * dx + dy * dy <= motion + POSITION_EPSILON * (math.abs(dx) + math.abs(dy))
+    end
+    local function ringContact(laser, actor, radius, old, state)
+        local player = actor.player
+        local dx, dy = state.x - player.Position.X, state.y - player.Position.Y
+        local inner, outer = math.max(0, laser.Radius - radius), laser.Radius + radius
+        local distance = dx * dx + dy * dy
+        if distance >= inner * inner and distance <= outer * outer then
+            -- Do not count leaving this contact again on the following tick.
+            return 0
+        end
+        state.ring = state.ring or {}
+        actor.center = actor.center or { x = player.Position.X, y = player.Position.Y }
+        state.ring[actor.id] = actor.center
+        state.radius = laser.Radius
+        local last = old and old.ring and old.ring[actor.id]
+        if
+            not last
+            or old.radius ~= laser.Radius
+            or old.at ~= state.at - 1
+            or not plausibleStep(old, laser, 1)
+            or not plausibleStep(last, player, PLAYER_FRAMES_PER_UPDATE)
+        then
+            return
+        end
+        local ax, ay = old.x - last.x, old.y - last.y
+        -- A segment wholly inside the hollow center never touches the ring.
+        if distance < inner * inner and ax * ax + ay * ay < inner * inner then
+            return
+        end
+        return deps.contact(ax, ay, dx, dy, outer)
+    end
+    local function laserContact(laser, actor, old, state)
         if laser.Timeout <= 0 then
             return nil
         end
+        local player = actor.player
         local radius = player.Size + laser.Size
         if laser:IsCircleLaser() then
-            local dx, dy =
-                laser.Position.X - player.Position.X, laser.Position.Y - player.Position.Y
-            return math.abs(math.sqrt(dx * dx + dy * dy) - laser.Radius) <= radius and 0 or nil
+            return ringContact(laser, actor, radius, old, state)
         end
         local samples = laser:GetSamples()
         if #samples >= 2 then
@@ -279,13 +327,20 @@ return function(deps)
         local attacker = entry.actor
         local key = identity(entity)
         local old = previous[key]
-        if old and old.room ~= room then
+        if old and (old.room ~= room or old.owner ~= attacker.id) then
             old = nil
         end
         local position = entity.Position
         local start = old
             or { x = position.X - entity.Velocity.X, y = position.Y - entity.Velocity.Y }
-        local state = { x = position.X, y = position.Y, room = room, touches = {} }
+        local state = {
+            x = position.X,
+            y = position.Y,
+            room = room,
+            owner = attacker.id,
+            at = tick,
+            touches = {},
+        }
         nextPrevious[key] = state
         local candidates = {}
         for _, actor in ipairs(targets) do
@@ -293,7 +348,7 @@ return function(deps)
                 local player = actor.player
                 local contact
                 if laser then
-                    contact = laserContact(laser, player)
+                    contact = laserContact(laser, actor, old, state)
                 else
                     contact = deps.contact(
                         start.x - player.Position.X + player.Velocity.X,
@@ -309,6 +364,9 @@ return function(deps)
             end
         end
         table.sort(candidates, function(a, b)
+            if a.distance == b.distance then
+                return precedes(a.actor, b.actor)
+            end
             return a.distance < b.distance
         end)
         for _, candidate in ipairs(candidates) do
@@ -384,6 +442,7 @@ return function(deps)
                     local knife = kind == enums.entity.ENTITY_KNIFE and entity:ToKnife()
                     if
                         attacker
+                        and attacker.room == key
                         and (tear or laser or knife)
                         and not entity:IsDead()
                         and policy.positive(entity.CollisionDamage)

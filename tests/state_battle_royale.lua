@@ -194,7 +194,7 @@ local function advance()
         for slot = 0, 1 do
             local bytes = _IsaacLanState.capture(slot, info.tick)
             local value = schema.unpack(_IsaacLanState.decode(bytes), info.tick)
-            local restored = rules.read(value.challenge[3][1])
+            local restored = rules.read(value.challenge[3][1], native.max_players)
             assert(
                 table.concat(restored.zones, ",") == table.concat(state.zones, ","),
                 "Peer zones differ"

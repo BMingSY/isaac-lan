@@ -10,6 +10,19 @@ local function effect(w, variant, damage, source)
     return e
 end
 
+-- Native pointer hashes are local to one process. Different hashes must not
+-- send the same cast to a different player in lockstep.
+for offset = 1, 16 do
+    local pair = new(root)
+    pair.info.authority, pair.info.lockstep = 0, 1
+    pair.guest.id, pair.third.id = 100 * offset + 1, 100 * offset + 2
+    pair.third.Position.X = -pair.guest.Position.X
+    local tooth = pair:use(86, nil, function()
+        return effect(pair, 28)
+    end)
+    check(tooth.Target == pair.guest, "equal-distance cast depended on native pointer hashes")
+end
+
 local w = new(root)
 w.host.collectibles[350] = true
 w:step(45)
@@ -139,6 +152,23 @@ check(
 check(w.events[1].source == w.host, "converted Sky damage lost its player source")
 w:step(35)
 check(w.third.hearts == 4, "a lingering beam repeatedly dealt damage")
+
+-- The host still simulates the old room first. A late beam there must
+-- neither retarget nor charge damage to the caster's new room.
+for _, destination in ipairs({ "0:2", "1:1" }) do
+    w = new(root)
+    w:use(160, w.guest)
+    for _ = 1, 5 do
+        effect(w, 19, 23.5, w.guest)
+    end
+    w.guest.room, w.third.room = destination, destination
+    w:step()
+    check(w.third.hearts == 6 and #w.events == 0, "a beam crossed a room or dimension")
+    check(w.entities[1].Position.X == 400, "a beam targeted an opponent outside its room")
+    w.guest.room, w.third.room = "0:1", "0:1"
+    w:step()
+    check(#w.events == 0, "a beam resumed a canceled cast")
+end
 
 w = new(root)
 local ambient = effect(w, 28)

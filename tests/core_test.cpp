@@ -1828,7 +1828,7 @@ void challengeRules() {
     require(battle && battle->character == isaac::compat::ids::player::isaac &&
                 battle->difficulty == 0 && battle->friendlyFire && battle->transient &&
                 battle->route == "battle_royale" && battle->roomOptionsLocked &&
-                battle->version == 4 && isaac::compat::challenges::available(*battle, {}),
+                battle->version == 5 && isaac::compat::challenges::available(*battle, {}),
             "Battle royale lobby contract mismatch");
     require(!definition->roomOptionsLocked && !luck->roomOptionsLocked,
             "Other challenges lost their independent room options");

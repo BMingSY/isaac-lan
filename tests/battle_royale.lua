@@ -6,7 +6,7 @@ end
 local rules = module("compat/challenges/battle_royale_rules")
 local phase = rules.phase
 local plan = { 0, 14, 42, 56 }
-for _, count in ipairs({ 2, 3, 4 }) do
+for count = 2, party.capacity do
     local round = rules.new(party.capacity)
     round.start(plan)
     assert(not round.step(30, (1 << count) - 1, false))
@@ -29,6 +29,9 @@ for _, count in ipairs({ 2, 3, 4 }) do
     assert(round.step(1, 1, false) == "winner" and round.enter(0) and round.clear(0))
     assert(round.state.phase == phase.trophy and round.state.scores[1] == 2)
     assert(not round.leave(0), "Championship must finish through the trophy")
+    assert(not round.step(1, 1, false), "A living champion claims the trophy in person")
+    assert(not round.step(1, 0, true), "An extra life must finish resolving")
+    assert(round.step(1, 0, false) == "finish", "The second win must survive elimination")
     local copy = rules.read(round.snapshot(), party.capacity)
     assert(copy.scores[1] == 2)
     copy.scores[1] = 0
@@ -388,6 +391,22 @@ local function tick(count)
         battle.step(info)
     end
 end
+local function reviveWinner(expectedRoom)
+    local winner = players[0]
+    local before = battle.view()
+    local count = #entities
+    local dogma = winner:GetCollectibleNum(633)
+    winner.dead, winner.reviving = true, true
+    tick(1)
+    positions["0"].index = 84
+    tick(rules.deathGraceFrames + 1)
+    assert(finishes == 0 and battle.view().phase == before.phase and positions["0"].index == 84)
+    winner.dead, winner.reviving = false, false
+    tick(2)
+    assert(positions["0"].index == expectedRoom, "Revival must return to the existing encounter")
+    assert(battle.view().phase == before.phase and battle.view().scores[1] == before.scores[1])
+    assert(winner:GetCollectibleNum(633) == dogma and #entities == count, "Repeated reward")
+end
 battle.onLayoutReady(info, level)
 assert(floorRequests == 1 and players[0]:GetCollectibleNum(105) == 0)
 assert(requestedStages[1] == enums.stage.STAGE1_1, "The opening round must start on floor one")
@@ -431,6 +450,7 @@ assert(battle.view().scores[1] == 1 and battle.view().phase == phase.reward)
 assert(entities[1].SubType == 345 and extra.SubType == 345, "Boss rewards use Chaos draws")
 assert(not players[0]:HasCollectible(402), "Reward drawing must clean up its temporary Chaos")
 assert(players[0]:GetCollectibleNum(633) == 1 and players[1].ghost)
+reviveWinner(100)
 assert(
     not battle.canEnter({ info = info, slot = 0, room = 84, dimension = 0 }),
     "Reward choice stays with the winner"
@@ -473,6 +493,7 @@ assert(momSpawns == 2 and players[0]:GetCollectibleNum(633) == 2)
 clear = true
 tick(40)
 assert(battle.view().phase == phase.trophy and players[0]:GetCollectibleNum(633) == 2)
+reviveWinner(101)
 local trophy = entities[#entities]
 trophy.Wait = 0
 battle.collide(trophy, players[1])
@@ -486,6 +507,46 @@ battle.apply(saved)
 assert(battle.view().scores[1] == 2, "Reconnect restores round progress")
 battle.reset()
 assert(battle.view() == nil)
+-- The guest earned both wins. Final death and disconnection cannot leave the
+-- trophy waiting for a player who is no longer able to collect it.
+info.authority = 1
+for _, loss in ipairs({ "death", "ghost", "disconnect" }) do
+    local completed = finishes
+    info.connected = 3
+    battle.onLayoutReady(info, level)
+    for round = 1, 2 do
+        clear, entities = false, {}
+        battle.onLayoutReady(info, level)
+        players[0].ghost = true
+        tick(33)
+        clear = true
+        tick(40)
+        assert(battle.view().scores[2] == round and finishes == completed)
+        if round == 1 then
+            local exit = assert(battle.view().portal)
+            tick(31)
+            players[1].Position = vector(exit.x, exit.y)
+            tick(1)
+            assert(battle.view().phase == phase.loading)
+        end
+    end
+    local floors = floorRequests
+    if loss == "disconnect" then
+        info.connected = 1
+    elseif loss == "ghost" then
+        players[1].ghost = true
+    else
+        players[1].dead = true
+        tick(rules.deathGraceFrames)
+        assert(finishes == completed, "Premature completion before death settled")
+    end
+    tick(1)
+    info.connected = 3
+    tick(30)
+    assert(finishes == completed + 1 and floorRequests == floors)
+    assert(battle.view().scores[2] == 2 and battle.view().winner == 1)
+    battle.reset()
+end
 -- A lockstep guest also simulates zone damage, its cadence and the time limit.
 info.authority, info.lockstep, info.slot = 0, 1, 1
 for _, player in pairs(players) do
@@ -579,11 +640,11 @@ local generatedLevel = {
 }
 local spawnEntities, spawnGrids = {}, {}
 local map = module("compat/challenges/battle_royale_map")({
-    resources = function(_, layout)
-        assert(
-            layout.zones and layout.spawns and layout.finalBoss,
-            "Reserve the encounter and zones before resources"
-        )
+    resources = function(_, layout, candidates)
+        assert(layout.players and layout.spawns and layout.finalBoss)
+        layout.zones = rules.plan(candidates, function(_, high)
+            return high
+        end)
     end,
     native = {
         max_players = party.capacity,

@@ -30,24 +30,31 @@ for seed = 1, 16 do
             VisitedCount = index == 84 and 1 or 0,
             Data = { Type = 1, Shape = 1 },
         }
-        if index ~= 100 and index ~= 101 then
-            candidates[#candidates + 1] = index
-        end
     end
     rooms[100].Data.Type, rooms[101].Data.Type = 5, 5
     local layout = {
         boss = 100,
         finalBoss = 101,
         spawns = { 0, 12, 156, 168 },
-        zones = rules.plan(candidates, random),
+        players = 2 + (seed - 1) % 7,
     }
-    local protected = { [84] = true, [100] = true, [101] = true, [layout.zones[4]] = true }
+    for _, index in ipairs({ 6, 162, 78, 90 }) do
+        if #layout.spawns < layout.players then
+            layout.spawns[#layout.spawns + 1] = index
+        end
+    end
+    local protected = { [84] = true, [100] = true, [101] = true }
     for _, index in ipairs(layout.spawns) do
         protected[index] = true
     end
     for index, kind in pairs({ [20] = 4, [30] = 4, [40] = 2, [50] = 12, [60] = 9 }) do
         if not protected[index] then
             rooms[index].Data.Type, original[index] = kind, kind
+        end
+    end
+    for index = 0, 168 do
+        if rooms[index].Data.Type == enums.room.ROOM_DEFAULT then
+            candidates[#candidates + 1] = index
         end
     end
     local function neighbors(index)
@@ -88,7 +95,11 @@ for seed = 1, 16 do
             return rooms[index]
         end,
     }
-    populate(level, layout)
+    populate(level, layout, candidates)
+    local finalRoom = layout.zones[#rules.zoneSizes]
+    for _, start in ipairs(layout.spawns) do
+        assert(start ~= finalRoom, "Picked a spawn despite available alternatives")
+    end
     local totals, inside = {}, {}
     local bounds = rules.bounds(layout.zones, 2)
     for index, room in pairs(rooms) do
@@ -113,17 +124,19 @@ for seed = 1, 16 do
         assert(rooms[index].Data.Type == kind)
     end
     assert(rooms[layout.zones[4]].Data.Type == 1 and rooms[84].Data.Type == 1)
-    for _, start in ipairs(layout.spawns) do
+    for seat, start in ipairs(layout.spawns) do
         local frontier, seen, found = { start }, { [start] = true }, false
-        for _ = 1, 3 do
+        local distance = 0
+        while #frontier > 0 do
+            distance = distance + 1
             local nextLayer = {}
             for _, index in ipairs(frontier) do
                 for _, target in ipairs(neighbors(index)) do
                     local kind = rooms[target].Data.Type
                     if not seen[target] then
-                        seen[target] = true
-                        found = found or kind == 4
                         if kind == 1 or kind == 2 or kind == 4 then
+                            seen[target] = true
+                            found = found or (kind == 4 and distance <= 3)
                             nextLayer[#nextLayer + 1] = target
                         end
                     end
@@ -131,10 +144,86 @@ for seed = 1, 16 do
             end
             frontier = nextLayer
         end
+        if seat <= layout.players then
+            assert(seen[finalRoom], "An occupied spawn lost its free route to the final room")
+        end
         assert(found, "A spawn lacks a free route to a nearby treasure room")
     end
     local before = changes
     populate(level, layout)
     assert(changes == before, "Repeated planning must not add more resources")
 end
+-- A corridor joins the two occupied starts. The two unused starts are
+-- behind the locked boss. Room 14 has two door slots from the same room.
+local function corridor(candidates, players)
+    local edges = {
+        [0] = { 1 },
+        [1] = { 0, 2, 14, 14 },
+        [2] = { 1, 3 },
+        [3] = { 2, 4 },
+        [4] = { 3, 5 },
+        [5] = { 4, 6 },
+        [6] = { 5, 7 },
+        [7] = { 6, 8 },
+        [8] = { 7, 9 },
+        [9] = { 8, 10 },
+        [10] = { 9 },
+        [14] = { 1 },
+    }
+    local rooms = {}
+    for index in pairs(edges) do
+        rooms[index] = {
+            SafeGridIndex = index,
+            VisitedCount = 0,
+            Data = {
+                Type = index == 7 and enums.room.ROOM_BOSS or enums.room.ROOM_DEFAULT,
+                Shape = 1,
+            },
+        }
+    end
+    local level = {
+        GetRoomByIdx = function(_, index)
+            return rooms[index]
+        end,
+    }
+    local function random(low, high)
+        return high and low or 1
+    end
+    local layout = {
+        players = players,
+        spawns = { 0, 6, 8, 10 },
+        boss = 7,
+        finalBoss = 101,
+    }
+    local populate = factory({
+        rules = rules,
+        enums = enums,
+        random = random,
+        native = {
+            room_connections = function(index)
+                return edges[index]
+            end,
+            room_special_template = function(index, kind)
+                -- Only toll rooms fit here. Neither can replace the only free
+                -- approach from an occupied spawn to the final room.
+                if kind ~= enums.room.ROOM_LIBRARY and kind ~= enums.room.ROOM_ARCADE then
+                    return false
+                end
+                rooms[index].Data.Type = kind
+                return true
+            end,
+        },
+    })
+    populate(level, layout, candidates)
+    return layout.zones[#rules.zoneSizes], rooms
+end
+local final, corridorRooms = corridor({ 9, 0, 14, 3 }, 2)
+assert(final == 3, "Chose a disconnected, occupied or single-entrance final room")
+for index = 0, 6 do
+    assert(corridorRooms[index].Data.Type == enums.room.ROOM_DEFAULT, "Toll cut the path")
+end
+assert(corridorRooms[14].Data.Type == enums.room.ROOM_LIBRARY)
+assert(corridor({ 9, 0, 14 }, 2) == 14, "Should prefer a reachable non-spawn room")
+assert(corridor({ 9, 0 }, 3) == 0, "Count actual players on disconnected maps")
+assert(corridor({ 9 }, 2) == 9, "Sparse floor must still draw a final room")
 print("PASS resource quotas, native rooms, safe routes, random circles and repeated planning")

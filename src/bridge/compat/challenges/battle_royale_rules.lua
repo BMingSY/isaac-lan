@@ -97,12 +97,20 @@ function rules.new(capacity)
     end
     local function step(delta, alive, reviving)
         state.alive = alive
-        if state.phase == phase.loading or state.phase == phase.trophy then
+        if state.phase == phase.loading then
             return
         end
         if reviving then
             if state.phase == phase.survival then
                 state.elapsed = state.elapsed + delta
+            end
+            return
+        end
+        if state.phase == phase.trophy then
+            -- The second win is final. If nobody can claim the trophy after
+            -- native revival resolves, complete the match with that score.
+            if (alive & (1 << state.winner)) == 0 then
+                return "finish"
             end
             return
         end
