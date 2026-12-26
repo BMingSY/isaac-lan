@@ -214,11 +214,31 @@ return function(fields, project, expand)
         end
         return #parts > 0 and table.concat(parts) or nil
     end
+    local function splitActor(actor, memo, projections)
+        -- The capture generation owns distinct tuples for actors seen locally
+        -- and in another room. Reuse only the exact same immutable projection.
+        local cache = memo and projections
+        local known = cache and cache[actor]
+        if known then
+            return known.stable, known.realtime
+        end
+        local value = copy(actor)
+        local stable = { actor[Actor.index], actor[Actor.entity][Entity.id] }
+        value[Actor.inventory] = copy(actor[Actor.inventory])
+        for _, field in ipairs(inventoryFields) do
+            stable[#stable + 1], value[Actor.inventory][field] =
+                actor[Actor.inventory][field], false
+        end
+        if cache then
+            cache[actor] = { stable = stable, realtime = value }
+            share(memo, stable)
+            share(memo, value)
+        end
+        return stable, value
+    end
     local function split(view, memo, projections, detailBudget)
-        -- Capture owns this memo for one immutable generation. Projection copies
-        -- actor/room containers, so cache their unchanged children instead. A
-        -- single recipient needs no extra fragments; room data is shared only
-        -- when another connected guest sees that same room and dimension.
+        -- Single recipients need no extra fragments. The room and actor
+        -- projection cache is reset by capture on every tick and floor change.
         local guests = view.connected >> (HOST_SLOT + 1)
         if (guests & (guests - 1)) == 0 then
             memo = nil
@@ -232,21 +252,7 @@ return function(fields, project, expand)
         end
         realtime.actors = {}
         for index, actor in ipairs(view.actors) do
-            if memo then
-                share(memo, actor[Actor.entity])
-                share(memo, actor[Actor.visuals])
-            end
-            local value = copy(actor)
-            local stable = { actor[Actor.index], actor[Actor.entity][Entity.id] }
-            value[Actor.inventory] = copy(actor[Actor.inventory])
-            for _, field in ipairs(inventoryFields) do
-                if memo then
-                    share(memo, actor[Actor.inventory][field])
-                end
-                stable[#stable + 1], value[Actor.inventory][field] =
-                    actor[Actor.inventory][field], false
-            end
-            actors[index], realtime.actors[index] = stable, value
+            actors[index], realtime.actors[index] = splitActor(actor, memo, projections)
         end
         realtime.room = copy(view.room)
         for index, field in ipairs(roomFields) do

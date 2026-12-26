@@ -100,11 +100,27 @@ for _, workload in ipairs(workloads) do
             { 2, layout == "dimension" and 1 or 0, layout == "split" and 85 or 84, 0, 0 },
             { 3, 0, 86, 0, 0 },
         }
-        local memo = {}
+        local memo, projections = {}, {}
+        local firstActor
         local peers = source.connected == 3 and 1 or 3
         for slot = 1, peers do
             source.slot = slot
-            local dynamic, dependency = layers.split(source, memo)
+            local dynamic, dependency = layers.split(source, memo, projections)
+            if slot == 1 then
+                firstActor = dynamic.actors[1]
+            elseif slot == 2 then
+                assert(firstActor == dynamic.actors[1], "Shared actor projected again")
+            else
+                local separate = schema.unpack(codec.decode(complete), 42).actors[1]
+                separate[fields.actor.inventory][fields.inventory.resources] =
+                    { 10, 1, 5, 0, 0, 0, 0 }
+                source.actors[1] = separate
+                dynamic, dependency = layers.split(source, memo, projections)
+                assert(
+                    dynamic.actors[1] ~= firstActor,
+                    "Distinct actor inherited the first inventory"
+                )
+            end
             assert(codec.encode(dynamic.room) == codec.encode(layers.split(source).room))
             local dynamicBytes = codec.encode(schema.pack(dynamic), memo)
             local dependencyBytes = codec.encode(dependency, memo)

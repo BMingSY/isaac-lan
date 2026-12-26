@@ -782,6 +782,28 @@ localState.target = Vector(170, 100)
 localState.prediction:confirm(localState.target, 42, Vector(0, 0), 42)
 assert(localRender(42) <= 170.001, "Rejected approach could not reconcile behind the closed door")
 print("PASS key approach, source-room limit, authority confirmation and denial recovery")
+-- Waiting for a door transfer holds the source-room body. A delayed ACK
+-- during this hold cannot replay the outgoing walk when the player backs out.
+do
+    keyDoor.open = true
+    local doorway = Vector(182, 100)
+    localState.target, localState.display = doorway, doorway
+    localState.prediction = prediction.new(doorway)
+    localMotion.reset()
+    for frame = 0, 15 do
+        if frame == 15 then
+            localState.prediction:confirm(doorway, 5, Vector(0, 0), 5)
+        end
+        close(localRender(frame), doorway.X, "Door hold moved before transfer")
+    end
+    assert(localState.doorway, "Fixture missed the outgoing door")
+    player.GetMovementInput = function()
+        return Vector(-1, 0)
+    end
+    close(localRender(16), doorway.X, "Cancelling the door replayed the hidden walk")
+    assert(not localState.doorway and localRender(17) < doorway.X)
+end
+print("PASS unconfirmed doorway hold and immediate escape after a late ACK")
 -- J510 contact positions captured while a radius-10 player walks around a
 -- poop at (360, 280). These legal poses are inside the tile's expanded square;
 -- clipping to that square traps correction until it escapes a corner in a burst.

@@ -3,7 +3,15 @@
 import pytest
 
 from datagram_relay import DATAGRAM_HEADER
-from testing.bandwidth import observations, plan, profile, traffic, verify_limits
+from testing.bandwidth import (
+    capture_cost,
+    observations,
+    plan,
+    profile,
+    traffic,
+    verify_limits,
+    verify_split,
+)
 from testing.lockstep import check_lockstep
 
 
@@ -74,6 +82,39 @@ def test_client_update_count_is_distinct_from_simulation_progress():
     ):
         with pytest.raises(ValueError):
             observations(bad, steps)
+
+
+@pytest.mark.parametrize("players", range(4, 9))
+def test_split_pressure_needs_two_balanced_views_and_familiars(players):
+    steps = plan([("stress", 6, 0, 0)])
+
+    def view(room, followers):
+        log = "\n".join(
+            f"LAN_NETWORK BW phase=1 kind=stress ms={ms} tick={tick} updates={tick} "
+            f"skips=0 gap=34 ping=80 shots=96 tears=12 room={room} familiars={followers}"
+            for ms, tick in ((0, 0), (2500, 75), (5000, 150))
+        )
+        [peer] = observations(log, steps, split=True)
+        return peer
+
+    peers = {
+        i: view(84, 3 * (players // 2)) if i < players // 2 else view(83, 3 * ((players + 1) // 2))
+        for i in range(players)
+    }
+    verify_split(peers)
+    with pytest.raises(ValueError, match="balanced"):
+        verify_split({**peers, 0: view(83, 24)})
+    with pytest.raises(ValueError, match="familiar"):
+        verify_split({**peers, 0: view(84, 3 * (players // 2) - 1)})
+
+
+def test_split_cost_requires_the_host_run():
+    capture = dict(count=75, mean_ms=2)
+    costs = dict(costs=dict(capture=capture))
+    client = {"client/logs/performance.jsonl": costs}
+    with pytest.raises(ValueError, match="host capture"):
+        capture_cost(client)
+    assert capture_cost({**client, "host/logs/performance.jsonl": costs}) == capture
 
 
 def test_every_lockstep_peer_needs_matching_digests(tmp_path):

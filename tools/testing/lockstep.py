@@ -1,12 +1,53 @@
 """Cross-check native lockstep evidence on both sides of a protected run."""
 
+from datetime import datetime
 import re
+
+from .lockstep_inventory import compare_checks
 
 
 def _matched(host, client):
     # The runner may stop between the peers' last two simulation steps.
     common = min(len(host), len(client))
     return common > 0 and host[:common] == client[:common] and abs(len(host) - len(client)) <= 1
+
+
+def _replay_times(log):
+    """Measure completed client handoffs only. Live floor loads do not belong to a replay."""
+    completed = []
+    start = floor = None
+    for stamp, event, value in re.findall(
+        r"^\[([^\]\r\n]+)\].*?\b(lockstep_replay=START from=|lockstep_replay=LIVE tick=|"
+        r"floor_transaction=BEGIN|floor_transaction=COMPLETE)(\d*)",
+        log,
+        re.MULTILINE,
+    ):
+        try:
+            when = datetime.fromisoformat(stamp)
+        except ValueError:
+            continue
+        if event.startswith("lockstep_replay=START") and value:
+            start, cursor, floor, floors = when, int(value), None, []
+        elif start is not None:
+            if when < start:
+                start = None
+            elif event == "floor_transaction=BEGIN":
+                floor = when
+            elif event == "floor_transaction=COMPLETE" and floor is not None:
+                if when >= floor:
+                    floors.append(round((when - floor).total_seconds() * 1000))
+                floor = None
+            elif event.startswith("lockstep_replay=LIVE") and value:
+                completed.append(
+                    {
+                        "from": cursor,
+                        "live": int(value),
+                        "elapsed_ms": round((when - start).total_seconds() * 1000),
+                        "floors_ms": floors,
+                    }
+                )
+                start = None
+    return completed
 
 
 def check_lockstep(
@@ -73,12 +114,18 @@ def check_lockstep(
             r"lockstep_replay=LIVE slot=1 verified=(\d+) tick=(\d+)", logs["host"]
         )
         starts = re.findall(r"lockstep_replay=START from=(\d+)", logs["client"])
+        cold = re.findall(r"lockstep_replay=BEGIN slot=1 from=0 next=(\d+)", logs["host"])
         match = (
             len(host) == (2 if mismatch else 1)
             and len(guest) == (3 if mismatch else 2)
             and bool(guest[0])
-            and len(guest[0]) < len(host[0])
             and guest[0] == host[0][: len(guest[0])]
+            # A divergent cold replay can trigger a shared restore before the
+            # next digest. In that case require the host's advancing cursor.
+            and (
+                len(guest[0]) < len(host[0])
+                or (mismatch and len(cold) == 1 and int(cold[0]) > int(guest[0][-1][0]))
+            )
             and len(handoffs) == (1 if mismatch else 2)
             and all(int(check) < int(tick) and check in dict(host[0]) for check, tick in handoffs)
             and [tick for _, tick in handoffs]
@@ -107,6 +154,23 @@ def check_lockstep(
                 and all("lockstep_recovery=WAITING" not in log for log in logs.values())
             )
     report["lockstep"] = {"peers": peers, "matched": match}
+    if replay:
+        report["lockstep"]["handoffs"] = _replay_times(logs["client"])
+    if not match or mismatch:
+        host_runs = logs["host"].split("sync_mode=lockstep")[1:]
+        for role, log in logs.items():
+            if role == "host":
+                continue
+            for index, run in enumerate(log.split("sync_mode=lockstep")[1:]):
+                # A cold reconnect creates a second client simulation of the
+                # original run. A later common restore starts both peers anew.
+                origin = max(0, index - 1) if replay else index
+                if origin >= len(host_runs):
+                    break
+                difference = compare_checks(host_runs[origin], run)["first_difference"]
+                if difference:
+                    peers[role]["first_difference"] = dict(difference, run=index + 1)
+                    break
     if actions:
         traces = []
         for role in ("host", "client"):

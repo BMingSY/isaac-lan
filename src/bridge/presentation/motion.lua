@@ -232,17 +232,6 @@ return function(fields)
                                     controls,
                                     preview
                                 )
-                            position = m.prediction
-                                    and m.prediction:step(
-                                        controls and direction or Vector(0, 0),
-                                        sequence,
-                                        p.MoveSpeed,
-                                        dt,
-                                        not controls,
-                                        resolve,
-                                        p.Friction
-                                    )
-                                or m.target
                             if m.doorway then
                                 local door = room:GetDoor(m.doorway.slot)
                                 if
@@ -257,6 +246,19 @@ return function(fields)
                                     end
                                 end
                             end
+                            position = m.prediction
+                                    and m.prediction:step(
+                                        controls and direction or Vector(0, 0),
+                                        sequence,
+                                        p.MoveSpeed,
+                                        dt,
+                                            -- A held source-room doorway cannot accumulate a
+                                            -- second walk behind the stationary display.
+                                        not controls or m.doorway ~= nil,
+                                        resolve,
+                                        p.Friction
+                                    )
+                                or m.target
                             local slot, outward, along = doorCorridor(room, position)
                             local aperture = controls and slot ~= nil
                             if

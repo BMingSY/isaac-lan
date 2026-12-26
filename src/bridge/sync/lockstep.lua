@@ -1,28 +1,42 @@
 -- A gameplay probe at the completed simulation boundary. Exclude addresses,
 -- camera, cosmetics, physical controllers, render time and local HUD state.
 local lastActiveSlot, lastPocketSlot = 3, 1
+-- Bound only the human-readable inventory. The wire digest covers every item.
+local loggedPassives = 256
 local function inventory(p, passive, catalog)
-    local parts = {}
+    local parts, fields = {}, {}
+    local function record(name, index, value)
+        if value ~= 0 then
+            fields[#fields + 1] = string.format("%s.%d=%d", name, index, value)
+        end
+    end
     for slot = 0, lastActiveSlot do
-        parts[#parts + 1] = string.pack(
-            ">I4i4i4",
-            p:GetActiveItem(slot) & 0xffffffff,
-            p:GetActiveCharge(slot),
-            p:GetBatteryCharge(slot)
-        )
+        local id = p:GetActiveItem(slot) & 0xffffffff
+        local charge, battery = p:GetActiveCharge(slot), p:GetBatteryCharge(slot)
+        parts[#parts + 1] = string.pack(">I4i4i4", id, charge, battery)
+        record("active", slot, id)
+        record("charge", slot, charge)
+        record("battery", slot, battery)
     end
     for slot = 0, lastPocketSlot do
-        parts[#parts + 1] = string.pack(
-            ">I4I4I4",
+        local trinket, card, pill =
             p:GetTrinket(slot) & 0xffffffff,
             p:GetCard(slot) & 0xffffffff,
             p:GetPill(slot) & 0xffffffff
-        )
+        parts[#parts + 1] = string.pack(">I4I4I4", trinket, card, pill)
+        record("trinket", slot, trinket)
+        record("card", slot, card)
+        record("pill", slot, pill)
     end
-    for _, item in ipairs(passive(p, catalog)) do
-        parts[#parts + 1] = string.pack(">I4i4", item.id & 0xffffffff, item.count)
+    local held = passive(p, catalog)
+    for index, item in ipairs(held) do
+        local id = item.id & 0xffffffff
+        parts[#parts + 1] = string.pack(">I4i4", id, item.count)
+        if index <= loggedPassives then
+            record("passive", id, item.count)
+        end
     end
-    return table.concat(parts)
+    return table.concat(parts), fields, #held > loggedPassives
 end
 local function roomDigest(game, player, entities, native, passive, catalog, details)
     local level = game:GetLevel()
@@ -44,26 +58,41 @@ local function roomDigest(game, player, entities, native, passive, catalog, deta
     -- Preserve the same 32 bits in both representations.
     for i = 0, game:GetNumPlayers() - 1 do
         local p = player(i)
-        local items = inventory(p, passive, catalog)
-        if native.player_owner then
-            local code = 0
-            for byte = 1, #items do
-                code = (code * 31 + items:byte(byte)) & 0xffffffff
+        local items, fields, truncated = inventory(p, passive, catalog)
+        local function scalar(name, value)
+            if value ~= 0 then
+                fields[#fields + 1] = string.format("%s=%d", name, value)
             end
-            details[#details + 1] = string.format("p%d.%d=%08x", native.player_owner(p), i, code)
+            return value
         end
         chunks[#chunks + 1] = motion(p)
             .. string.pack(
                 ">i4i4i4i4i4i4i4s4",
-                p:GetPlayerType(),
-                p:GetHearts(),
-                p:GetSoulHearts(),
-                p:GetNumCoins(),
-                p:GetNumKeys(),
-                p:GetNumBombs(),
-                p:GetCollectibleCount(),
+                scalar("character", p:GetPlayerType()),
+                scalar("hearts", p:GetHearts()),
+                scalar("soul", p:GetSoulHearts()),
+                scalar("coins", p:GetNumCoins()),
+                scalar("keys", p:GetNumKeys()),
+                scalar("bombs", p:GetNumBombs()),
+                scalar("collectibles", p:GetCollectibleCount()),
                 items
             )
+        if native.player_owner then
+            if truncated then
+                fields[#fields + 1] = "truncated"
+            end
+            local code = 0
+            for byte = 1, #items do
+                code = (code * 31 + items:byte(byte)) & 0xffffffff
+            end
+            details[#details + 1] = string.format(
+                "p%d.%d=%08x[%s]",
+                native.player_owner(p),
+                i,
+                code,
+                table.concat(fields, ",")
+            )
+        end
     end
     local actors = {}
     for _, e in ipairs(entities()) do

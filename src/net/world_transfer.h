@@ -20,7 +20,7 @@ class WorldTransfer {
         std::uint32_t tick;
         std::shared_ptr<const std::vector<std::uint8_t>> bytes;
         std::size_t wireBytes = 0;
-        bool complete = false;
+        bool complete = false, reliable = false;
         Clock::time_point started = Clock::now();
         std::uint32_t revision = 0;
         Clock::time_point transmitted = started;
@@ -54,6 +54,29 @@ class WorldTransfer {
     int networkLatency = -1;
     unsigned sinceComparison = 0;
     std::optional<std::uint32_t> transportReceipt;
+
+    // A lost realtime view needs no retransmission. Keep the longer timeout for
+    // bootstrap, reliable recovery and views the network has already decoded.
+    // Use the last shard's send time, since a slow emission can span several RTTs.
+    bool expired(const Cached& view, int latency, Clock::time_point now) const {
+        if (now - view.started >= lostStateAge)
+            return true;
+        if (!baseline || view.reliable || !view.complete || !transportReceipt ||
+            view.tick <= *transportReceipt)
+            return false;
+        constexpr auto minimumWait = std::chrono::milliseconds(160);
+        constexpr auto jitter = std::chrono::milliseconds(34);
+        const auto rtt = std::chrono::milliseconds(std::max({0, latency, networkLatency}));
+        return now - view.transmitted >= std::clamp(2 * rtt + jitter, minimumWait, lostStateAge);
+    }
+    bool throttled(int latency, Clock::time_point now) const {
+        if (flight.empty())
+            return false;
+        constexpr auto congestedInterval = std::chrono::milliseconds(100);
+        constexpr auto receiptFloor = std::chrono::milliseconds(200);
+        const auto wait = std::max(receiptFloor, 2 * std::chrono::milliseconds(latency));
+        return now - flight.front().started > wait && now - sentAt < congestedInterval;
+    }
 
   public:
     void resetSender() {
@@ -146,15 +169,16 @@ class WorldTransfer {
     }
     void accountWire(std::uint32_t tick, std::size_t bytes, bool reliable = false) {
         for (auto& value : flight)
-            if (value.tick == tick)
+            if (value.tick == tick) {
                 value.wireBytes = bytes;
+                value.reliable = reliable;
+            }
         if (recovery && recovery->tick == tick)
             recovery->wireBytes = bytes;
         if (reliable)
             pacing.reserve(bytes, Clock::now());
     }
-    void transmitted(std::uint32_t tick) {
-        const auto now = Clock::now();
+    void transmitted(std::uint32_t tick, Clock::time_point now = Clock::now()) {
         for (auto& value : flight)
             if (value.tick == tick)
                 value.transmitted = now;
@@ -181,14 +205,19 @@ class WorldTransfer {
         // for replacements without making the outstanding byte budget larger.
         return std::min(maxInFlightStates, 2 * pipeline);
     }
-    bool canCapture(int latency, bool replacing = false) const {
+    bool canCapture(int latency, bool replacing = false,
+                    Clock::time_point now = Clock::now()) const {
         if (pending || sending)
             return false;
         // A replacement retires the unfinished view before sending. Its byte
         // budget must not prevent the producer from supplying that replacement.
         if (replacing)
             return true;
-        if (!flight.empty() && Clock::now() - flight.front().started >= lostStateAge)
+        // Do not drain per-player events into a snapshot which will spend the
+        // congestion interval sitting in pending. Sample when the send can run.
+        if (throttled(latency, now))
+            return false;
+        if (!flight.empty() && expired(flight.front(), latency, now))
             return true;
         return flight.size() < window(latency) && roomForWorldBytes() &&
                cachedBytes() < maxCachedBytes;
@@ -260,30 +289,27 @@ class WorldTransfer {
         if (!flight.empty())
             recovery = flight.back();
     }
-    std::optional<Writer> next(StateCompression& codec, int minimumLatency) {
+    std::optional<Writer> next(StateCompression& codec, int minimumLatency,
+                               Clock::time_point now = Clock::now()) {
         this->minimumLatency = minimumLatency;
         if (!sending && pending) {
             // Reduce publication frequency when receipts fall behind. Keep
             // parity groups intact instead of throttling individual datagrams.
-            constexpr auto congestedInterval = std::chrono::milliseconds(100);
-            const auto receiptBudget = std::max(200, 2 * std::max(0, minimumLatency));
-            if (oldestMs() > static_cast<unsigned>(receiptBudget) &&
-                Clock::now() - sentAt < congestedInterval)
+            if (throttled(minimumLatency, now))
                 return {};
             // Bound outstanding work even on a lossy link. Dropping a receipt
             // must not hold this window forever, but retiring every old frame
             // immediately would flood a congested path with newer snapshots.
-            while (!flight.empty() && Clock::now() - flight.front().started >= lostStateAge)
+            while (!flight.empty() && expired(flight.front(), minimumLatency, now))
                 flight.pop_front();
-            if (!pacing.ready(datagram::mtu, Clock::now()) ||
-                flight.size() >= window(minimumLatency) || !roomForWorldBytes() ||
-                cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
+            if (!pacing.ready(datagram::mtu, now) || flight.size() >= window(minimumLatency) ||
+                !roomForWorldBytes() || cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
                 return {};
             sending = std::move(pending);
             pending.reset();
             sent = 0;
             const auto began = Clock::now();
-            sentAt = began;
+            sentAt = now;
             sendingStable = !sending->stable.empty();
             if (sendingStable) {
                 Writer bundle(Message::world, sizeof(std::uint32_t) + sending->stable.size() +
@@ -344,6 +370,7 @@ class WorldTransfer {
             sending->bytes = std::move(full);
             sendEpoch = sending->epoch;
             flight.push_back({sending->tick, std::move(raw), sending->bytes.size()});
+            flight.back().started = flight.back().transmitted = now;
             flight.back().revision = sending->revision;
             compressMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
         }

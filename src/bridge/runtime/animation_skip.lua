@@ -6,6 +6,7 @@ return function(deps)
     local wire = ">Bc32I4BI4BBBB"
     local wireSize, maxMembers = string.packsize(wire), (1 << deps.capacity) - 1
     local run, events, pending = "", {}, {}
+    local replayDream
     local function key(epoch, kind, id)
         return epoch .. ":" .. kind .. ":" .. id
     end
@@ -60,6 +61,7 @@ return function(deps)
                 and #status.runId == 32
             if not valid or run ~= status.runId then
                 run, events, pending = valid and status.runId or "", {}, {}
+                replayDream = nil
             end
             if not valid then
                 while deps.receive() ~= nil do
@@ -126,6 +128,28 @@ return function(deps)
                     end
                 end
             end
+            -- A historical floor dream belongs to this replay only. Use the
+            -- native confirmation path and let the scene finish its own load.
+            -- Boss intros affect the recorded simulation and keep their timing.
+            if
+                not host
+                and status.lockstep
+                and status.replaying
+                and status.replayChangingFloor
+                and status.replayTick < status.replayTarget
+                and view.kind == Kind.floor
+                and view.id == view.epoch
+            then
+                pending[localKey], events[localKey] = nil, nil
+                if replayDream ~= localKey and deps.skip(view.kind, view.id, view.epoch) then
+                    replayDream = localKey
+                    if deps.log then
+                        deps.log("animation_skip=REPLAY_FLOOR epoch=" .. view.epoch)
+                    end
+                end
+                return
+            end
+            replayDream = nil
             local requested = view.kind ~= Kind.none and deps.request()
             if view.kind == Kind.personal then
                 if requested then

@@ -308,7 +308,7 @@ python tools/engine_test.py run special-routes -- \
 
 `action-prediction` 用正常客机输入和实际拾取覆盖主动、卡牌、正负药丸、道具／饰品／卡牌／药丸拾取及举起类主动，核对房主使用回调、拾取结果、两端动作姿态和客机连续帧移动。`--latency-ms 75` 为两个方向各增加 75 ms；延迟中继本身增加约 150 ms RTT。它检查动作期间及结束后的移动连续性，不预测道具效果或提前确认拾取。
 
-`input-response` 以测试手柄实际注入的方向和时间为基准，逐帧比较客机本地预览、发往房主的输入和角色位移。报告记录注入到预览的 P95 与最大耗时、急转后首次反向位移的耗时，以及松键首帧的惯性与纠偏。60 Hz 和 30 Hz 发送均要求预览在首个观测帧生效，每次急转都须在下次方向变化前出现反向位移。旧采样仍可读取，缺少 `correction_step` 的记录无法验证纠偏上限。相关离线检查为 `bridge.prediction` 和 `tests/test_input_response_analysis.py`；前者还覆盖持续断流后的移动制动与新确认后的恢复。`presentation.entity-visuals` 检查动画／高度的外推边界、后续确认与实体替换；录帧用于外观审阅，开启录帧时的耗时不能作为独立性能基准。
+`input-response` 以测试手柄实际注入的方向和时间为基准，逐帧比较客机本地预览、发往房主的输入和角色位移。报告记录注入到预览的 P95 与最大耗时、急转后首次反向位移的耗时和反向前沿原方向的最大滑行距离。松键和急转分别统计首帧纠偏距离，松键还检查惯性以外的位移。60 Hz 和 30 Hz 发送均要求预览在首个观测帧生效，每次急转都须在下次方向变化前出现反向位移。旧采样仍可读取，缺少 `correction_step` 的记录无法验证纠偏上限。相关离线检查为 `bridge.prediction` 和 `tests/test_input_response_analysis.py`；前者还覆盖持续断流后的移动制动与新确认后的恢复。`presentation.entity-visuals` 检查动画／高度的外推边界、后续确认与实体替换；录帧用于外观审阅，开启录帧时的耗时不能作为独立性能基准。
 
 `motion` 在固定房间检查连续移动、障碍物接触及拆除后的通行；夹具临时关闭并锁住出口，核对两端始终位于起始房间和维度，结束时恢复门状态。意外换房直接报告房间前提失效，不继续使用原房间的障碍物断言。
 
@@ -326,6 +326,8 @@ python3 tools/run_bandwidth.py --host "$HOST" --client "$CLIENT" --build "$BUILD
 ```
 
 `report.json` 分阶段列出[限速前流量](https://github.com/BMingSY/isaac-lan/blob/main/docs/diagnostics-and-resource-testing.md#带宽测量)和各端的逻辑帧推进速度、实际更新次数、跳过帧数、最长更新间隔、Ping 和弹幕数量。流量统计跳过开头两秒和结尾半秒，仅取完整秒。状态同步可能跳过中间视图，判断限速是否足够时需核对客机实际更新次数及停顿。报告通过仅代表场景和证据完整，不能代替流畅度判定。
+
+状态同步分房压力测试使用 `--split-party`，通过 2–6 个 `--extra-client` 凑齐 4–8 名玩家。默认阶段为 `--step stress 16 0 0`，自定义阶段也只接受 `stress`。玩家分成两组进入不同房间后，每名玩家携带三个跟班，每个房间维持约 96 枚弹幕。报告核对各端所在房间、分组人数、弹幕与跟班数量。`host_capture` 统计房主每次采集客机视图的耗时。一个逻辑帧可能采集多份视图，比较相同人数的两次测量时还要核对采集次数和各端的更新频率。
 
 `weak-network` 用正常客机输入核对八次主动道具使用不丢失、不重复，以及状态／库存恢复和停止后的预测收敛。固定战斗阶段保留两个 Horf 和两个 Attack Fly 的原生 AI 与弹幕，客机必须取得足够的战斗状态样本；结束后清理夹具实体和弹幕。使用 `--latency-ms 45 --relay-control tests/fixtures/udp_weak_network.json --case weak-network --case motion` 在同一对进程检查碰墙／松键。[UDP 中继](https://github.com/BMingSY/isaac-lan/blob/main/tools/datagram_relay.py)实际丢弃完整报文、复制报文并按抖动后的时间重排；停传窗口表示突发丢包，排队超过 500 ms 或容量上限也会丢弃。[配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)包含基础 RTT 90 ms、每方向 ±20 ms 抖动、双向限速、5% 丢包和 2% 重复。现场 Ping 还包含调度开销；无损对照移除丢包、抖动与限速。离线 `net.udp-loss` 通过真实套接字覆盖缺片、重排、重复、可靠按键计数、压缩基线恢复和换层。`net.udp-large-recovery` 使用约 88 KiB 的变化区，在 180 tick 测量窗口后另行停传 30 tick，确认视图已滞后，再恢复中继并要求 8 秒内收到停传之后的新状态；测量窗口中的吞吐与已收到视图间隔仍单独检查，恢复期间继续丢包／复制并逐字节核对内容。它不将低频恢复判定为可游玩的刷新率。
 

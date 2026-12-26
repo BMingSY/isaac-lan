@@ -11,7 +11,8 @@ local inputBase, inputSpeedScale = 0.75, 0.25
 local walkingAcceleration, reverseAcceleration = 0.6, 0.04
 local correctionTime, correctionSpeed = 0.06, 120
 local brakingStart, maxPendingTime = 0.35, 0.5
-local turnLookahead, maxTurnOffset, settledTurnOffset = 1 / 30, 8, 0.01
+local turnLookahead, maxTurnOffset = 1 / 30, 8
+local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
 local stoppedDistance, contactLead = 0.05, 1
 local contactAlignment = math.cos(math.rad(15))
 local function zero()
@@ -29,9 +30,9 @@ function methods:reset(position, sequence, velocity)
     self.base, self.display, self.position = position, position, position
     self.pending, self.correction = {}, zero()
     self.pendingTime = 0
-    self.previousDirection, self.turnOffset = zero(), nil
+    self.previousDirection = zero()
     self.confirmedDirection, self.contactNormal = nil, nil
-    self.turnDirection = nil
+    self.turnDirection, self.brakingAxis = nil, nil
     self.evictedTime, self.evictedSequence = 0, sequence
     self.velocity = velocity or zero()
     self.acknowledged = sequence
@@ -213,6 +214,60 @@ local function advance(self, input, resolve)
         elapsed = elapsed - dt
     end
 end
+local function beginSteering(self, direction, locked)
+    if locked then
+        self.velocity = zero()
+        self.brakingAxis, self.turnDirection = nil, nil
+        return
+    end
+    local previous = self.previousDirection
+    local reversing = dot(previous, direction) < 0
+    local releasing = direction:LengthSquared() == 0 and previous:LengthSquared() > 0
+    if reversing or releasing then
+        -- Do not let a late position push the display onward as the player
+        -- brakes. A full reversal must also shed the prior walking velocity.
+        local axis = reversing and direction * -1 or previous
+        self.brakingAxis = axis * (1 / math.sqrt(axis:LengthSquared()))
+        self.brakingTime = reversing and -reversalGrace or 0
+        if reversing and self.pendingTime > turnLookahead then
+            self.turnDirection = self.brakingAxis * -1
+            self.turnDistance = 0
+        end
+    elseif self.brakingAxis and dot(direction, self.brakingAxis) > 0 then
+        self.brakingAxis = nil
+    end
+end
+local function reconcile(self, direction, dt)
+    local distance = math.sqrt(self.correction:LengthSquared())
+    -- Match the decay of a released body's inertia. Faster correction can
+    -- pull it backwards or accelerate it when delayed samples catch up.
+    local coasting = direction:LengthSquared() == 0 and self.velocity:LengthSquared() > 0
+    local decay = coasting and coastingRetention ^ (dt * nativeRate)
+        or math.exp(-dt / correctionTime)
+    if distance > 0 then
+        -- Bound only the authority correction. Fresh movement retains its own
+        -- integration, including while a late acknowledgement is catching up.
+        decay = math.max(decay, 1 - correctionSpeed * dt / distance)
+    end
+    -- Ease only the component that fights braking. A side correction or
+    -- an offset in the new direction retains the full convergence rate.
+    local axis = self.brakingAxis
+    local correction = self.correction * decay
+    self.correctionStep = distance * (1 - decay)
+    if axis then
+        local limit = correctionSpeed * dt * math.max(0, self.brakingTime / correctionRamp)
+        local excess = -dot(self.correction, axis) * (1 - decay) - limit
+        if excess > 0 then
+            correction = correction - axis * excess
+            self.correctionStep = math.sqrt((self.correction - correction):LengthSquared())
+        end
+        self.brakingTime = self.brakingTime + dt
+        if self.brakingTime >= correctionRamp then
+            self.brakingAxis = nil
+        end
+    end
+    return correction
+end
 function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     dt = math.max(0, math.min(dt, 0.05))
     self.errorSquared = nil
@@ -223,24 +278,13 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
             input.position, input.velocity = self.position, self.velocity
         end
         self.correction = self.display - self.position
-        if self.turnOffset then
-            self.correction = self.correction - self.turnOffset
-        end
         self.errorSquared = self.correction:LengthSquared()
         self.rebuild = false
     end
     self.sequence = sequence
-    if locked then
-        self.velocity = zero()
-    end
-    if
-        not locked
-        and dot(self.previousDirection, direction) < 0
-        and self.pendingTime > turnLookahead
-    then
-        self.turnDirection = direction * (1 / math.sqrt(direction:LengthSquared()))
-        self.turnSpeed = dot(self.velocity, self.turnDirection)
-    end
+    beginSteering(self, direction, locked)
+    local turn = self.turnDirection
+    local enteringSpeed = turn and dot(self.velocity, turn)
     self.previousDirection = direction
     if sequence > self.acknowledged then
         local elapsed = 0
@@ -288,39 +332,29 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         -- New local sequence numbers alone cannot renew the prediction budget.
         self.velocity = zero()
     end
-    local distance = math.sqrt(self.correction:LengthSquared())
-    -- Match the decay of a released body's inertia. Faster correction can
-    -- pull it backwards or accelerate it when delayed samples catch up.
-    local coasting = direction:LengthSquared() == 0 and self.velocity:LengthSquared() > 0
-    local decay = coasting and coastingRetention ^ (dt * nativeRate)
-        or math.exp(-dt / correctionTime)
-    if distance > 0 then
-        -- Bound only the authority correction. Fresh movement retains its own
-        -- integration, including while a late acknowledgement is catching up.
-        decay = math.max(decay, 1 - correctionSpeed * dt / distance)
-    end
-    self.correctionStep = distance * (1 - decay)
-    self.correction = self.correction * decay
-    -- Show the change in velocity while a confirmed turn is still in flight.
-    -- Keep the display lead out of collision integration and replay history.
-    local turn = self.turnDirection
-    local along = turn and dot(self.velocity, turn)
-    if turn and not locked and dot(turn, direction) > 0 and along < 0 then
-        local gained = math.max(0, along - self.turnSpeed)
-        self.turnOffset = turn * math.min(maxTurnOffset, gained * turnLookahead)
+    local correction = reconcile(self, direction, dt)
+    -- Show only the acceleration produced by this input. A replay can replace
+    -- the entry velocity with an old sample and must not advance the preview.
+    -- Settle its lead within the same correction budget to avoid a second pull.
+    if
+        turn
+        and self.pendingTime < maxPendingTime
+        and dot(turn, direction) > 0
+        and enteringSpeed < 0
+    then
+        local along = dot(self.velocity, turn)
+        local gained = math.max(0, math.min(0, along) - enteringSpeed)
+        local lead = math.min(maxTurnOffset - self.turnDistance, gained * turnLookahead)
+        self.turnDistance = self.turnDistance + lead
+        correction = correction + turn * lead
+        if along >= 0 or self.turnDistance >= maxTurnOffset then
+            self.turnDirection = nil
+        end
     else
         self.turnDirection = nil
-        if self.turnOffset then
-            self.turnOffset = self.turnOffset * math.exp(-dt / correctionTime)
-            if self.turnOffset:LengthSquared() < settledTurnOffset ^ 2 then
-                self.turnOffset = nil
-            end
-        end
     end
+    self.correction = correction
     self.display = self.position + self.correction
-    if self.turnOffset then
-        self.display = self.display + self.turnOffset
-    end
     return self.display
 end
 function methods:clip(position)

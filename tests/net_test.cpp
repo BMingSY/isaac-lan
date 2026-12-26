@@ -4285,6 +4285,57 @@ void reliableReceive() {
         rejects([&] { receiver.floor(changed); }, "Mixed rewind metadata accepted");
     }
 }
+void worldRecoveryWindow() {
+    using namespace std::chrono_literals;
+    StateCompression codec;
+    WorldTransfer sender;
+    const auto start = WorldTransfer::Clock::now();
+    auto offer = [&](unsigned tick, auto now) {
+        WorldState view;
+        view.tick = tick;
+        view.epoch = 1;
+        view.bytes.assign(256, 0);
+        view.bytes.back() = static_cast<std::uint8_t>(tick);
+        sender.publish(std::move(view));
+        require(sender.next(codec, 60, now).has_value(), "Could not send recovery sample");
+    };
+    sender.epoch(1);
+    offer(1, start);
+    sender.accountWire(1, 100);
+    sender.transmitted(1);
+    require(sender.acknowledge(1, 1), "Application baseline missing");
+    sender.delivered(1, 100, 1000);
+    offer(2, start + 1ms);
+    sender.accountWire(2, WorldTransfer::maxInFlightBytes);
+    sender.transmitted(2, start + 90ms);
+    require(!sender.canCapture(60, false, start + 200ms),
+            "Slow shards were timed out from the start of emission");
+    require(!sender.canCapture(180, false, start + 260ms),
+            "High latency connection used a short loss deadline");
+    require(sender.canCapture(60, false, start + 260ms),
+            "Lost realtime state blocked a fresh capture for half a second");
+    offer(9, start + 260ms);
+    require(sender.trace.tick == 9 && sender.inFlightStates() == 1 && !sender.acknowledge(1, 2) &&
+                sender.acknowledge(1, 9),
+            "Expired receipt displaced a new state");
+    offer(10, start + 300ms);
+    sender.accountWire(10, 100);
+    sender.transmitted(10, start);
+    sender.delivered(10, 200, 1200);
+    offer(11, start + 480ms);
+    require(!sender.canCapture(60, false, start + 520ms) &&
+                sender.canCapture(60, false, start + 580ms),
+            "Capture ignored congestion while waiting for an application receipt");
+    require(sender.acknowledge(1, 10) && sender.acknowledge(1, 11),
+            "Network delivery bypassed the application baseline");
+    offer(12, start + 600ms);
+    sender.accountWire(12, WorldTransfer::maxInFlightBytes, true);
+    require(!sender.canCapture(60, false, start + 900ms) &&
+                sender.canCapture(60, false, start + 1100ms),
+            "Early recovery expired an ordered transfer");
+    sender.resetSender();
+    require(sender.canCapture(60), "Recovery debt crossed a floor boundary");
+}
 void worldDetail() {
     WorldTransfer sender;
     StateCompression codec;
@@ -4718,6 +4769,7 @@ int main(int argc, char** argv) {
          {"codec", codec},
          {"world-deltas", worldDeltas},
          {"world-detail", worldDetail},
+         {"world-recovery-window", worldRecoveryWindow},
          {"sampled-compression", sampledCompression},
          {"capture-demand", captureDemand},
          {"wire-compression", wireCompression},

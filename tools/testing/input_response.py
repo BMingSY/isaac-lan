@@ -41,6 +41,7 @@ def measure(path):
     acceleration_transitions = 0
     acceleration_responses = 0
     correction_speeds, release_excess = [], []
+    release_correction, reversal_correction, reversal_drift = [], [], []
     injected_preview, turn_movement = [], []
     reversals = 0
     has_injection = "injected_ms" in rows[0]
@@ -100,6 +101,8 @@ def measure(path):
             transition_steps.append(dx * raw[0] + dy * raw[1])
             reversal = has_injection and old[0] * raw[0] + old[1] * raw[1] < 0
             reversals += int(reversal)
+            if reversal and "correction_step" in row:
+                reversal_correction.append(row["correction_step"])
             movement_delay = math.inf
             # Keep the historical five-sample movement metric. An injected reversal
             # can coast for longer, up to the next change of direction.
@@ -107,6 +110,11 @@ def measure(path):
                 a, b = rows[j - 1], rows[j]
                 if reversal and b["edge"] != row["edge"]:
                     break
+                if reversal:
+                    # Travel along the old heading between the injected edge
+                    # and the first visible reversal, excluding lateral motion.
+                    drift = (b["x"] - previous["x"]) * old[0] + (b["y"] - previous["y"]) * old[1]
+                    reversal_drift.append(max(0.0, drift / math.hypot(*old)))
                 if (b["x"] - a["x"]) * raw[0] + (b["y"] - a["y"]) * raw[1] > 0.1:
                     if j < i + 5:
                         movement_delay = (b["time"] - row["time"]) * 1000
@@ -116,6 +124,8 @@ def measure(path):
             movement_delays.append(movement_delay)
         else:
             releases.append(math.hypot(dx, dy))
+            if "correction_step" in row:
+                release_correction.append(row["correction_step"])
             if "after_vx" in previous and "correction_step" in row:
                 coasting = math.hypot(previous["after_vx"], previous["after_vy"]) * (
                     dt + TIMESTAMP_RESOLUTION_SECONDS
@@ -134,6 +144,8 @@ def measure(path):
             ],
             "injection_to_preview_max_ms": max(injected_preview),
             "reversals": reversals,
+            "max_reversal_drift": max(reversal_drift, default=None),
+            "max_reversal_correction_step": max(reversal_correction, default=None),
             "reversals_with_visible_movement": len(turn_movement),
             "max_injection_to_reversed_movement_ms": max(turn_movement, default=None),
             "releases": len(releases),
@@ -157,6 +169,7 @@ def measure(path):
         "mean_input_to_movement_ms": sum(movement_delays) / len(movement_delays),
         "mean_release_frame_displacement": sum(releases) / len(releases),
         "max_release_frame_displacement": max(releases),
+        "max_release_correction_step": max(release_correction, default=None),
         "correction_samples": len(correction_speeds),
         "max_correction_speed": max(correction_speeds, default=math.inf),
         "max_release_excess": max(release_excess, default=math.inf),
