@@ -298,9 +298,146 @@ check(
 
 w = new(root)
 local piercing = w:shot(3.5)
-piercing.flags = 1
+piercing.flags = w.tearFlags.TEAR_PIERCING
 w:step(20)
 check(w.guest.hearts == 6, "one piercing contact accumulated repeated damage")
+
+local function pierceReturn(stop)
+    local fight = new(root)
+    local shot = fight:shot(8)
+    shot.flags = fight.tearFlags.TEAR_PIERCING
+    shot.Position.X, shot.Velocity.X = stop, stop - 60
+    fight:step()
+    check(fight.guest.hearts == 5, "first piercing pass missed")
+    shot.Position.X, shot.Velocity.X = 60, 60 - stop
+    fight:step()
+    return fight.guest.hearts
+end
+check(pierceReturn(100) == 5, "leaving a piercing contact counted twice")
+check(pierceReturn(106) == 5, "touching at the turn counted twice")
+check(pierceReturn(140) == 4, "next-tick return after a full pass missed")
+
+local function crossing(y, step)
+    local fight = new(root)
+    local shot = fight:shot(8)
+    shot.Position.X, shot.Position.Y = 90, y
+    fight:step()
+    fight.guest.Position.Y, fight.guest.Velocity.Y = step, step / 2
+    shot.Position.X, shot.Position.Y, shot.Velocity.X, shot.Velocity.Y = 110, y + step, 20, step
+    fight:step()
+    return fight.guest.hearts
+end
+check(crossing(5, -6) == 5, "parallel movement lost a grazing hit")
+check(crossing(7, 6) == 6, "parallel movement invented a grazing hit")
+
+w = new(root)
+local wrap = w:shot(8)
+wrap.flags = w.tearFlags.TEAR_PIERCING | w.tearFlags.TEAR_CONTINUUM
+wrap.Position.X, wrap.Velocity.X = 620, 16
+w:step()
+wrap.Position.X = 60
+w:step()
+check(w.guest.hearts == 6 and w.third.hearts == 6, "a wrapping shot swept the whole room")
+wrap.Position.X = 100
+w:step()
+check(w.guest.hearts == 5, "a wrapping shot could not hit after re-entry")
+
+local function guide(setup)
+    local fight = new(root)
+    local shot = fight:shot(8)
+    shot.Position.X, shot.Velocity.X = 20, 10
+    shot.flags = fight.tearFlags.TEAR_HOMING
+    fight.guest.Position.Y = 20
+    fight.third.room = "1:1"
+    if setup then
+        setup(fight, shot)
+    end
+    fight:step()
+    return shot.Velocity, fight, shot
+end
+local guided, combat, homing = guide()
+check(
+    guided.Y > 0 and guided.Y < 0.6 and math.abs(guided.X ^ 2 + guided.Y ^ 2 - 100) < 1e-6,
+    "homing missed, snapped to its target or changed speed"
+)
+for _ = 1, 12 do
+    if homing.dead then
+        break
+    end
+    homing.Position.X = homing.Position.X + homing.Velocity.X
+    homing.Position.Y = homing.Position.Y + homing.Velocity.Y
+    combat:step()
+end
+check(homing.dead and combat.guest.hearts == 5, "homing did not use ordinary contact damage")
+local function straight(reason, setup)
+    local v = guide(setup)
+    check(v.X == 10 and v.Y == 0, reason)
+end
+straight("friendly fire off", function(fight)
+    fight.info.roomOptions = 0
+end)
+straight("replica steered", function(fight)
+    fight.info.authority = 0
+end)
+straight("homing while paused", function(fight)
+    fight.info.paused = true
+end)
+straight("steered before release", function(_, shot)
+    shot.WaitFrames = 4
+end)
+straight("ordinary tear steered", function(_, shot)
+    shot.flags = 0
+end)
+straight("stole a native target", function(fight, shot)
+    shot.Target = fight.entity(10, 120)
+end)
+straight("diverted from combat", function(fight)
+    local enemy = fight.entity(10, 120)
+    enemy.enemy = true
+    table.insert(fight.entities, enemy)
+end)
+straight("homed through a wall", function(fight)
+    fight.guest.Position.blocked = true
+end)
+straight("homed behind", function(fight)
+    fight.guest.Position.X = 0
+end)
+straight("homed out of cone", function(fight)
+    fight.guest.Position.Y = 60
+end)
+straight("homed out of range", function(fight)
+    fight.guest.Position.X = 260
+end)
+straight("homed across dimensions or at a twin", function(fight)
+    fight.guest.room = "1:1"
+    fight.twin.Position = { X = 90, Y = -10 }
+end)
+straight("homed at a ghost", function(fight)
+    fight.guest.ghost = true
+end)
+for _, flag in ipairs({
+    "TEAR_ORBIT",
+    "TEAR_ORBIT_ADVANCED",
+    "TEAR_SPIRAL",
+    "TEAR_BIG_SPIRAL",
+    "TEAR_TRACTOR_BEAM",
+    "TEAR_OCCULT",
+    "TEAR_BOOMERANG",
+    "TEAR_LUDOVICO",
+    "TEAR_WAIT",
+}) do
+    straight("took over " .. flag, function(fight, shot)
+        shot.flags = shot.flags | fight.tearFlags[flag]
+    end)
+end
+local tied = guide(function(fight, shot)
+    fight.info.authority, fight.info.lockstep = 0, 1
+    fight.third.room = fight.guest.room
+    fight.third.Position = { X = 100, Y = -20 }
+    fight.guest.Position.blocked = true
+    shot.flags = shot.flags | fight.tearFlags.TEAR_SPECTRAL
+end)
+check(tied.Y > 0, "spectral homing lost slot order or stopped at cover in lockstep")
 
 w = new(root)
 local delayed = w:shot(8)
@@ -436,6 +573,31 @@ check(sweepRing(40, 60, function(duel, beam)
     beam.Timeout = 10
 end) == 6, "inactive ring inherited a sweep")
 
+check(sweepRing(40, 40, function(_, beam)
+    beam.Radius = 70
+end) == 5, "expanding ring passed through a stationary player")
+check(sweepRing(60, 60, function(_, beam)
+    beam.Radius = 30
+end) == 5, "contracting ring passed through a stationary player")
+check(sweepRing(60, 80, function(_, beam)
+    beam.Radius = 30
+end) == 6, "a player stayed inside a shrinking hollow but took damage")
+check(sweepRing(0, 100, function(_, beam)
+    beam.Radius, beam.Position.Y, beam.Velocity.Y = 82, 100, 100
+end) == 5, "moving ring grazed a player while expanding")
+check(sweepRing(0, 100, function(_, beam)
+    beam.Radius, beam.Position.Y, beam.Velocity.Y = 82, 130, 130
+end) == 6, "new ring radius was applied to an earlier position")
+check(sweepRing(40, 60, function(_, beam)
+    beam.Radius, beam.Velocity.X = 70, 0
+end) == 6, "resizing a teleported ring inherited a sweep")
+check(sweepRing(40, 20, function(_, beam)
+    beam.Size = 13
+end) == 6, "a widening ring retroactively hit a player outside its edge")
+check(sweepRing(60, 80, function(duel)
+    duel.guest.Size = 13
+end) == 6, "a growing player stayed in the hollow but took damage")
+
 w = new(root)
 local knife = w.entity(8, 100, 10)
 knife.SpawnerEntity = w.host
@@ -481,6 +643,71 @@ for _ = 1, 3 do
 end
 check(w.guest.hearts < 6, "familiar projectile lost owner")
 
+local function familiarDuel(emit)
+    local fight = new(root)
+    local follower = fight.entity(3, 0)
+    follower.Player = fight.host
+    for tick = 0, 300 do
+        emit(fight, follower, tick)
+        fight:step()
+        if fight.guest.dead then
+            return tick
+        end
+    end
+    error("familiar duel never finished")
+end
+
+local function jointFire(extra)
+    return familiarDuel(function(fight, follower, tick)
+        if tick % 11 == 0 then
+            fight:shot(3.5)
+        end
+        if tick % 30 == 0 or extra and tick == 1 then
+            fight:shot(3.5, follower)
+        end
+    end)
+end
+check(
+    jointFire(true) <= jointFire(false) + 30,
+    "a brief familiar burst kept suppressing both streams"
+)
+
+local function familiarVolley(link)
+    return familiarDuel(function(fight, follower, tick)
+        if tick % 6 ~= 0 then
+            return
+        end
+        local first, second = fight:shot(8, follower), fight:shot(8, follower)
+        if link == "parent" then
+            first.Parent, first.SpawnerEntity = follower, nil
+            second.Parent, second.SpawnerEntity = follower, nil
+        elseif link == "split" or link == "reversed" then
+            second.SpawnerEntity = first
+            if link == "reversed" then
+                fight.entities = { second, first }
+            end
+        end
+    end)
+end
+local pair = familiarVolley()
+check(pair >= 60, "a rapid familiar bypassed output scaling")
+check(familiarVolley("parent") == pair, "parent-only familiar tears used the player's damage stat")
+check(familiarVolley("split") == pair, "a familiar split lost its original emitter")
+check(familiarVolley("reversed") == pair, "a child seen first changed familiar volley damage")
+
+local function familiarBeam(derived)
+    return familiarDuel(function(fight, follower, tick)
+        if tick == 0 then
+            local tear = fight:shot(3.5, follower)
+            local beam = fight:laser(3.5, follower)
+            if derived then
+                beam.SpawnerEntity = tear
+            end
+        end
+    end)
+end
+check(familiarBeam(true) == familiarBeam(false), "a derived beam exhausted a single tear's budget")
+
 w = new(root)
 w.guest.maxHearts, w.guest.hearts, w.guest.souls = 0, 0, 6
 shoot(w, 1000)
@@ -512,6 +739,26 @@ check(w.guest.hearts == 4, "chain explosion bypassed burst protection")
 w:step(11)
 w:damage(w.guest, 2, 4, bomb)
 check(w.guest.hearts == 3, "same explosion exceeded its shared volley budget")
+
+for _, kind in ipairs({ "player", "familiar" }) do
+    w = new(root)
+    local emitter = w.host
+    if kind == "familiar" then
+        emitter = w.entity(3, 0)
+        emitter.Player = w.host
+    end
+    w.third.hearts, w.third.maxHearts = 2, 2
+    w:damage(w.guest, 2, 4, emitter)
+    w:damage(w.third, 1, 4, emitter)
+    w:damage(w.third, 1, 4, emitter)
+    check(w.guest.hearts == 4 and w.third.hearts == 1, kind .. " lost per-target blast caps")
+    w:step(11)
+    w:damage(w.guest, 2, 4, emitter)
+    check(w.guest.hearts == 2, kind .. " reused an earlier direct explosion's cap")
+    w:step(11)
+    shoot(w, 1000, nil, emitter)
+    check(w.guest.dead, kind .. " shot inherited the emitter's explosion")
+end
 
 w = new(root)
 w.guest.wafer, w.host.wafer = true, true

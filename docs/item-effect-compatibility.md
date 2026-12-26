@@ -60,7 +60,7 @@
 
 毒伤按触发时的攻击力换算；来源或目标离开房间、死亡、断线或替换身体后，未结算的毒伤结束。保护期间的伤害段直接丢弃。毒性休克的房间记录随当前世界代次清理，不写入个人存档。
 
-上述范围由 [compat/items/pvp.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/items/pvp.lua) 适配。普通眼泪、刀、激光、跟班弹和有明确玩家归属的爆炸沿用通用攻击规则；这不表示所有主动索敌、全房间效果或眼泪附带状态均已转换为 PvP 效果。
+上述范围由 [compat/items/pvp.lua](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/compat/items/pvp.lua) 适配。普通眼泪、刀、激光、跟班弹和有明确玩家归属的爆炸沿用[通用攻击规则](https://github.com/BMingSY/isaac-lan/blob/main/docs/room-rules.md#队友伤害)。弯勺魔术等赋予追踪能力的眼泪可在无敌人的房间转向对手，转角、距离和弹道类型受限。这不表示所有主动索敌、全房间效果或眼泪附带状态均已转换为 PvP 效果。
 
 ## 攻击显示
 

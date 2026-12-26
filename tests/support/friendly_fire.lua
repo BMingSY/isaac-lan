@@ -2,6 +2,22 @@
 -- real cooldown ownership, time, room scopes and ordinary mitigation semantics.
 return function(root)
     local world = { tick = 0, entities = {}, events = {}, callbacks = 0 }
+    world.tearFlags = {
+        TEAR_PIERCING = 1,
+        TEAR_EXPLOSIVE = 2,
+        TEAR_HOMING = 4,
+        TEAR_LUDOVICO = 8,
+        TEAR_BOOMERANG = 16,
+        TEAR_ORBIT = 32,
+        TEAR_ORBIT_ADVANCED = 64,
+        TEAR_SPIRAL = 128,
+        TEAR_WAIT = 256,
+        TEAR_SPECTRAL = 512,
+        TEAR_CONTINUUM = 1024,
+        TEAR_BIG_SPIRAL = 2048,
+        TEAR_TRACTOR_BEAM = 4096,
+        TEAR_OCCULT = 8192,
+    }
     local NO_MODIFIERS = 1 << 25
     local nextId, room, rules = 0, nil, nil
     local function entity(kind, x, damage)
@@ -11,6 +27,7 @@ return function(root)
             id = nextId,
             InitSeed = nextId,
             FrameCount = 0,
+            WaitFrames = 0,
             Size = 3,
             Position = { X = x, Y = 0 },
             Velocity = { X = 0, Y = 0 },
@@ -29,6 +46,9 @@ return function(root)
         }
         function e:Exists()
             return not self.removed
+        end
+        function e:IsActiveEnemy()
+            return self.enemy or false
         end
         function e:IsDead()
             return self.dead or false
@@ -141,6 +161,9 @@ return function(root)
         end
         return e
     end
+    function world:CheckLine(_, destination)
+        return not destination.blocked
+    end
     world.entity = entity
     world.host, world.guest, world.twin, world.third =
         entity(1, 0), entity(1, 100), entity(1, 0), entity(1, 200)
@@ -193,6 +216,13 @@ return function(root)
         native = native,
         policy = dofile(root .. "/src/bridge/compat/rules/pvp_damage.lua"),
         attacks = dofile(root .. "/src/bridge/compat/rules/pvp_attacks.lua"),
+        homing = dofile(root .. "/src/bridge/compat/rules/pvp_homing.lua"),
+        vector = function(x, y)
+            return { X = x, Y = y }
+        end,
+        room = function()
+            return world
+        end,
         health = dofile(root .. "/src/bridge/compat/rules/pvp_health.lua"),
         items = dofile(root .. "/src/bridge/compat/items/pvp.lua"),
         player = function(i)
@@ -232,7 +262,7 @@ return function(root)
                 COLLECTIBLE_CRACK_THE_SKY = 160,
             },
             effect = { CRACK_THE_SKY = 19, MONSTROS_TOOTH = 28 },
-            tear = { TEAR_PIERCING = 1, TEAR_EXPLOSIVE = 2 },
+            tear = world.tearFlags,
         },
     })
     world.rules = rules

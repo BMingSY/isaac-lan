@@ -109,6 +109,13 @@ return function(deps)
         end
         return a.index < b.index
     end
+    local guide = deps.homing({
+        flags = enums.tear,
+        alive = alive,
+        precedes = precedes,
+        room = deps.room,
+        vector = deps.vector,
+    })
     local function protected(actor, tick)
         if not alive(actor.player) then
             return true, true
@@ -287,25 +294,37 @@ return function(deps)
             return 0
         end
         state.ring = state.ring or {}
-        actor.center = actor.center or { x = player.Position.X, y = player.Position.Y }
-        state.ring[actor.id] = actor.center
-        state.radius = laser.Radius
+        state.ring[actor.id] = state.centers[actor.id]
+        state.radius, state.size = laser.Radius, laser.Size
         local last = old and old.ring and old.ring[actor.id]
         if
             not last
-            or old.radius ~= laser.Radius
-            or old.at ~= state.at - 1
             or not plausibleStep(old, laser, 1)
             or not plausibleStep(last, player, PLAYER_FRAMES_PER_UPDATE)
         then
             return
         end
         local ax, ay = old.x - last.x, old.y - last.y
-        -- A segment wholly inside the hollow center never touches the ring.
-        if distance < inner * inner and ax * ax + ay * ay < inner * inner then
+        local width = old.size + last.size
+        local oldInner, oldOuter = math.max(0, old.radius - width), old.radius + width
+        -- Interpolating between two points in the shrinking or expanding
+        -- hollow keeps the whole segment inside the corresponding hollow.
+        if distance < inner * inner and ax * ax + ay * ay < oldInner * oldInner then
             return
         end
-        return deps.contact(ax, ay, dx, dy, outer)
+        if oldOuter == outer then
+            return deps.contact(ax, ay, dx, dy, outer)
+        end
+        if oldOuter > 0 and outer > 0 then
+            -- Dividing relative positions by their linearly varying outer
+            -- radius traces the same chord as normalizing both endpoints.
+            -- Transform the chord fraction back into simulation time.
+            local scale = outer / oldOuter
+            local hit = deps.contact(ax * scale, ay * scale, dx, dy, outer)
+            if hit then
+                return hit / (hit + (1 - hit) * scale)
+            end
+        end
     end
     local function laserContact(laser, actor, old, state)
         local player = actor.player
@@ -325,7 +344,7 @@ return function(deps)
             return segment(laser.Position, laser:GetEndPoint(), player.Position, radius)
         end
     end
-    local function contacts(entry, targets, tick, room, nextPrevious)
+    local function contacts(entry, view, tick, room, nextPrevious)
         local entity = entry.entity
         local kind = entity.Type
         local tear = kind == enums.entity.ENTITY_TEAR and entity:ToTear()
@@ -335,9 +354,19 @@ return function(deps)
             return
         end
         local attacker = entry.actor
-        local key = identity(entity)
+        local key = entry.id
         local old = previous[key]
-        if old and (old.room ~= room or old.owner ~= attacker.id) then
+        if old and (old.room ~= room or old.owner ~= attacker.id or old.at ~= tick - 1) then
+            old = nil
+        end
+        -- Continuum re-enters at the opposite boundary. Only test the new
+        -- local segment, never the chord between the two room edges.
+        if
+            old
+            and tear
+            and tear:HasTearFlags(enums.tear.TEAR_CONTINUUM)
+            and not plausibleStep(old, entity, 1)
+        then
             old = nil
         end
         local position = entity.Position
@@ -348,28 +377,41 @@ return function(deps)
             y = position.Y,
             room = room,
             owner = attacker.id,
+            centers = view.centers,
             at = tick,
             touches = {},
         }
         nextPrevious[key] = state
         local candidates = {}
-        for _, actor in ipairs(targets) do
+        for _, actor in ipairs(view.targets) do
             if actor.slot ~= attacker.slot and alive(actor.player) then
                 local player = actor.player
-                local contact
+                local contact, separated
                 if laser then
                     contact = laserContact(laser, actor, old, state)
                 else
-                    contact = deps.contact(
-                        start.x - player.Position.X + player.Velocity.X,
-                        start.y - player.Position.Y + player.Velocity.Y,
-                        position.X - player.Position.X,
-                        position.Y - player.Position.Y,
-                        entity.Size + player.Size
-                    )
+                    local center = view.centers[actor.id]
+                    local last = old and old.centers[actor.id]
+                    local dx, dy = position.X - center.x, position.Y - center.y
+                    local radius = entity.Size + center.size
+                    local x, y = center.x, center.y
+                    if last and center.plausible == nil then
+                        center.plausible = plausibleStep(last, player, PLAYER_FRAMES_PER_UPDATE)
+                    end
+                    if last and center.plausible then
+                        x, y = last.x, last.y
+                    elseif not old then
+                        x, y = center.startX, center.startY
+                    end
+                    contact = deps.contact(start.x - x, start.y - y, dx, dy, radius)
+                    separated = tear and dx * dx + dy * dy > radius * radius
                 end
                 if contact then
-                    candidates[#candidates + 1] = { actor = actor, distance = contact }
+                    candidates[#candidates + 1] = {
+                        actor = actor,
+                        distance = contact,
+                        separated = separated,
+                    }
                 end
             end
         end
@@ -382,15 +424,20 @@ return function(deps)
         for _, candidate in ipairs(candidates) do
             local actor = candidate.actor
             local last = old and old.touches[actor.id]
-            state.touches[actor.id] = last or tick
+            -- A piercing tear that already exited may cross back next tick.
+            if not candidate.separated then
+                state.touches[actor.id] = last or tick
+            end
             local continuous = knife or laser and not laser.OneHit
             if not last or continuous and tick - last >= policy.continuousInterval then
-                state.touches[actor.id] = tick
+                if continuous then
+                    state.touches[actor.id] = tick
+                end
                 if tear and tear:HasTearFlags(enums.tear.TEAR_EXPLOSIVE) then
                     if not protected(actor, tick) then
                         -- Let the native explosion deal its native player damage.
                         tear:Die()
-                        break
+                        return
                     end
                 elseif
                     hit(actor, entry, tick)
@@ -398,9 +445,12 @@ return function(deps)
                     and not tear:HasTearFlags(enums.tear.TEAR_PIERCING)
                 then
                     tear:Die()
-                    break
+                    return
                 end
             end
+        end
+        if tear then
+            guide(tear, attacker, view)
         end
     end
     local function step()
@@ -445,6 +495,18 @@ return function(deps)
             native.rooms_with_player(room.slot, function()
                 local entries = {}
                 local entities = deps.entities()
+                room.entities, room.centers = entities, {}
+                for _, actor in ipairs(room.targets) do
+                    local p = actor.player
+                    local pos, velocity = p.Position, p.Velocity
+                    room.centers[actor.id] = {
+                        x = pos.X,
+                        y = pos.Y,
+                        size = p.Size,
+                        startX = pos.X - velocity.X * PLAYER_FRAMES_PER_UPDATE,
+                        startY = pos.Y - velocity.Y * PLAYER_FRAMES_PER_UPDATE,
+                    }
+                end
                 for _, entity in ipairs(entities) do
                     local kind, attacker = entity.Type, owner(entity)
                     local tear = kind == enums.entity.ENTITY_TEAR and entity:ToTear()
@@ -476,7 +538,7 @@ return function(deps)
                 end
                 attacks.observe(entries, key, tick)
                 for _, entry in ipairs(entries) do
-                    contacts(entry, room.targets, tick, key, nextPrevious)
+                    contacts(entry, room, tick, key, nextPrevious)
                 end
                 items.step(key, tick, entities)
                 for _, actor in ipairs(room.targets) do
