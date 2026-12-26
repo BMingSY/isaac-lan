@@ -30,6 +30,10 @@ return function(deps)
     return {
         step = step,
         reset = reset,
+        setDefault = function(value)
+            deps.default, others = value, value
+            step()
+        end,
         command = function(args)
             args = args:lower():match("^%s*(.-)%s*$")
             if args == "" or args == "help" then

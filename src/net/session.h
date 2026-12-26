@@ -40,6 +40,7 @@ class Session {
     bool reconnect();
     bool resumeLockstep();
     bool replaying() const;
+    std::pair<std::uint32_t, std::uint32_t> replayProgress() const;
     bool catchUpDue() const;
     std::uint32_t inputTick() const;
     bool needsLockstepRestore() const;
@@ -95,7 +96,8 @@ class Session {
     bool inputDue() const;
     // State mode coalesces remote samples. Lockstep consumes one per seat in order.
     bool scheduleAction(std::string_view action);
-    std::optional<Frame> take(bool stable = true);
+    using SupplyInputs = void (*)(Frame&);
+    std::optional<Frame> take(bool stable = true, SupplyInputs supply = nullptr);
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;

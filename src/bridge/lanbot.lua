@@ -10,13 +10,13 @@ return function(env, modules)
         plan = planner.new(),
         stats = { frames = 0, maxMs = 0, blocked = 0, hits = 0 },
     }
-    local modes = { run = true, explore = true, hold = true }
+    local modes = { run = true, explore = true, hold = true, follow = true }
     local function release()
         bot.lastFrame, bot.previous, bot.charging, bot.releasing = nil, 0, nil, nil
         bot.targetId, bot.aimId = nil, nil
         bot.inputs = {}
         bot.kite = nil
-        bot.engagement = nil
+        bot.engagement, bot.focus, bot.escapeUntil = nil, nil, nil
         env.input(false, 0)
     end
     local function neutral()
@@ -24,7 +24,7 @@ return function(env, modules)
         bot.targetId, bot.aimId = nil, nil
         bot.inputs = {}
         bot.kite = nil
-        bot.engagement = nil
+        bot.engagement, bot.focus, bot.escapeUntil = nil, nil, nil
         -- A boundary discards queued press edges as well as held controls.
         env.input(false, 0)
         env.input(true, 0)
@@ -95,7 +95,7 @@ return function(env, modules)
         end
         local command = words[1] or "help"
         if command == "help" and #words <= 1 then
-            return "/lanbot on | pause | resume | off | status | next\n/lanbot mode run|explore|hold\n/lanbot style aggressive|balanced|cautious"
+            return "/lanbot on | pause | resume | off | status | next\n/lanbot mode run|explore|hold|follow\n/lanbot style aggressive|balanced|cautious"
         end
         if command == "mode" or command == "style" then
             local allowed = command == "mode" and modes or combat.styles
@@ -144,7 +144,7 @@ return function(env, modules)
                     "running", "wait", "view_not_ready", info.runId
             end
         elseif command == "next" then
-            if bot.state ~= "running" or bot.mode == "hold" then
+            if bot.state ~= "running" or bot.mode == "hold" or bot.mode == "follow" then
                 return "LANBOT error=next_requires_run_or_explore"
             end
             if not bot.plan:nextExit() then
@@ -199,10 +199,16 @@ return function(env, modules)
         obs.map.allowedPickup = nil
         obs.map.gridRecovery = obs.clear == true
         local breaking = bot.plan:obstacle(obs)
-        local target = breaking or combat.target(obs, bot.style, bot.targetId)
+        local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
         local goal = bot.plan:arrival(obs)
+        local interrupt = not goal
+            and not obs.clear
+            and combat.interrupt(obs, bot, function(id)
+                return bot.plan:available(id, frame)
+            end)
         local kite = not goal
+            and not interrupt
             and not breaking
             and combat.engagement(obs, target, bot)
             and combat.kite(obs, bot.style, bot, function(id)
@@ -211,6 +217,9 @@ return function(env, modules)
         if goal then
             bot.kite = nil
             bot.task, bot.reason = goal.task, nil
+        elseif interrupt then
+            goal = interrupt.id and interrupt or nil
+            bot.task, bot.reason, bot.kite = interrupt.task, nil, nil
         elseif kite then
             goal, bot.task, bot.reason = kite, "kite", nil
         elseif target then
@@ -244,7 +253,7 @@ return function(env, modules)
             obs.map.allowedPickup = goal.id
         end
         local waypoint, blocked = bot.plan:waypoint(obs, goal)
-        if not waypoint and not breaking then
+        if not waypoint and not breaking and not interrupt then
             breaking = bot.plan:obstacle(obs, goal or target)
             if breaking then
                 target, bot.kite = breaking, nil
@@ -258,7 +267,7 @@ return function(env, modules)
             bot.stats.blocked = bot.stats.blocked + 1
             bot.reason = blocked
         end
-        local previous = goal and bot.previous or 0
+        local previous = (goal or interrupt) and bot.previous or 0
         local move, _, candidates = combat.move(
             obs,
             waypoint,

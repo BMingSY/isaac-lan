@@ -406,6 +406,25 @@ void lockstep() {
             "Desync should isolate and rebuild only the divergent peer");
 }
 void replayWindow() {
+    // Raw packets exceed this budget. Compare exact bytes at block edges,
+    // across the hot tail and after jumping between two readers.
+    LockstepHistory compressed(128 * 1024);
+    auto packet = [](unsigned tick) {
+        Writer w(Message::lockstepFrame);
+        w.u32(tick);
+        w.bytes.resize(300 + tick % 11, 42);
+        return w;
+    };
+    for (unsigned tick = 0; tick < 2048; ++tick) {
+        compressed.append(tick, packet(tick));
+        compressed.complete(tick, tick * 123ull);
+    }
+    require(compressed.available(0, 2048), "Compressed baseline was evicted");
+    for (unsigned tick : {0u, 127u, 128u, 129u, 2000u, 2047u, 2u, 550u})
+        require(compressed.at(tick).bytes == packet(tick).bytes &&
+                    compressed.digest(tick) == tick * 123ull,
+                "Compressed packet or digest changed");
+
     LockstepHistory small(512);
     for (unsigned tick = 0; tick < 10; ++tick) {
         small.append(tick, Writer(Message::lockstepFrame, 128));

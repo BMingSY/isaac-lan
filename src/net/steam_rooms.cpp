@@ -6,7 +6,7 @@
 
 namespace isaac::lan::steam {
 namespace {
-constexpr char modeKey[] = "il_sync";
+constexpr char modeKey[] = "il_sync", challengeKey[] = "il_challenge";
 constexpr char marker[] = "isaac_lan", kind[] = "room-v1";
 constexpr char protocolKey[] = "il_protocol", versionKey[] = "il_version", buildKey[] = "il_build",
                hostKey[] = "il_host", openKey[] = "il_open", nameKey[] = "il_name",
@@ -460,7 +460,8 @@ void Rooms::finishCall() {
                 if (members && members < maxPlayers)
                     listings.push_back({id, displayName(field(id, nameKey)),
                                         static_cast<int>(members), std::nullopt,
-                                        field(id, modeKey) == "lockstep"});
+                                        field(id, modeKey) == "lockstep",
+                                        field(id, challengeKey) == "1"});
             }
         }
         event("listed returned=" + std::to_string(count) +
@@ -552,7 +553,7 @@ void Rooms::updateAdmission(bool inLobby, std::span<const std::string> seats) {
     updatePresence(!inLobby);
 }
 void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const std::string> seats,
-                 Logger log) {
+                 Logger log, bool challenge) {
     const auto now = clockNow();
     logger = log;
     if (identity.valid() &&
@@ -603,6 +604,9 @@ void Rooms::poll(const BuildIdentity& identity, bool inLobby, std::span<const st
                     api.set(api.match, lobby, locationKey, location.c_str()))
                     publishedLocation = std::move(location);
             }
+            if (challenge != publishedChallenge &&
+                api.set(api.match, lobby, challengeKey, challenge ? "1" : "0"))
+                publishedChallenge = challenge;
             int members = api.members(api.match, lobby);
             if (members != publishedMembers &&
                 api.set(api.match, lobby, membersKey, std::to_string(members).c_str()))
@@ -645,6 +649,7 @@ void Rooms::dropLobby() {
     publicRoom = false;
     publishedAdmission.clear();
     joinOpen = true;
+    publishedChallenge = false;
     publishedMembers = 0;
     publishAt = {};
     publishedLocation.clear();

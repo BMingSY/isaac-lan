@@ -289,6 +289,7 @@ def lanbot_behavior_passed(checkpoints):
         "poop-obstacle",
         "brown-fire-obstacle",
         "red-fire-obstacle",
+        "follow-party",
     }
     checks = [
         re.search(r"LANBOT_CASE (\S+) passed=(true|false)(?: |$)", line) for line in checkpoints

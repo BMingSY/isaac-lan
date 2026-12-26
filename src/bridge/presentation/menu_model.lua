@@ -123,7 +123,15 @@ return function(Phase, Command, endpoint, characters, text)
         end
     end
     local function back(ui)
-        if ui.page == "steamOptions" then
+        if
+            ui.settingsReturn
+            and (ui.page == "settings" or ui.page == "filters" or ui.page == "presets")
+        then
+            local parent = ui.settingsReturn
+            ui.page, ui.selection, ui.listScroll = parent.page, parent.index, parent.scroll
+            ui.settingsReturn, ui.errorText = nil, ""
+            return true
+        elseif ui.page == "steamOptions" then
             ui.page, ui.selection = "lan", ui.steamReturn or 1
             return true
         elseif ui.page == "autoTeleport" then
@@ -176,11 +184,50 @@ return function(Phase, Command, endpoint, characters, text)
                 field = field,
                 color = color,
             }
+            return rows[#rows]
         end
         local function command(action, value)
             local ok, reason = pcall(deps.command, action, value or "")
             ui.errorText = ok and "" or tostring(reason):gsub("^.-:%d+: ", "")
             return ok
+        end
+        local panel = deps.settings
+        local function entry(name, page)
+            if not panel then
+                return
+            end
+            local index = #rows + 1
+            row(text(name), function()
+                panel.open(ui, page, index)
+            end)
+        end
+        local function savedRoom(steam)
+            if not panel or not deps.native.net_saved_info then
+                return
+            end
+            if not ui.savedRoom then
+                local _, _, _, mode, source = deps.native.net_saved_info()
+                ui.savedRoom = { mode = mode, source = source }
+            end
+            local saved = ui.savedRoom
+            if
+                saved.mode and (saved.source == "" or saved.source == (steam and "steam" or "lan"))
+            then
+                row(
+                    text("按存档建房")
+                        .. " · "
+                        .. text(saved.mode == "lockstep" and "帧同步" or "状态同步"),
+                    function()
+                        if steam then
+                            command("steam_create", saved.mode)
+                        elseif validPort(ui) then
+                            remember(ui, deps.native)
+                            command("host_saved", ui.port .. " " .. saved.mode)
+                        end
+                    end,
+                    not status.steamBusy
+                )
+            end
         end
         local selectedRules, firstRule = 0, nil
         for _, definition in ipairs(deps.options or {}) do
@@ -232,6 +279,21 @@ return function(Phase, Command, endpoint, characters, text)
                 command("retry_save")
             end)
             row(text("返回"), deps.hide)
+        elseif panel and ui.page == "settings" then
+            panel.rows(ui, row)
+            row(text("返回"), function()
+                back(ui)
+            end)
+        elseif panel and ui.page == "filters" then
+            panel.filters(ui, row)
+            row(text("返回"), function()
+                back(ui)
+            end)
+        elseif panel and ui.page == "presets" and rulesEditable then
+            panel.presets(row, deps.options, command)
+            row(text("返回"), function()
+                back(ui)
+            end)
         elseif status.lockstep and phase == Phase.waiting then
             notice = "lockstep_wait"
             if not status.prepared then
@@ -242,6 +304,9 @@ return function(Phase, Command, endpoint, characters, text)
         elseif not host and (status.recovering or phase == Phase.running) then
             local busy = status.recovering and (phase ~= Phase.failed or status.prepared)
             notice = status.recovering and (busy and "reconnecting" or "reconnect_failed") or nil
+            if not status.recovering then
+                entry("设置", "settings")
+            end
             row(text("重连游戏"), function()
                 command("reconnect")
             end, not busy)
@@ -270,6 +335,7 @@ return function(Phase, Command, endpoint, characters, text)
                     end
                 end)
             end
+            entry("设置", "settings")
             row(text("返回"), function()
                 deps.hide()
             end)
@@ -303,6 +369,8 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.page, ui.selection, ui.listScroll, ui.steamRooms = "steamList", 1, 1, nil
                 end
             end, not status.steamBusy)
+            savedRoom(true)
+            entry("设置", "settings")
             row(text("返回"), function()
                 command("steam_cancel")
                 ui.page, ui.selection = "modes", 1
@@ -311,10 +379,15 @@ return function(Phase, Command, endpoint, characters, text)
             row(text("刷新"), function()
                 command("steam_browse")
             end, not status.steamBusy)
+            entry("筛选", "filters")
+            local controls = #rows
             local selection = ui.selection or 1
-            local selected = ui.steamRooms and ui.steamRooms[selection - 1]
+            local selected = ui.steamRooms and ui.steamRooms[selection - controls]
             local onBack = ui.steamRooms and selection == ui.steamBackRow
             local rooms = deps.native.net_steam_list()
+            if panel then
+                rooms = panel.filtered(rooms, ui.filters)
+            end
             if selected then
                 ui.selection = 1
             end
@@ -330,7 +403,7 @@ return function(Phase, Command, endpoint, characters, text)
                     ui.selection = #rows
                 end
             end
-            if #rows == 1 and not status.steamBusy then
+            if #rows == controls and not status.steamBusy then
                 row(text("没有公开房间"), function() end, false)
             end
             row(text("返回"), function()
@@ -362,6 +435,8 @@ return function(Phase, Command, endpoint, characters, text)
                     command("join", endpoint.format(ui.ip, ui.port))
                 end
             end, ui.ip ~= "")
+            savedRoom(false)
+            entry("设置", "settings")
             row(text("返回"), function()
                 if deps.native.menu_official or status.steamAvailable then
                     ui.page = "modes"
@@ -430,6 +505,9 @@ return function(Phase, Command, endpoint, characters, text)
             end)
         elseif phase == Phase.lobby and ui.page == "rules" then
             ruleCount = selectedRules
+            if rulesEditable then
+                entry("规则预设", "presets")
+            end
             for _, definition in ipairs(deps.options or {}) do
                 if definition == teleport then
                     local index = #rows + 1
@@ -606,6 +684,7 @@ return function(Phase, Command, endpoint, characters, text)
             if not host then
                 ruleEntry()
             end
+            entry("设置", "settings")
             if #settings > 0 then
                 local index = #rows + 1
                 row(text("Mod 设置"), function()
@@ -640,6 +719,7 @@ return function(Phase, Command, endpoint, characters, text)
             row(text(challenge and "结束挑战" or "保存并退出"), function()
                 command("control", tostring(Command.saveExit))
             end)
+            entry("设置", "settings")
             row(text("关闭菜单"), function()
                 deps.hide()
             end)

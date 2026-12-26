@@ -46,13 +46,24 @@ local characters = _IsaacLanModules["presentation/menu_characters"]()
 local endpoint = _IsaacLanModules["core/endpoint"]
 local model =
     _IsaacLanModules["presentation/menu_model"](Phase, Command, endpoint, characters, message)
+local settings = _IsaacLan.menu_settings
+    and _IsaacLanModules["presentation/settings"](_IsaacLan, message, function(...)
+        return _IsaacLanSaveSetting(...)
+    end)
 local LIST_ROWS, LIST_TOP, LIST_GAP, LIST_BACK_Y = 6, 100, 17, 214
 local CHARACTER_SWAP_ICON_LAYER, CHARACTER_SWAP_KEY_LAYER = 1, 2
 local challenges = _IsaacLan.net_challenges()
 local roomOptions = _IsaacLan.net_room_options()
 local idle = model.idle
+function _IsaacLanOpenSettings()
+    ui.requestSettings = true
+end
+function _IsaacLanSettingsVisible()
+    return ui.page == "settings" or ui.requestSettings
+end
 function _IsaacLanMenuOpen(returning, transport)
     local status = _IsaacLanStatus()
+    ui.savedRoom, ui.settingsReturn, ui.requestSettings = nil, nil, nil
     ui.page = "lan"
     if idle(status.phase or Phase.idle) and not status.recovering then
         if transport == "steam" or status.transport == "steam" then
@@ -285,7 +296,10 @@ function _IsaacLanMenuRender(
         ui.page, ui.selection, ui.listScroll = "lan", 1, nil
     end
     if phase ~= ui.lastPhase then
-        ui.modErrorPage = nil
+        ui.modErrorPage, ui.savedRoom = nil, nil
+        if ui.settingsReturn then
+            ui.settingsReturn, ui.page, ui.listScroll = nil, "lan", nil
+        end
         if phase == Phase.running and ui.lastPhase == Phase.lobby then
             visible = false
         end
@@ -304,6 +318,14 @@ function _IsaacLanMenuRender(
         end
         _IsaacLan.menu_text_end()
     end
+    if ui.requestSettings then
+        ui.requestSettings = nil
+        if settings and (playing or phase == Phase.lobby) then
+            settings.open(ui, "settings", ui.selection)
+            visible, key, clicked = true, 0, false
+        end
+    end
+    local directSettings = playing and ui.page == "settings"
     if status.recovering or (status.lockstep and phase == Phase.waiting) then
         visible = true
         ui.page = "lan"
@@ -321,6 +343,9 @@ function _IsaacLanMenuRender(
                 ui.page == "steamList" and "steam" or "modes", 1, nil
             key = 0
         elseif model.back(ui) then
+            if directSettings then
+                visible = false
+            end
             key = 0
         elseif
             (_IsaacLan.menu_official or status.steamAvailable)
@@ -348,7 +373,14 @@ function _IsaacLanMenuRender(
         elseif phase == Phase.waiting then
             banner = message(status.lockstep and "等待房主恢复进度…" or "正在重连…")
         elseif status.replaying then
-            banner = message(phase == Phase.running and "正在追帧…" or "正在重连…")
+            banner = message(
+                status.replayChangingFloor and "正在换层…"
+                    or phase == Phase.running and "正在追帧…"
+                    or "正在重连…"
+            )
+            if (status.replayTarget or 0) > 0 then
+                banner = banner .. " " .. status.replayTick .. "/" .. status.replayTarget
+            end
         elseif status.prepared and (status.pause or 0) > 0 then
             banner =
                 message("P%d 暂停了游戏，由发起者恢复", (status.pauseOwner or 0) + 1)
@@ -368,6 +400,9 @@ function _IsaacLanMenuRender(
     assets.fill:Render(Vector.Zero)
     assets.sketches:RenderLayer(0, origin)
     local modes = ui.page == "modes"
+        or ui.page == "settings"
+        or ui.page == "filters"
+        or ui.page == "presets"
     local shift = modes and 128 or 0
     assets.panel(origin, modes)
     local localSlot = status.slot or 0
@@ -387,6 +422,7 @@ function _IsaacLanMenuRender(
     local choice = status["choice" .. localSlot] or 0
     local page = ui.page
     local rows, notice, ruleCount = model.rows(ui, status, characterChoices, challenges, {
+        settings = settings,
         command = _IsaacLanCommand,
         native = _IsaacLan,
         character = character,
@@ -415,11 +451,16 @@ function _IsaacLanMenuRender(
     end
     local rulesPage = ruleCount ~= nil
     local listPage = ui.page == "steamList"
+        or ui.page == "settings"
+        or #rows > 9
         or rulesPage
         or ui.page == "challenges"
         or ui.page == "modSettings"
     local heading = message(
-        modes and "联机模式"
+        ui.page == "settings" and "设置"
+            or ui.page == "filters" and "筛选"
+            or ui.page == "presets" and "规则预设"
+            or modes and "联机模式"
             or ui.page == "autoTeleport" and "自动传送"
             or rulesPage and "房间规则"
             or ui.page == "modSettings" and "Mod 设置"
@@ -475,7 +516,12 @@ function _IsaacLanMenuRender(
         or (#rows > 7 and 82 or 89)
     local gap = #rows > 7 and 17 or (#rows > 6 and 19 or 23)
     if ui.editing then
-        if ui.editing == "ip" then
+        if ui.editing == "setting" then
+            ui.setting = typed
+            if key == Key.enter and not settings.apply(ui, ui.settingKey, typed) then
+                key = 0
+            end
+        elseif ui.editing == "ip" then
             ui.ip = typed -- The native editor filters and bounds both typing and paste.
             if key == Key.enter then
                 local host, port = endpoint.parse(typed)
@@ -489,7 +535,7 @@ function _IsaacLanMenuRender(
             ui.seed = typed:upper():gsub("[^%w]", ""):sub(1, 8)
         end
         if key == Key.enter and (ui.editing ~= "port" or model.validPort(ui)) then
-            if ui.editing ~= "seed" then
+            if ui.editing == "ip" or ui.editing == "port" then
                 model.remember(ui, _IsaacLan)
             end
             ui.editing = nil
@@ -510,7 +556,7 @@ function _IsaacLanMenuRender(
             ui.selection = i
         end
         -- A mouse binding can also trigger menu confirmation in the same frame.
-        local pressed = clicked and hit(38 + shift, y - 2, 147, height)
+        local pressed = not ui.editing and clicked and hit(38 + shift, y - 2, 147, height)
         local confirm = not clicked
             and i == ui.selection
             and not ui.editing
@@ -569,7 +615,14 @@ function _IsaacLanMenuRender(
             pointer(37 + shift, y + 5)
         end
         local color = item.color or (item.enabled and ink or faded)
-        if item.roomSummary then
+        if item.value and not (item.field and ui.editing == item.field) then
+            local value = fitText(item.value, 65, smallTextWidth)
+            local valueWidth = smallTextWidth(value)
+            local available = maxWidth - valueWidth - 5
+            local size = assets[12]:GetStringWidthUTF8(label) > available and 10 or 12
+            text(label, labelX, y, size, color, available)
+            text(value, labelX + maxWidth - valueWidth, y, 10, amber)
+        elseif item.roomSummary then
             -- Keep enough space for the room name even in longer translations.
             local summaryWidth = math.min(smallTextWidth(item.roomSummary), maxWidth * 0.6)
             text(item.roomSummary, labelX + maxWidth - summaryWidth, y, 10, color, summaryWidth)
@@ -590,6 +643,7 @@ function _IsaacLanMenuRender(
         end
         if total > LIST_ROWS then
             local function scroll(x, delta, label, enabled)
+                x = x + shift
                 text(label, x, 198, 10, enabled and ink or faded)
                 if clicked and enabled and hit(x - 3, 195, 18, 16) then
                     first = math.max(1, math.min(maxFirst, first + delta))
@@ -600,15 +654,16 @@ function _IsaacLanMenuRender(
             scroll(177, LIST_ROWS, "↓", first < maxFirst)
             text(
                 first .. "-" .. math.min(total, first + LIST_ROWS - 1) .. " / " .. total,
-                49,
+                49 + shift,
                 198,
                 10,
                 faded
             )
         end
         ui.listScroll = first
+        local top = page == "settings" and 92 or LIST_TOP
         for i = first, math.min(total, first + LIST_ROWS - 1) do
-            renderRow(i, rows[i], LIST_TOP + (i - first) * LIST_GAP, LIST_GAP)
+            renderRow(i, rows[i], top + (i - first) * LIST_GAP, LIST_GAP)
         end
         renderRow(#rows, rows[#rows], LIST_BACK_Y, 22)
     else
@@ -790,6 +845,9 @@ function _IsaacLanMenuRender(
     -- so their native sprite submissions cannot overwrite its glyph vertices.
     if not resources.native_lobby then
         centered(heading, 110 + shift, 58, 16, nil, 146)
+    end
+    if directSettings and ui.page ~= "settings" then
+        return false
     end
     return visible
 end

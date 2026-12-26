@@ -52,6 +52,11 @@ def main():
     parser.add_argument("--host", type=Path, required=True)
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--extra-client", type=Path, action="append", default=[])
+    parser.add_argument(
+        "--direct-extra-clients",
+        action="store_true",
+        help="Apply the relay only to the first guest",
+    )
     parser.add_argument("--record-relay", action="store_true", help="Archive owned relay traffic")
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -319,6 +324,13 @@ def main():
         parser.error("--menu-port must be between 1 and 65535")
     if args.latency_ms and (not 0 < args.latency_ms <= 1000 or args.menu_port == 65535):
         parser.error("Latency fixture requires delay 1..1000 and an available following port")
+    if args.direct_extra_clients and (not args.extra_client or not args.latency_ms):
+        parser.error("--direct-extra-clients requires a relay and at least two guests")
+
+    def peer_port(role):
+        relayed = role == "client" or (role != "host" and not args.direct_extra_clients)
+        return args.menu_port + int(bool(args.latency_ms) and relayed)
+
     if args.relay_control and not args.latency_ms:
         parser.error("--relay-control requires the isolated latency relay")
     labs = validate_labs([args.host, args.client, *args.extra_client], args.output, count=None)
@@ -687,7 +699,7 @@ def main():
                     "players": len(labs),
                     "exerciseMenu": args.exercise_menu,
                     "movementPrediction": role == "host" or not args.no_client_movement_prediction,
-                    "port": str(args.menu_port + (1 if args.latency_ms and role != "host" else 0)),
+                    "port": str(peer_port(role)),
                 }
                 result.setdefault("scenario_config", {})[role] = scenario_config
                 (lab / "frontend-scenario.lua").write_text(
@@ -715,9 +727,7 @@ def main():
                 ("1" if args.solo_fixture else "0") + "\n"
             )
             (lab / "game/lan-test-player-count.txt").write_text(str(len(labs)) + "\n")
-            (lab / "game/lan-test-menu-port.txt").write_text(
-                str(args.menu_port + (1 if args.latency_ms and role != "host" else 0)) + "\n"
-            )
+            (lab / "game/lan-test-menu-port.txt").write_text(str(peer_port(role)) + "\n")
             advisory = lab / "game/lan-test-mod-advisory.txt"
             if args.client_mod or args.host_mod:
                 advisory.touch()
@@ -920,7 +930,7 @@ def main():
                             control(pid, "Capture", windows(args.output.resolve() / "chat-ip.png"))
                         menu_control(pid, "{ENTER}")
                         menu_control(pid, "{DOWN}")
-                    field_port = args.menu_port + (1 if args.latency_ms and role != "host" else 0)
+                    field_port = peer_port(role)
                     if field_port != 29506:
                         if role == "host":
                             menu_control(pid, "{DOWN}")

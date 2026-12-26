@@ -67,6 +67,9 @@ function _IsaacLanFrame()
         report("MENU_READY")
     end
     local s = original()
+    if takeoverFixture and host then
+        takeoverFixture(s)
+    end
     if split and returns == 2 and s.prepared then
         split.observe()
     end
@@ -223,7 +226,11 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if t == 0 then
             assert(native.api_info().roomOptions == options, "Lost room rules")
         end
-        if native.rooms_connected() == 1 then
+        local disconnected = native.api_info().connected == 1
+        if disconnected and takeoverFixture then
+            assert(native.rooms_connected() == 3 and b, "Assisted player was parked")
+        end
+        if (takeoverFixture and disconnected) or native.rooms_connected() == 1 then
             away = away or t
         else
             if not split and (t == 0 or t == 110 or t == 210) then

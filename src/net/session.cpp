@@ -630,6 +630,7 @@ struct Session::Impl {
         replay.string(integrationRun);
         writeCharacters(replay, std::span(startSettings.characters).first(playerCount));
         replay.u32(cursor);
+        replay.u32(nextConsume);
         replay.u8(resume);
         p.sendMessage(replay);
         if (!p.ready) {
@@ -692,9 +693,10 @@ struct Session::Impl {
         decltype(startSettings.characters) characters{};
         const auto count = readCharacters(r, characters);
         const auto cursor = r.u32();
+        const auto target = r.u32();
         const auto resume = r.u8();
         r.finish();
-        if (!validPlayerIdentity(run) || localSlot >= count ||
+        if (cursor > target || !validPlayerIdentity(run) || localSlot >= count ||
             (resume ? (resume != 1 || state != Phase::running || run != integrationRun ||
                        count != playerCount || characters != startSettings.characters ||
                        cursor != nextConsume + lockstep->buffered())
@@ -703,6 +705,7 @@ struct Session::Impl {
         playerCount = count;
         startSettings.characters = characters;
         integrationRun = run;
+        lockstep->replayTarget = target;
         lockstep->replaying = true;
         if (lockstep->resuming) {
             lockstep->resuming = false;
@@ -2286,6 +2289,13 @@ bool Session::replaying() const {
            (impl->state == Phase::running || impl->state == Phase::connecting ||
             impl->state == Phase::lobby || impl->state == Phase::loading);
 }
+std::pair<std::uint32_t, std::uint32_t> Session::replayProgress() const {
+    if (!replaying())
+        return {};
+    return {impl->nextConsume,
+            std::max(impl->lockstep->replayTarget,
+                     impl->nextConsume + static_cast<std::uint32_t>(impl->lockstep->buffered()))};
+}
 bool Session::catchUpDue() const {
     return lockstep() && !impl->hosting && impl->state == Phase::running && !impl->cinematicEpoch &&
            !impl->ending && !impl->lockstep->blocked && impl->lockstep->buffered() > 0;
@@ -2356,7 +2366,7 @@ bool Session::scheduleAction(std::string_view action) {
     return impl->hosting && lockstep() && impl->state == Phase::running && !impl->ending &&
            impl->lockstep->schedule(action);
 }
-std::optional<Frame> Session::take(bool stable) {
+std::optional<Frame> Session::take(bool stable, SupplyInputs supply) {
     if ((!impl->hosting && !lockstep()) || impl->state != Phase::running || impl->cinematicEpoch ||
         !impl->localReady || (!impl->nextInput && (impl->hosting || !lockstep())))
         return {};
@@ -2394,6 +2404,8 @@ std::optional<Frame> Session::take(bool stable) {
             frame->commands = impl->commands;
             impl->commands = {};
             impl->activeMask = frame->connected;
+            if (supply)
+                supply(*frame);
             const auto& packet =
                 sync.history.append(frame->tick, sync.encode(impl->integrationRun, *frame));
             for (unsigned i = 1; i < impl->playerCount; ++i)
@@ -2460,6 +2472,8 @@ std::optional<Frame> Session::take(bool stable) {
             impl->peers[i]->consumeEdges(frame.inputs[i], frame.inputRooms[i]);
         impl->latest[i].triggered = 0;
     }
+    if (supply)
+        supply(frame);
     impl->progress = Clock::now();
     return frame;
 }

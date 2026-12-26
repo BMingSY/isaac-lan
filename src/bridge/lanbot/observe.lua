@@ -62,7 +62,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 if not at or at.dimension ~= position.dimension then
                     partyReady = false
                 else
-                    remotePlayers[#remotePlayers + 1] = { player = player, index = at.index }
+                    remotePlayers[#remotePlayers + 1] =
+                        { player = player, index = at.index, owner = actor.owner }
                 end
             end
             local at = locations[tostring(actor.owner - 1)]
@@ -136,6 +137,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 and player:GetHearts() < player:GetEffectiveMaxHearts()
             p.redDeficit = math.max(0, player:GetEffectiveMaxHearts() - player:GetHearts())
             p.health = player:GetHearts() + player:GetSoulHearts()
+            p.damage = player.Damage
             p.range = math.max(60, math.min(600, player.TearRange))
             p.homing = player:HasCollectible(CollectibleType.COLLECTIBLE_SACRED_HEART)
                 or player:HasCollectible(CollectibleType.COLLECTIBLE_SPOON_BENDER)
@@ -158,8 +160,17 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                     .. ":"
                     .. (descriptor and descriptor.Data and descriptor.SafeGridIndex or index)
             end
+            local currentRoom, leader = roomKey(position.index)
             for _, entry in ipairs(remotePlayers) do
-                if roomKey(entry.index) == roomKey(position.index) then
+                local roomId = roomKey(entry.index)
+                if not leader or entry.owner < leader.owner then
+                    leader = { owner = entry.owner, room = roomId }
+                    if roomId == currentRoom then
+                        local pos = entry.player.Position
+                        leader.x, leader.y = pos.X, pos.Y
+                    end
+                end
+                if roomId == currentRoom then
                     roomPlayers[#roomPlayers + 1] = entry.player
                 else
                     partyReady = false
@@ -181,7 +192,8 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus)
                 age = age,
                 controlDelay = 1 / 30,
                 world = info.runId .. ":" .. info.worldEpoch,
-                room = roomKey(position.index),
+                room = currentRoom,
+                leader = leader,
                 clear = room:IsClear(),
                 boss = room:GetType() == RoomType.ROOM_BOSS,
                 actor = p,

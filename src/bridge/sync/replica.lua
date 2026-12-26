@@ -70,7 +70,10 @@ return function(fields)
             m.target, m.display, m.velocity, m.at, m.tick =
                 position, m.display or position, velocity, now, tick
             m.actor, m.controller = actor, actor and native.player_owner(e:ToPlayer()) or -1
-            m.prediction = actor and prediction and (m.prediction or prediction.new(position))
+            m.prediction = actor
+                and native.movement_prediction ~= false
+                and prediction
+                and (m.prediction or prediction.new(position))
             m.attachment = deps.attachments and deps.attachments.capture(e, v)
             m.held = v[Entity.held]
             m.track = motionPresentation.track(

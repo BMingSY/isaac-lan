@@ -16,13 +16,30 @@ return function(nav, hazards)
         { -0.7071, 0.7071, 9 },
         { 0.7071, 0.7071, 10 },
     }
-    function combat.target(obs, style, previous)
+    local crowdSize = 3
+    local aimTimeout, retryDelay = 240, 150
+    local escapeHold, healRange = 8, 150
+    function combat.target(obs, style, previous, ignored)
         local target, best
         for _, enemy in ipairs(obs.enemies) do
             if enemy.attackable then
                 local score = nav.distance(obs.actor, enemy) - (enemy.threat or 0) * 25
                 if style == "aggressive" then
                     score = score - (enemy.threat or 0) * 40
+                end
+                if ignored == enemy.id then
+                    score = score + 1000
+                end
+                if enemy.health and enemy.health <= (obs.actor.damage or 0) then
+                    score = score - 55
+                end
+                local dx, dy = enemy.x - obs.actor.x, enemy.y - obs.actor.y
+                local closing = dx * (enemy.vx or 0) + dy * (enemy.vy or 0) < 0
+                if
+                    closing
+                    and nav.distance(obs.actor, enemy) < obs.actor.radius + enemy.radius + 60
+                then
+                    score = score - 125
                 end
                 if enemy.id == previous then
                     score = score - 40
@@ -36,6 +53,72 @@ return function(nav, hazards)
             end
         end
         return target
+    end
+    -- Keep useful targets, but give another enemy a turn if a lane is
+    -- unreachable or repeated shots never reduce the target's health.
+    function combat.focus(obs, memory)
+        local focus = memory.focus
+        if focus and obs.frame >= (focus.retry or math.huge) then
+            focus.ignored, focus.retry = nil, nil
+        end
+        local function choose()
+            return combat.target(obs, memory.style, memory.targetId, focus and focus.ignored)
+        end
+        local target = choose()
+        if not target then
+            memory.focus = nil
+            return
+        end
+        focus = focus or {}
+        if
+            target.id == focus.id
+            and (not target.health or target.health >= (focus.health or math.huge))
+        then
+            local timeout = aimTimeout + (obs.actor.charge or 0)
+            if obs.frame - focus.since >= timeout then
+                focus.ignored, focus.retry = target.id, obs.frame + retryDelay
+                target = choose()
+                focus.since, memory.aimId, memory.kite = obs.frame, nil, nil
+                memory.engagement = { phase = "seek", lastShot = obs.frame - aimTimeout }
+            end
+        else
+            focus.since = obs.frame
+        end
+        focus.id, focus.health = target.id, target.health
+        memory.focus = focus
+        return target
+    end
+    -- Interrupt long routes briefly. Keeping the movement scorer in charge
+    -- of the escape preserves delayed inputs, pits, traps and shop guards.
+    function combat.interrupt(obs, memory, available)
+        local p, settings = obs.actor, combat.styles[memory.style]
+        local horizon = math.min(0.35, (obs.controlDelay or 1 / 30) + 0.14)
+        local coast = { x = p.x + p.vx * horizon, y = p.y + p.vy * horizon }
+        if hazards.risk(obs, p, coast, 0, horizon, settings) >= settings.risk then
+            memory.escapeUntil = obs.frame + escapeHold
+        end
+        if obs.frame < (memory.escapeUntil or 0) then
+            return { task = "evade" }
+        end
+        if p.health <= 2 and not obs.clear then
+            local best, distance
+            for _, item in ipairs(obs.pickups) do
+                if item.heal and not item.paid and not item.reserved and available(item.id) then
+                    local d = nav.distance(p, item)
+                    if
+                        d < (distance or healRange)
+                        and nav.line(obs.map, p, item, p.radius)
+                        and hazards.risk(obs, p, item, 0, d / p.speed + horizon, settings)
+                            < settings.risk * 0.05
+                    then
+                        best, distance = item, d
+                    end
+                end
+            end
+            if best then
+                return { task = "recover", x = best.x, y = best.y, id = best.id }
+            end
+        end
     end
     function combat.goal(obs, target, style, available, previous)
         local p, settings = obs.actor, combat.styles[style]
@@ -83,7 +166,7 @@ return function(nav, hazards)
                 count = count + 1
             end
         end
-        if count < 3 then
+        if count < crowdSize then
             memory.kite = nil
             return nil
         end
@@ -165,14 +248,38 @@ return function(nav, hazards)
         end
         return state.phase == "orbit"
     end
+    -- In a crowd an apparently safe dash can end with both turns blocked.
+    -- Score one more tile of turning space without shortening the collision
+    -- horizon. A straight wall still leaves five of the eight directions open.
+    local minimumTurns, cornerPenalty = 4, 0.16
+    local function escapeCost(obs, state, settings)
+        local radius, step = obs.actor.radius, obs.map.step
+        local time = state.time + step / obs.actor.speed
+        local open = 0
+        for i = 2, #directions do
+            local dir = directions[i]
+            local x, y = state.x + dir[1] * step, state.y + dir[2] * step
+            if nav.passable(obs.map, x, y, radius, nil, time, state) then
+                open = open + 1
+                if open >= minimumTurns then
+                    return 0
+                end
+            end
+        end
+        return (minimumTurns - open) * settings.risk * cornerPenalty
+    end
     function combat.move(obs, goal, style, previous, door, entering)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
         local gx, gy = goal and goal.x - p.x or 0, goal and goal.y - p.y or 0
-        local contact = false
+        local contacts = 0
         for _, danger in ipairs(obs.dangers) do
-            contact = contact or danger.contact == true
+            if danger.contact then
+                contacts = contacts + 1
+            end
         end
+        local contact = contacts > 0
+        local surrounded = contacts >= crowdSize and not obs.clear and not door
         local delay = math.max(0, (obs.controlDelay or 1 / 30) - 1 / 30)
         local startX, startY, startVx, startVy = p.x, p.y, p.vx, p.vy
         local holdX = ((previous & 2) ~= 0 and 1 or 0) - ((previous & 1) ~= 0 and 1 or 0)
@@ -367,6 +474,9 @@ return function(nav, hazards)
         end
         local function value(state)
             local score = state.score
+            if surrounded then
+                score = score + escapeCost(obs, state, settings)
+            end
             if goal then
                 score = score + nav.distance({ x = state.progressX, y = state.progressY }, goal) * 2
             end

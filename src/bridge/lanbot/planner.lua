@@ -1,5 +1,7 @@
 return function(nav, greed, items)
     local planner = {}
+    local followStart, followStop = 150, 80
+    local doorClearance, arrivalDistance = 70, 84
     local methods = {}
     methods.__index = methods
     function planner.new()
@@ -14,6 +16,7 @@ return function(nav, greed, items)
         self.waitingTrap = nil
         self.exitContact = nil
         self.breaking = nil
+        self.progress = nil
         self.flow:reset()
         self.needsArrival = true
     end
@@ -40,6 +43,7 @@ return function(nav, greed, items)
             self.waitingTrap = nil
             self.exitContact = nil
             self.breaking = nil
+            self.progress = nil
             node.visits = node.visits + 1
             self.room = obs.room
         end
@@ -51,7 +55,11 @@ return function(nav, greed, items)
                 )
                 local across =
                     math.abs((obs.actor.x - door.x) * door.dy - (obs.actor.y - door.y) * door.dx)
-                if inward < 70 and across < 28 and (not self.entry or door.to == previousRoom) then
+                if
+                    inward < doorClearance
+                    and across < 28
+                    and (not self.entry or door.to == previousRoom)
+                then
                     self.entry = door
                 end
             end
@@ -108,18 +116,43 @@ return function(nav, greed, items)
         local across = math.abs((obs.actor.x - door.x) * door.dy - (obs.actor.y - door.y) * door.dx)
         -- Combat may move the actor sideways out of the doorway. A stale
         -- arrival goal must not pull it back over a newly spawned floor exit.
-        if inward >= 70 or across >= 70 then
+        if inward >= doorClearance or across >= doorClearance then
             self.entry = nil
             return nil
         end
-        return {
-            x = door.x - door.dx * 84,
-            y = door.y - door.dy * 84,
-            id = "arrival:" .. door.slot,
-            door = door,
-            entering = true,
-            task = "leave_door",
-        }
+        local function destination(depth, side)
+            return {
+                x = door.x - door.dx * depth - door.dy * side,
+                y = door.y - door.dy * depth + door.dx * side,
+                id = "arrival:" .. door.slot .. ":" .. side,
+                door = door,
+                entering = true,
+                task = "leave_door",
+            }
+        end
+        local forward = destination(arrivalDistance, 0)
+        local p, map = obs.actor, obs.map
+        if
+            self:available(forward.id, obs.frame)
+            and nav.passable(map, forward.x, forward.y, p.radius, door)
+        then
+            return forward
+        end
+        -- Some rooms have a rock wall parallel to the entrance. Follow
+        -- the first open row sideways instead of aiming into that wall.
+        local best, distance
+        for side = -1, 1, 2 do
+            local goal = destination(map.step, side * arrivalDistance)
+            local travel = nav.distance(p, goal)
+            if
+                (not distance or travel < distance)
+                and self:available(goal.id, obs.frame)
+                and nav.line(map, p, goal, p.radius, door)
+            then
+                best, distance = goal, travel
+            end
+        end
+        return best or forward
     end
     function methods:nextExit()
         for _, node in pairs(self.nodes) do
@@ -141,7 +174,7 @@ return function(nav, greed, items)
         }
     end
     local wantsShop = greed.needsShop
-    function methods:routes(obs, style, exitOnly, treasureOnly)
+    function methods:routes(obs, style, exitOnly, treasureOnly, destinationRoom)
         local queue, seen = { { room = obs.room, distance = 0 } }, { [obs.room] = true }
         local best, bestScore, resourceBlocked, pending
         local cursor = 1
@@ -160,6 +193,7 @@ return function(nav, greed, items)
                 and node.shop
                 and entry.first
                 and not exitOnly
+                and not destinationRoom
                 and not treasureOnly
                 and wantsShop(obs)
             then
@@ -183,7 +217,12 @@ return function(nav, greed, items)
             if node then
                 for slot = 0, 7 do
                     local edge = node.edges[slot]
-                    if edge and not edge.skip and (edge.open or edge.locked) then
+                    if
+                        edge
+                        and not edge.skip
+                        and (edge.open or edge.locked)
+                        and not (destinationRoom and edge.locked)
+                    then
                         local first = entry.first or edge
                         local id = "door:" .. first.slot .. ":" .. first.to
                         if edge.locked and obs.actor.keys < 1 then
@@ -197,9 +236,13 @@ return function(nav, greed, items)
                             )
                         then
                             local nextNode = self.nodes[edge.to]
+                            if destinationRoom and edge.to == destinationRoom then
+                                return goalForDoor(first)
+                            end
                             if not nextNode then
                                 if
-                                    (not exitOnly or obs.greed and edge.greedExit)
+                                    not destinationRoom
+                                    and (not exitOnly or obs.greed and edge.greedExit)
                                     and (not treasureOnly or edge.treasure)
                                 then
                                     local score = 100 - entry.distance * 20 - slot * 0.01
@@ -360,8 +403,37 @@ return function(nav, greed, items)
         end
         return best, waiting
     end
+    function methods:follow(obs)
+        if not obs.clear then
+            return nil, "room_not_clear"
+        end
+        local retreat, waiting = retreatFromClosedExit(obs)
+        if waiting then
+            return retreat, not retreat and "exit_closed" or nil
+        end
+        local leader = obs.leader
+        if not leader then
+            return nil, "wait_for_party"
+        end
+        if leader.room ~= obs.room then
+            local route = self:routes(obs, nil, false, false, leader.room)
+            return route, not route and "wait_for_route" or nil
+        end
+        local id = "follow:" .. leader.owner
+        local approaching = self.goal and self.goal.id == id
+        if nav.distance(obs.actor, leader) <= (approaching and followStop or followStart) then
+            return nil, "with_party"
+        end
+        if not self:available(id, obs.frame) then
+            return nil, "route_blocked"
+        end
+        return { id = id, task = "follow", x = leader.x, y = leader.y }
+    end
     function methods:choose(obs, mode, style)
         self.mode = mode
+        if mode == "follow" then
+            return self:follow(obs)
+        end
         self.flow:update(obs, mode)
         if mode ~= "hold" then
             local button, distance
@@ -569,7 +641,10 @@ return function(nav, greed, items)
             self.goal, self.path, self.lastPosition, self.stuckAt = goal, nil, nil, nil
             self.waitingTrap = nil
         end
+        -- Movement alone is not progress: oscillating across the same two
+        -- tiles must eventually release an unreachable pickup or door.
         if self.waitingTrap then
+            self.progress = nil
             self.stuckAt = obs.frame
         end
         if self.lastPosition and nav.distance(p, self.lastPosition) >= 5 then
@@ -580,6 +655,17 @@ return function(nav, greed, items)
             self:block(goal.id, obs.frame + 300)
             self.goal, self.path, self.lastPosition = nil, nil, nil
             return nil, "route_blocked"
+        end
+        if obs.clear and not self.waitingTrap and goal.task and goal.task ~= "follow" then
+            local distance = nav.distance(p, goal)
+            local progress = self.progress
+            if not progress or progress.goal ~= self.goal or distance < progress.best - 6 then
+                self.progress = { goal = self.goal, best = distance, frame = obs.frame }
+            elseif distance > 16 and obs.frame - progress.frame > 180 then
+                self:block(goal.id, obs.frame + 300)
+                self.goal, self.path, self.progress = nil, nil, nil
+                return nil, "route_blocked"
+            end
         end
         if door and not goal.entering and nav.distance(p, door) < 45 then
             return goal
@@ -599,7 +685,7 @@ return function(nav, greed, items)
             or obs.frame - (self.pathAt or 0) >= 30
             or not nav.line(obs.map, p, self.path[1], p.radius, door)
         then
-            self.goal, self.pathAt = goal, obs.frame
+            self.pathAt = obs.frame
             self.path = nav.path(obs.map, p, destination, p.radius, 640, door)
         end
         if not self.path then

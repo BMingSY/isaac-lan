@@ -102,3 +102,68 @@ def analyze_delivery(host_log, client_log, *, minimum_samples=100):
         "update_gap_ms": distribution(gaps),
         "view_age_ms": time_weighted_age(list(zip(ages, gaps))),
     }
+
+
+def windows_clock():
+    """Pair the Windows tick counter with the relay's monotonic clock."""
+    import subprocess
+    import time
+
+    # Windows PowerShell exposes the low 32 bits of GetTickCount64. Take the
+    # shortest of several round trips, excluding process startup and JIT work.
+    command = '[Console]::WriteLine("ready"); while ([Console]::ReadLine() -eq "sample") { [Console]::WriteLine([Environment]::TickCount) }'
+    with subprocess.Popen(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        if process.stdout.readline().strip() != "ready":
+            raise RuntimeError("Cannot synchronize measurement clocks")
+        samples = []
+        for _ in range(8):
+            start = time.monotonic()
+            process.stdin.write("sample\n")
+            process.stdin.flush()
+            tick = int(process.stdout.readline()) % (1 << 32)
+            end = time.monotonic()
+            samples.append((end - start, (start + end) / 2, tick))
+        process.stdin.close()
+    return min(samples)
+
+
+def mixed_delivery(host_log, guest_log, resume_times, anchor):
+    """Wait for the first *new* verified tick, ignoring any queued old views."""
+
+    def readings(text):
+        values = [
+            (int(tick), int(ms))
+            for tick, ms in re.findall(r"BW_STATE tick=(\d+) ms=(\d+)", text)
+            if int(tick) >= 60
+        ]
+        if len(values) < 2 or any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(values, values[1:])):
+            raise ValueError("Incomplete or unordered bandwidth views")
+        return values
+
+    host, guest = readings(host_log), readings(guest_log)
+    rtt, relay, tick = anchor
+    wrap = 1 << 32
+    tick += round((host[0][1] - tick) / wrap) * wrap
+    # GetTickCount is quantized to the Windows timer resolution. Round the
+    # boundary upwards before matching so a previous tick cannot claim recovery.
+    errors = 16 + math.ceil(rtt * 500)
+    samples = []
+    for stamp in resume_times:
+        resumed = tick + (stamp - relay) * 1000
+        if resumed < max(host[0][1], guest[0][1]) or resumed + 500 > min(host[-1][1], guest[-1][1]):
+            continue
+        first = next((n for n, ms in host if ms >= resumed + errors), None)
+        applied = next((ms for n, ms in guest if first is not None and n >= first), None)
+        if applied is None:
+            raise ValueError("No fresh view after the relay resumed")
+        samples.append(applied - resumed)
+    return {
+        "clock_uncertainty_ms": errors,
+        "first_fresh_view_ms": distribution(samples),
+        "update_gap_ms": distribution(b[1] - a[1] for a, b in zip(guest, guest[1:])),
+    }

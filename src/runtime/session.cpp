@@ -5,6 +5,7 @@
 #include "runtime/session_store.h"
 #include "runtime/local_player_id.h"
 #include "runtime/input_schedule.h"
+#include "core/automation_input.h"
 #include "net/lockstep.h"
 #include "compat/challenges/external.h"
 #include "compat/challenges/aim_rotation.h"
@@ -530,7 +531,7 @@ void publishState() {
         }
         lan::WorldState packet;
         packet.tick = currentTick;
-        packet.connected = simulatedMask;
+        packet.connected = simulatedMask & session->connectedMask();
         packet.paused = backend::pause() != 0;
         packet.pauseOwner = input::menuOwner();
         packet.inputSequence = consumedInputSequences[slot];
@@ -741,6 +742,45 @@ std::uint32_t stepSeed(std::uint32_t tick, RandomPhase phase) {
     return view.simulationSeed + tick * static_cast<std::uint32_t>(RandomPhase::count) +
            static_cast<std::uint32_t>(phase);
 }
+std::array<input::AutomationInput, lan::maxPlayers> standIns;
+unsigned lastAssisted = 0;
+void supplyInputs(lan::Frame& frame) {
+    const auto absent = ((1u << frame.players) - 1) & ~frame.connected;
+    if (!absent && !lastAssisted)
+        return;
+    const int top = lua.getTop(state);
+    if (lua.getGlobal(state, "_IsaacLanTakeover") == 6) {
+        lua.pushInteger(state, frame.tick);
+        lua.pushInteger(state, frame.connected);
+        lua.pushInteger(state, frame.players);
+        if (!lua.pcall(state, 3, 1, 0, 0, nullptr)) {
+            size_t length = 0;
+            const auto buttons = lua.toString(state, -1, &length);
+            if (absent && buttons && length + 1 == frame.players) {
+                frame.assisted = absent;
+                const auto at = rooms::captureLocations();
+                for (unsigned slot = 1; slot < frame.players; ++slot) {
+                    if (!(absent & (1u << slot)))
+                        continue;
+                    auto& input = standIns[slot];
+                    if (!(lastAssisted & (1u << slot)))
+                        input.clear();
+                    input.set(true, static_cast<std::uint8_t>(buttons[slot - 1]), frame.tick);
+                    frame.inputs[slot] = input.compose({}, frame.tick, true);
+                    if (slot < at.size())
+                        frame.inputRooms[slot] = lan::InputRoom{
+                            view.floorEpoch, static_cast<std::int16_t>(at[slot].index),
+                            static_cast<std::uint8_t>(at[slot].dimension)};
+                }
+            }
+        } else if (logger)
+            logger("lanbot_error=takeover");
+    }
+    lua.setTop(state, top);
+    if (lastAssisted != frame.assisted && logger)
+        logger("lanbot_assisted=" + std::to_string(frame.assisted));
+    lastAssisted = frame.assisted;
+}
 void updateOne(const backend::Call& original) {
     pollRestart();
     if (restartState.exiting) {
@@ -862,7 +902,8 @@ void updateOne(const backend::Call& original) {
         updateReplica(original);
         return;
     }
-    auto frame = session->take(!lockstep() || !session->isHost() || rooms::stateReady());
+    auto frame =
+        session->take(!lockstep() || !session->isHost() || rooms::stateReady(), supplyInputs);
     if (!frame)
         return;
     if (lockstep())
@@ -879,8 +920,9 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
             session->recordSyncLatency(*elapsed);
     }
     consumedInputSequences = session->inputSequences();
-    const auto arrivals = frame.connected & ~rooms::connected();
-    rooms::setConnected(frame.connected);
+    const auto simulated = frame.connected | frame.assisted;
+    const auto arrivals = simulated & ~rooms::connected();
+    rooms::setConnected(simulated, frame.assisted);
     rooms::protectArrivals(arrivals);
     if (lockstep())
         currentTick = frame.tick;
@@ -930,6 +972,7 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
         resumePause = true;
     if (remoteShooting())
         compat::challenges::rotateShooting(frame.inputs, frame.players, frame.connected);
+    frame.connected = simulated;
     input::apply(frame);
     const int top = lua.getTop(state);
     lan::Writer packed(lan::Message::input);
@@ -981,9 +1024,13 @@ void update(const backend::Call& original) {
         // Reuse the native full and half steps. Never advance across a movie,
         // exit, readiness gate or a missing confirmed frame. Leave the final
         // half step to the renderer so positions are interpolated only once.
+        const auto deadline = std::chrono::steady_clock::now() + lan::Lockstep::replayBudget;
         for (unsigned step = 1;
-             step < lan::Lockstep::maxStepsPerUpdate && view.gated && view.pendingHalf &&
-             !view.playingEnding && !restartState.exiting && session && session->catchUpDue();
+             (step < lan::Lockstep::maxStepsPerUpdate ||
+              (step < lan::Lockstep::maxReplaySteps && session && session->replaying() &&
+               std::chrono::steady_clock::now() < deadline)) &&
+             view.gated && view.pendingHalf && !view.playingEnding && !restartState.exiting &&
+             session && session->catchUpDue();
              ++step) {
             runHalf();
             restorePositions();
@@ -1002,9 +1049,9 @@ void newSession(const char* fingerprint, const std::string& registrations) {
     lobbyRoomOptions = 0;
     auto manifest = frontend::modManifest();
     manifest.registrations = registrations;
-    session = std::make_unique<lan::Session>(
-        ISAAC_LAN_VERSION, logger, diagnostics::enabled() ? diagnostics::sample : nullptr,
-        logging::enabled(logging::Level::debug), std::move(manifest));
+    session = std::make_unique<lan::Session>(ISAAC_LAN_VERSION, logger, diagnostics::sample,
+                                             logging::enabled(logging::Level::debug),
+                                             std::move(manifest));
     sessionFingerprint = lan::runtimeFingerprint(fingerprint, luaVersion);
 }
 bool reconnectGuest();
@@ -1014,6 +1061,9 @@ bool disconnectedSteamGuestAtMenu() {
 }
 bool lostSteamGuestAtMenu() {
     return disconnectedSteamGuestAtMenu() && !steamRooms.active() && !steamRooms.canRejoin();
+}
+SyncMode requestedMode(std::string_view value) {
+    return value == "state" ? SyncMode::state : value == "lockstep" ? SyncMode::lockstep : hostMode;
 }
 int steamAction(lua_State* L) {
     const std::string_view action = lua.checkString(L, 1, nullptr);
@@ -1053,7 +1103,7 @@ int steamAction(lua_State* L) {
                 ok = steamRooms.rejoin();
                 guestRecovery = ok;
             } else if (action == "create")
-                ok = steamRooms.create(hostMode);
+                ok = steamRooms.create(requestedMode(lua.checkString(L, 2, nullptr)));
             else if (action == "join")
                 ok = steamRooms.join(lan::steam::parseId(lua.checkString(L, 2, nullptr)));
             else if (action == "accept") {
@@ -1077,6 +1127,8 @@ int steamList(lua_State* L) {
         lua.createTable(L, 0, 5);
         lua.pushString(L, std::to_string(entry.id).c_str());
         lua.setField(L, -2, "id");
+        lua.pushBoolean(L, entry.challenge);
+        lua.setField(L, -2, "challenge");
         lua.pushBoolean(L, entry.lockstep);
         lua.setField(L, -2, "lockstep");
         lua.pushString(L, entry.name.c_str());
@@ -1101,11 +1153,12 @@ int host(lua_State* L) {
         lua.pushBoolean(L, false);
         return 1;
     }
+    const auto mode = lua.getTop(L) >= 5 ? requestedMode(lua.checkString(L, 5, nullptr)) : hostMode;
     newSession(fingerprint, lua.checkString(L, 4, nullptr));
     try {
         const auto id = localPlayerId(archivePath().parent_path() / L"player-id.txt");
         lua.pushBoolean(L, session->host(static_cast<std::uint16_t>(port), sessionFingerprint, mods,
-                                         personalAccess(), {}, id, hostMode));
+                                         personalAccess(), {}, id, mode));
     } catch (const std::exception& error) {
         fail(error.what());
         lua.pushBoolean(L, false);
@@ -1148,7 +1201,8 @@ int poll(lua_State* L) {
     const bool hadSteam = steamRooms.active();
     steamRooms.poll({ISAAC_LAN_VERSION, lan::runtimeFingerprint(fingerprint, luaVersion)},
                     !session || session->phase() == lan::Phase::lobby,
-                    session ? session->accountSeats() : std::span<const std::string>{}, logger);
+                    session ? session->accountSeats() : std::span<const std::string>{}, logger,
+                    session && session->rules().id != 0);
     if (backend::clearFileSelectSteamInvite(steamRooms.invited()) && logger)
         logger("steam_lobby=file_select_invite_routed");
     bool steamCreated = false;
@@ -1158,10 +1212,11 @@ int poll(lua_State* L) {
         steamCreated = steamRooms.hosting();
         if (steamRooms.joiningRun())
             guestRecovery = true;
-        const bool attached = steamCreated ? session->host(0, sessionFingerprint, steamMods,
-                                                           personalAccess(), route, {}, hostMode)
-                                           : session->join({}, 0, sessionFingerprint, {}, steamMods,
-                                                           personalAccess(), route);
+        const bool attached =
+            steamCreated
+                ? session->host(0, sessionFingerprint, steamMods, personalAccess(), route, {},
+                                steamRooms.creationMode())
+                : session->join({}, 0, sessionFingerprint, {}, steamMods, personalAccess(), route);
         if (!attached) {
             steamCreated = false;
             const char* message = "无法启动 Steam 联机";
@@ -1270,6 +1325,13 @@ int poll(lua_State* L) {
     lua.setField(L, -2, "recovering");
     lua.pushBoolean(L, session && session->replaying());
     lua.setField(L, -2, "replaying");
+    if (session && session->replaying()) {
+        const auto [done, target] = session->replayProgress();
+        integer("replayTick", done);
+        integer("replayTarget", target);
+        lua.pushBoolean(L, rooms::changingFloor());
+        lua.setField(L, -2, "replayChangingFloor");
+    }
     const auto mods = session ? session->modStatus() : lan::ModStatus{};
     integer("modDifferentSlots", mods.different);
     integer("modUncheckedSlots", mods.unchecked);
@@ -1926,6 +1988,8 @@ int gate(lua_State* L) {
     localInput = {};
     lastInputRoom.reset();
     consumedInputSequences = {};
+    lastAssisted = 0;
+    standIns = {};
     inputLatency = {};
     captureCost = {};
     applyCost = {};
@@ -2170,6 +2234,15 @@ int savedInfo(lua_State* L) {
     if (const auto* error = saved ? resumeModeError(*saved) : nullptr) {
         lua.pushString(L, error);
         return 3;
+    }
+    if (!session && saved && !saved->settings.rules.transient &&
+        save::supportsFormat(saved->game)) {
+        lua.pushBoolean(L, false);
+        lua.pushString(L, saved->mode == SyncMode::lockstep ? "lockstep" : "state");
+        lua.pushString(L, !saved->roster                                               ? ""
+                          : saved->roster->source == lan::IdentitySource::steamAccount ? "steam"
+                                                                                       : "lan");
+        return 5;
     }
     return 2;
 }
@@ -2705,21 +2778,23 @@ std::uint64_t lockstepDigest() {
         return 0;
     const int top = lua.getTop(state);
     if (lua.getGlobal(state, "_IsaacLanLockstepDigest") != 6 ||
-        lua.pcall(state, 0, 1, 0, 0, nullptr)) {
+        lua.pcall(state, 0, 2, 0, 0, nullptr)) {
         const auto reason = lua.toString(state, -1, nullptr);
         std::string error = reason ? reason : "Missing lockstep digest";
         lua.setTop(state, top);
         throw std::runtime_error(error);
     }
     std::size_t size = 0;
-    const auto data = lua.toString(state, -1, &size);
+    const auto details = lua.toString(state, -1, nullptr);
+    const std::string detail = details ? details : "";
+    const auto data = lua.toString(state, -2, &size);
     const auto hash = lan::snapshotHash({reinterpret_cast<const std::uint8_t*>(data), size});
     lua.setTop(state, top);
     if (!size)
         throw std::runtime_error("Empty lockstep digest");
     if (logger)
         logger("lockstep_check tick=" + std::to_string(currentTick) +
-               " digest=" + std::to_string(hash));
+               " digest=" + std::to_string(hash) + " " + detail);
     return hash;
 }
 } // namespace

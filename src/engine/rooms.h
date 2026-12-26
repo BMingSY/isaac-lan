@@ -28,7 +28,7 @@ bool prepareRewind(unsigned slot);
 void resumeAfterTransition(std::vector<SavedLocation> locations);
 std::vector<SavedLocation> captureLocations();
 bool restoreLocations(const std::vector<SavedLocation>&);
-void setConnected(unsigned mask);
+void setConnected(unsigned mask, unsigned assisted = 0);
 unsigned connected();
 struct SoundRoom {
     int dimension = 0, index = 0;
@@ -43,6 +43,7 @@ void protectArrivals(unsigned mask);
 bool receiveRoomRequest(unsigned slot, const lan::RoomRequest&);
 bool checkpointReady();
 bool stateReady();
+bool changingFloor();
 int currentRoomIndex();
 bool viewReady();
 bool virtualized();

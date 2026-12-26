@@ -21,7 +21,7 @@ chat::Editor& activeEditor() {
     return field ? fieldEditor : editor;
 }
 void insertText(std::string value) {
-    if (field) {
+    if (field && *field != TextField::setting) {
         std::string filtered;
         for (unsigned char c : value) {
             const bool digit = c >= '0' && c <= '9';
@@ -463,9 +463,10 @@ void beginField(TextField kind, std::string_view value) {
     field = kind;
     fieldResult = 0;
     fieldEditor.reset();
-    fieldEditor.characterLimit = kind == TextField::address ? lan::maxHostAddressLength
-                                 : kind == TextField::port  ? 5
-                                                            : 8;
+    fieldEditor.characterLimit = kind == TextField::setting   ? 1024
+                                 : kind == TextField::address ? lan::maxHostAddressLength
+                                 : kind == TextField::port    ? 5
+                                                              : 8;
     insertText(std::string(value));
 }
 void endField() {

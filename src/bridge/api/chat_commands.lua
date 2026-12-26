@@ -20,6 +20,8 @@ return function(maxBytes)
         { names = { "d100b" }, detail = "奖励骰" },
         { names = { "d100p" }, detail = "惩罚骰" },
         rebirth,
+        { names = { "settings" }, detail = "联机设置" },
+        { names = { "watch" }, detail = "幽灵观战", usage = "<1p-8p/off>" },
     }
     local registry = { entries = commands, byName = {}, revision = 0 }
     for _, entry in ipairs(commands) do

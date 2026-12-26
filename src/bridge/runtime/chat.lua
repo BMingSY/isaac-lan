@@ -190,6 +190,9 @@ return function(deps, wire)
             end
             return { kind = "dice", dice = parsed, audience = audience }
         end
+        if lower == "settings" and deps.settings then
+            return { kind = "settings" }
+        end
         if lower == "lanbot" then
             return { kind = "bot", text = args }
         end
@@ -201,6 +204,19 @@ return function(deps, wire)
         end
         if lower == "rebirth" then
             return parseRebirth(args)
+        end
+        if lower == "watch" then
+            local number = party.number(args:lower():match("^(%d+)p$"))
+            if not number and args:lower() ~= "off" then
+                return nil, "用法：/watch 2p 或 /watch off"
+            end
+            return {
+                kind = "teleport",
+                target = {
+                    kind = "watch",
+                    slot = number and tonumber(number) - 1 or -1,
+                },
+            }
         end
         if lower == "tp" then
             local target, reason = deps.teleport.parse(args)
@@ -368,6 +384,8 @@ return function(deps, wire)
                 "/c /console 命令：原版控制台",
                 "/tp help：传送命令",
                 "/rebirth [1p-8p]：让自己或队友重生",
+                "/settings：联机设置",
+                "/watch 2p 或 off：幽灵跟随",
                 "/lanbot help：托管命令",
                 "/opacity help：玩家不透明度",
                 "/feedback /fb 描述：上传日志并反馈问题",
@@ -401,6 +419,9 @@ return function(deps, wire)
             return true
         elseif parsed.kind == "echo" then
             chat.output(parsed.text, { audience = "self" })
+            return true
+        elseif parsed.kind == "settings" then
+            deps.settings()
             return true
         elseif parsed.kind == "bot" then
             chat.output(deps.bot(parsed.text), { audience = "self" })

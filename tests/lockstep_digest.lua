@@ -1,5 +1,11 @@
 local root = assert(arg[1])
-local digest = dofile(root .. "/src/bridge/sync/lockstep.lua")
+local readDigest = dofile(root .. "/src/bridge/sync/lockstep.lua")
+local owned = {}
+local function digest(game, player, entities, native)
+    return readDigest(game, player, entities, native, function()
+        return owned
+    end)
+end
 EntityType = { ENTITY_PLAYER = 1, ENTITY_EFFECT = 1000 }
 local function zero()
     return 0
@@ -40,6 +46,8 @@ local player = actor(EntityType.ENTITY_PLAYER, 0)
 player.GetPlayerType, player.GetHearts, player.GetSoulHearts = zero, zero, zero
 player.GetNumCoins, player.GetNumKeys, player.GetNumBombs = zero, zero, zero
 player.GetCollectibleCount, player.GetActiveItem = zero, zero
+player.GetActiveCharge, player.GetBatteryCharge, player.GetTrinket, player.GetCard, player.GetPill =
+    zero, zero, zero, zero, zero
 local enemy, tear, effect = actor(10, 42), actor(2, 0xffffffff), actor(EntityType.ENTITY_EFFECT, 3)
 local sameRoom = {
     max_players = 2,
@@ -60,6 +68,25 @@ local function probe(...)
     end, sameRoom)
 end
 local baseline = probe(player, tear, enemy)
+owned = { { id = 2, count = 1 } }
+local passive = probe(enemy, tear)
+owned[1].id = 3
+assert(probe(enemy, tear) ~= passive)
+owned = {}
+for _, name in ipairs({
+    "GetActiveItem",
+    "GetActiveCharge",
+    "GetBatteryCharge",
+    "GetTrinket",
+    "GetCard",
+    "GetPill",
+}) do
+    player[name] = function(_, slot)
+        return slot == 1 and 2 or 0
+    end
+    assert(probe(enemy, tear) ~= baseline, name)
+    player[name] = zero
+end
 assert(probe(enemy, effect, tear) == baseline)
 assert(probe(enemy, tear, tear) ~= baseline)
 -- Room lists can retain a removed actor until the local intro finishes.

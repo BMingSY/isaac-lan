@@ -3,7 +3,7 @@
 return function(deps)
     local Message = { vote = 1, state = 2 }
     local wire = ">Bc32I4BB"
-    local wireSize, maxMembers = string.packsize(wire), 0xf
+    local wireSize, maxMembers = string.packsize(wire), (1 << deps.capacity) - 1
     local run, generation, members, votes, deadline = "", 1, 0, 0, nil
     local lastState, pendingRequest, committed = {}, false, false
     local duration = 20000

@@ -9,10 +9,22 @@ struct GhostRoomActor {
     bool ghost, connected;
     float x, y;
 };
-inline std::optional<GhostRoomActor> ghostFollowTarget(const GhostRoomActor& actor,
-                                                       std::span<const GhostRoomActor> actors) {
+inline bool canWatch(const GhostRoomActor& actor, const GhostRoomActor& target) {
+    return actor.ghost && actor.connected && target.connected && !target.ghost &&
+           actor.slot != target.slot;
+}
+inline std::optional<GhostRoomActor>
+ghostFollowTarget(const GhostRoomActor& actor, std::span<const GhostRoomActor> actors,
+                  std::optional<unsigned> preferred = std::nullopt) {
     if (!actor.ghost || !actor.connected)
         return std::nullopt;
+    if (preferred)
+        for (const auto& candidate : actors)
+            if (candidate.slot == *preferred && canWatch(actor, candidate)) {
+                if (candidate.dimension == actor.dimension && candidate.room == actor.room)
+                    return std::nullopt;
+                return candidate;
+            }
     std::optional<GhostRoomActor> survivor;
     for (const auto& candidate : actors) {
         if (candidate.ghost || !candidate.connected)

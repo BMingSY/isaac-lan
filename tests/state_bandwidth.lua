@@ -51,6 +51,9 @@ local function sample(s)
     local now = native.api_info().nowMs
     t0 = t0 or now
     if lastTick ~= t then
+        if scenario.mixed then
+            report(("BW_STATE tick=%d ms=%d"):format(t, now))
+        end
         if lastTime then
             maxGap = math.max(maxGap, now - lastTime)
         end

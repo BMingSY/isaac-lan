@@ -9,7 +9,7 @@ import time
 
 from game_logs import log_path
 from lab_profile import ProtectedLabs, idle, validate_labs
-from testing import bandwidth
+from testing import bandwidth, delivery
 from testing.engine import ROOT, configure_interrupts, engine_command, monitor_engine
 from testing.lockstep import check_lockstep
 from testing.lua import literal
@@ -24,6 +24,11 @@ def main():
     parser.add_argument("--extra-client", type=Path, action="append", default=[])
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--latency-ms", type=int, default=40, help="Added one-way delay")
+    parser.add_argument(
+        "--mixed",
+        action="store_true",
+        help="First guest on the weak UDP profile, extra guests on loopback",
+    )
     parser.add_argument("--lockstep", action="store_true")
     parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
     parser.add_argument(
@@ -45,6 +50,17 @@ def main():
         )
     except ValueError as e:
         parser.error(str(e))
+    if args.mixed and (
+        args.lockstep
+        or not args.extra_client
+        or any(s["host_kbps"] or s["guests_kbps"] for s in stages)
+    ):
+        parser.error("--mixed uses state mode, extra guests and the fixed weak network limits")
+    weak = (
+        json.loads((ROOT / "tests/fixtures/udp_weak_network.json").read_text())
+        if args.mixed
+        else {}
+    )
     output = args.output.resolve()
     labs = validate_labs([args.host, args.client, *args.extra_client], output, count=None)
     roles = ["host", "client", *(f"client{i}" for i in range(2, len(labs)))]
@@ -59,6 +75,7 @@ def main():
         options = {
             "stages": stages,
             "lockstep": args.lockstep,
+            "mixed": args.mixed,
             "projectileCount": bandwidth.PROJECTILES,
         }
         script.write_text(
@@ -70,7 +87,7 @@ def main():
         )
         control = output / "relay.json"
         initial = stages[0] if args.limit_from_start else {}
-        control.write_text(json.dumps(bandwidth.profile(initial)))
+        control.write_text(json.dumps(weak or bandwidth.profile(initial)))
         engine = output / "engine"
         command = engine_command(
             labs,
@@ -93,6 +110,10 @@ def main():
             "--scenario-timeout",
             str(90 + stages[-1]["finish"] // 10),
         )
+        if args.mixed:
+            command.append("--direct-extra-clients")
+            anchor = delivery.windows_clock()
+            report["clock_anchor"] = anchor
         if args.lockstep:
             command.append("--lockstep")
         for lab in labs[2:]:
@@ -117,6 +138,8 @@ def main():
                 raise RuntimeError("Skipped bandwidth phase")
             # The final marker releases both caps before the normal save/exit transaction.
             profile = bandwidth.profile(stages[index] if index < len(stages) else {})
+            if args.mixed and index < len(stages):
+                profile = weak
             pending = control.with_suffix(".tmp")
             pending.write_text(json.dumps(profile))
             pending.replace(control)
@@ -127,13 +150,27 @@ def main():
             raise RuntimeError("Incomplete bandwidth run. See engine.log")
         result = json.loads((engine / "result.json").read_text())
         report["relay"] = result["relay_profile"]
-        bandwidth.verify_limits(json.loads((engine / "relay-samples.json").read_text()), stages)
+        samples = json.loads((engine / "relay-samples.json").read_text())
+        if args.mixed:
+            if (
+                not any(weak.items() <= sample.items() for sample in samples)
+                or max((s["connections"] for s in samples), default=0) != 1
+            ):
+                raise ValueError("Missing evidence of a single impaired guest")
+            report["delivery"] = {}
+            sources = (engine / "host/log.txt").read_text(errors="replace")
+        else:
+            bandwidth.verify_limits(samples, stages)
         traffic = bandwidth.traffic(engine / "relay/datagrams.bin", boundaries)
         for step, offered in zip(stages, traffic):
             step.update(offered)
             step["peers"] = {}
         for role in roles:
             log = (engine / role / "log.txt").read_text(errors="replace")
+            if args.mixed and role != "host":
+                report["delivery"][role] = delivery.mixed_delivery(
+                    sources, log, report["relay"]["resume_times"], anchor
+                )
             for step, values in zip(stages, bandwidth.observations(log, stages)):
                 step["peers"][role] = values
         report["passed"] = True

@@ -24,7 +24,7 @@ return function(roomDefinitions, maxBytes, registry, party)
         { names = { "off" }, detail = "关闭托管" },
         { names = { "status" }, detail = "查看状态" },
         { names = { "next" }, detail = "前往下一层" },
-        { names = { "mode" }, detail = "行动模式", usage = "<run|explore|hold>" },
+        { names = { "mode" }, detail = "行动模式", usage = "<run|explore|hold|follow>" },
         { names = { "style" }, detail = "战斗风格", usage = "<aggressive|balanced|cautious>" },
         { names = { "help" }, detail = "托管帮助" },
     }
@@ -32,6 +32,7 @@ return function(roomDefinitions, maxBytes, registry, party)
         { names = { "run" }, detail = "推进路线" },
         { names = { "explore" }, detail = "探索当前层" },
         { names = { "hold" }, detail = "留在当前房间" },
+        { names = { "follow" }, detail = "跟随队友" },
     }
     local styles = {
         { names = { "aggressive" }, detail = "激进" },
@@ -141,7 +142,7 @@ return function(roomDefinitions, maxBytes, registry, party)
                     usage = nil
                 end
             end
-        elseif command == rebirth and argument == 1 then
+        elseif (command == rebirth or command.names[1] == "watch") and argument == 1 then
             definitions = players
         elseif command.names[1] == "tp" then
             if argument == 1 then
@@ -153,7 +154,7 @@ return function(roomDefinitions, maxBytes, registry, party)
             if argument == 1 then
                 definitions = botCommands
             elseif words[1] == "mode" then
-                usage = "/" .. name .. " mode <run|explore|hold>"
+                usage = "/" .. name .. " mode <run|explore|hold|follow>"
                 definitions = argument == 2 and modes or nil
             elseif words[1] == "style" then
                 usage = "/" .. name .. " style <aggressive|balanced|cautious>"

@@ -9,7 +9,7 @@
 namespace isaac::diagnostics {
 namespace {
 using Clock = std::chrono::steady_clock;
-bool active = false;
+bool active = false, running = false;
 unsigned interval = 1000;
 Clock::time_point previous{}, lastRender{};
 Clock::time_point runStart{};
@@ -93,8 +93,18 @@ void flush() {
 }
 } // namespace
 void configure(const configuration::Settings& settings) {
-    active = settings.performance;
     interval = settings.sampleIntervalMs;
+    if (active == settings.performance)
+        return;
+    if (running && active) {
+        flush();
+        file.close();
+        costs.clear();
+        counters.clear();
+    }
+    active = settings.performance;
+    if (active && running)
+        beginRun();
 }
 bool enabled() {
     return active;
@@ -125,6 +135,7 @@ void render() {
         flush();
 }
 void beginRun() {
+    running = true;
     if (!active)
         return;
     file.close();
@@ -138,6 +149,7 @@ void beginRun() {
     lastRender = {};
 }
 void endRun() {
+    running = false;
     flush();
     file.close();
     costs.clear();

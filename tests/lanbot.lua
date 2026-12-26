@@ -95,6 +95,57 @@ local function fixture()
         end,
         logs
 end
+test("blocked aim switches target but keeps a productive lane", function()
+    local obs, memory = snapshot(), { style = "balanced" }
+    local a = { id = "first", x = 270, y = 160, radius = 10, attackable = true, health = 12 }
+    local b = { id = "second", x = 340, y = 160, radius = 10, attackable = true, health = 12 }
+    obs.enemies = { a, b }
+    assert(combat.focus(obs, memory) == a)
+    obs.frame, a.health = 200, 10
+    assert(combat.focus(obs, memory) == a)
+    obs.frame = 270
+    assert(combat.focus(obs, memory) == a)
+    obs.frame = 445
+    assert(combat.focus(obs, memory) == b)
+    obs.enemies = { a }
+    assert(combat.focus(obs, memory) == a)
+end)
+test("healing yields to imminent danger and never buys a heart", function()
+    local bot, source, obs = fixture()
+    obs.clear, obs.actor.health = false, 1
+    obs.pickups = { { id = "heart", heal = true, x = 222, y = 160 } }
+    obs.enemies = { { id = "enemy", attackable = true, x = 380, y = 160, radius = 10 } }
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "recover" and source.mask & 32 ~= 0)
+    obs.dangers = { { x = 160, y = 125, vx = 0, vy = 240, radius = 8 } }
+    bot.step(3)
+    assert(bot.task == "evade" and source.mask & 15 ~= 0)
+    obs.dangers = {}
+    bot.step(4)
+    assert(bot.task == "evade")
+    obs.pickups[1].paid = true
+    bot.step(16)
+    assert(bot.task == "attack")
+    bot.command("pause")
+    assert(not bot.focus and not bot.escapeUntil and not source.active)
+end)
+test("pacing without progress releases a door and resets on arrival", function()
+    local obs, plan = snapshot(), planner.new()
+    plan:observe(obs)
+    local goal = { id = "east", x = 380, y = 160, task = "move_to_door" }
+    for frame = 1, 181 do
+        obs.frame, obs.actor.y = frame, frame % 2 == 1 and 160 or 180
+        assert(plan:waypoint(obs, goal))
+    end
+    obs.frame = 182
+    assert(select(2, plan:waypoint(obs, goal)) == "route_blocked")
+    assert(not plan:available(goal.id, 183))
+    obs.world = "run:2"
+    plan:observe(obs)
+    assert(plan:available(goal.id, 184) and plan:waypoint(obs, goal))
+end)
 test("commands validate without side effects", function()
     local bot, source, _, info = fixture()
     assert(bot.command(""):find("on | pause"))
@@ -259,6 +310,55 @@ test("explore ignores known exit until next", function()
     obs.world = "run:2"
     plan:observe(obs)
     assert(not plan.advance and not plan:nextExit())
+end)
+test("follow catches up, keeps its distance, stops on disconnect and leaves loot alone", function()
+    local bot, _, obs = fixture()
+    obs.leader = { owner = 2, room = obs.room, x = 350, y = 160 }
+    obs.buttons = { { id = "button", x = 200, y = 150 } }
+    obs.pickups = { { id = "item", x = 220, y = 150, collectible = true } }
+    obs.exit = { x = 300, y = 160 }
+    assert(bot.command("mode follow"):find("mode=follow"))
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "follow" and bot.plan.goal.id == "follow:2")
+    obs.leader.x = 280
+    bot.step(3)
+    assert(bot.task == "follow")
+    obs.leader.x = 230
+    bot.step(4)
+    assert(bot.reason == "with_party")
+    obs.leader.x = 280
+    bot.step(5)
+    assert(bot.reason == "with_party" and not bot.plan.goal)
+    obs.leader = nil
+    bot.step(6)
+    assert(bot.reason == "wait_for_party" and not bot.plan.goal)
+    assert(bot.command("next"):find("next_requires_run_or_explore"))
+end)
+test("follow can retrace known doors but never pays or guesses a route", function()
+    local obs, plan = snapshot(), planner.new()
+    obs.leader = { owner = 2, room = "0:5" }
+    obs.doors = { door(2, "0:5") }
+    plan:observe(obs)
+    obs.room = "0:2"
+    obs.doors = {
+        door(0, "0:1"),
+        door(1, "0:5", { open = false, locked = true }),
+        door(2, "0:4", { treasure = true }),
+    }
+    plan:observe(obs)
+    assert(plan:choose(obs, "follow").door.to == "0:1")
+    obs.clear = false
+    assert(select(2, plan:choose(obs, "follow")) == "room_not_clear")
+    obs.clear = true
+    plan:block("door:0:0:1", obs.frame + 5)
+    assert(select(2, plan:choose(obs, "follow")) == "wait_for_route")
+    obs.frame = obs.frame + 6
+    assert(plan:choose(obs, "follow").door.to == "0:1")
+    obs.world = "run:2"
+    plan:observe(obs)
+    assert(select(2, plan:choose(obs, "follow")) == "wait_for_route")
 end)
 test("hold stays; run waits for party; next bypass is one-shot", function()
     local bot, _, obs = fixture()
@@ -869,8 +969,13 @@ local localInfo = {
 test("observer binds owning actor before scoping room; waits for remote party", function()
     local obs = assert(observe.read(1, localInfo))
     assert(obs.actor.x == 200 and not obs.partyReady)
+    assert(obs.leader.owner == 1 and obs.leader.room == "0:1" and obs.leader.x == nil)
     positions["0"].index = 2
-    assert(observe.read(2, localInfo).partyReady)
+    obs = assert(observe.read(2, localInfo))
+    assert(obs.partyReady and obs.leader.x == roster[0].Position.X)
+    localInfo.connected = 2
+    assert(not observe.read(2, localInfo).leader)
+    localInfo.connected = 3
     roster[2] = fakePlayer(250)
     assert(observe.read(3, localInfo).actor.x == 250)
     roster[2].IsDead = function()
@@ -1937,6 +2042,15 @@ test("resting contact enemies retain pressure outside the collision radius", fun
     obs.dangers[1].contact, obs.dangers[1].chaseSpeed = true, 300
     assert(hazards.risk(obs, obs.actor, obs.actor, 0, 0.1, combat.styles.balanced) > 0)
 end)
+test("a chase along the bottom wall turns before the dead end", function()
+    local obs = snapshot()
+    obs.actor.x, obs.actor.y, obs.clear = 370, 318, false
+    for i = 1, 3 do
+        obs.dangers[i] = { x = 266, y = 208 + 42 * i, radius = 11, vx = 0, vy = 0, contact = true }
+    end
+    local move = combat.move(obs, nil, "balanced", 2)
+    assert(move & 4 ~= 0 and move & 1 == 0, "Chose the corner or reversed into the pack")
+end)
 test("crowd clears the arrival doorway before starting an orbit", function()
     local bot, source, obs = fixture()
     obs.actor.x, obs.actor.y, obs.clear = 430, 160, false
@@ -1962,6 +2076,27 @@ test("crowd clears the arrival doorway before starting an orbit", function()
     obs.actor.x = 320
     bot.step(3)
     assert(bot.task == "kite" and bot.kite)
+end)
+test("arrival turns down a narrow aisle when rocks seal the forward tile", function()
+    local bot, source, obs = fixture()
+    obs.actor.x, obs.actor.y = 38, 160
+    obs.doors = { door(0, "0:2", { x = 0, dx = -1 }) }
+    for _, y in ipairs({ 120, 160, 200 }) do
+        obs.map.walk[nav.cell(obs.map, 80, y)] = false
+    end
+    obs.map.walk[nav.cell(obs.map, 40, 80)] = false
+    bot.command("mode hold")
+    bot.command("on")
+    for frame = 1, 80 do
+        bot.step(frame)
+        local p, mask = obs.actor, source.mask
+        local dx = ((mask & 2) ~= 0 and 1 or 0) - ((mask & 1) ~= 0 and 1 or 0)
+        local dy = ((mask & 8) ~= 0 and 1 or 0) - ((mask & 4) ~= 0 and 1 or 0)
+        p.vx, p.vy = p.vx * 0.88 + dx * p.speed * 0.12, p.vy * 0.88 + dy * p.speed * 0.12
+        p.x, p.y = p.x + p.vx / 60, p.y + p.vy / 60
+        assert(nav.passable(obs.map, p.x, p.y, p.radius), "Crossed a rock")
+    end
+    assert(not bot.plan.entry and obs.actor.y >= 230 and bot.reason == "room_clear")
 end)
 test("sideways doorway departure releases a Boss exit spawned on the arrival goal", function()
     local obs, plan = snapshot(), planner.new()
@@ -2823,5 +2958,44 @@ test("Greed bounds a shop that cannot be reached and its following loot phase", 
     obs.frame = 3001
     flow:update(obs, "run")
     assert(flow.phase == "gather" and flow.reason == "loot_unreachable")
+end)
+test("takeover uses independent seats, releases on reconnect and respects disable", function()
+    local active, created = {}, 0
+    local info = { active = 1, authority = 1, runId = "one" }
+    local service = dofile(root .. "/src/bridge/lanbot/takeover.lua")({
+        info = function()
+            return info
+        end,
+        create = function(slot, input)
+            created = created + 1
+            return {
+                command = function(command)
+                    assert(command == "mode hold" or command == "on")
+                    active[slot] = true
+                end,
+                step = function(frame)
+                    input(true, slot * 2)
+                end,
+                reset = function()
+                    active[slot] = nil
+                end,
+                runId = info.runId,
+            }
+        end,
+    })
+    assert(service.step(0, 1, 8) == "" and created == 0)
+    service.configure(true)
+    local buttons = service.step(1, 0x7d, 8)
+    assert(buttons:byte(1) == 2 and buttons:byte(7) == 14 and created == 2)
+    buttons = service.step(2, 0x7f, 8)
+    assert(buttons:byte(1) == 0 and buttons:byte(7) == 14 and not active[1] and created == 2)
+    service.step(3, 0xff, 8)
+    assert(not next(active))
+    service.step(4, 1, 2)
+    info.runId = "two"
+    service.step(5, 1, 2)
+    assert(created == 4)
+    service.configure(false)
+    assert(not next(active) and service.step(6, 1, 2) == "")
 end)
 print("lanbot: " .. count .. " checks passed")

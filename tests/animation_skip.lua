@@ -1,4 +1,5 @@
 local root = assert(arg[1])
+local capacity = dofile(root .. "/src/bridge/core/party.lua").capacity
 local factory = dofile(root .. "/src/bridge/runtime/animation_skip.lua")
 local kinds = { none = 0, boss = 1, floor = 2, personal = 3 }
 local nodes, authority, sent, count
@@ -20,6 +21,7 @@ local function setup(players)
         }
         nodes[slot] = node
         node.service = factory({
+            capacity = capacity,
             running = 3,
             kinds = kinds,
             view = function()
@@ -79,7 +81,7 @@ local function poll()
         end
     end
 end
-for players = 2, 4 do
+for players = 2, capacity do
     for _, kind in ipairs({ kinds.boss, kinds.floor }) do
         setup(players)
         watch(kind, 1, (1 << players) - 1)
@@ -101,6 +103,20 @@ for players = 2, 4 do
         end
         poll()
         assert(#nodes[0].skips == 1, "Completion repeated")
+    end
+end
+-- Every nonempty subset can be the viewers of a split-room Boss intro.
+for viewers = 1, (1 << capacity) - 1 do
+    setup(capacity)
+    watch(kinds.boss, 7, viewers)
+    poll()
+    for slot = 0, capacity - 1 do
+        nodes[slot].request = viewers & (1 << slot) ~= 0
+    end
+    poll()
+    for slot = 0, capacity - 1 do
+        local expected = viewers & (1 << slot) ~= 0 and 1 or 0
+        assert(#nodes[slot].skips == expected, "Wrong viewers for mask " .. viewers)
     end
 end
 -- One guest in its own Boss room never needs the host's consent.
@@ -219,5 +235,5 @@ nodes[1].request = true
 poll()
 assert(#nodes[1].skips == 1 and #sent == 0)
 print(
-    "PASS animation skip: viewers, unanimous 2/3/4, floors, late arrival, disconnect, stale consent"
+    "PASS animation skip: viewers, unanimous 2–8, floors, late arrival, disconnect, stale consent"
 )

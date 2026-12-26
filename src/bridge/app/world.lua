@@ -32,6 +32,7 @@ local performance = modules["diagnostics/performance"]
         counter = function() end,
         resources = function() end,
     }
+state.configurePerformance = performance.configure
 local encode = performance.wrap("encode", native.state_encode or codec.encode)
 local decode = performance.wrap("decode", native.state_decode or codec.decode)
 local decodeView =
@@ -197,6 +198,7 @@ local inventoryState = component("sync/inventory")({
         return native.actor_pockets(player:GetSprite(), value)
     end,
 })
+state.passiveItems = inventoryState.passiveItems
 modules["api/public"].readHUDCollectibles = inventoryState.passiveItems
 local inventory = performance.wrap("capture.inventory", inventoryState.capture)
 local applyInventory = performance.wrap("apply.inventory", inventoryState.apply)
@@ -399,7 +401,7 @@ local replica = component("sync/replica")({
     performance = performance,
     entityCodec = entityCodec,
     vec = vec,
-    prediction = native.movement_prediction ~= false and prediction,
+    prediction = prediction,
     pointer = function(entity)
         return EntityPtr(entity)
     end,

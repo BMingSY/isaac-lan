@@ -459,6 +459,13 @@ void roomTransitionContext() {
             {2, 0, 83, false, false, 100, 100},
         }};
         require(!ghostFollowTarget(actors[1], actors), "Ghost left its living roommate");
+        actors[2] = {2, 1, 92, false, true, 110, 200};
+        const auto watched = ghostFollowTarget(actors[1], actors, 2);
+        require(watched && watched->slot == 2 && watched->room == 92 && watched->dimension == 1,
+                "Selected survivor was ignored");
+        actors[2].connected = false;
+        require(!ghostFollowTarget(actors[1], actors, 2),
+                "Offline survivor remained a watch target");
         actors[0] = {0, 0, 82, false, true, 1080, 280};
         const auto target = ghostFollowTarget(actors[1], actors);
         require(target && target->slot == 0 && target->room == 82 && target->x == 1080 &&

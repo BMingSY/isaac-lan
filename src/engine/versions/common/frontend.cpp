@@ -184,6 +184,23 @@ void captureMenuKey() {
             break;
         }
 }
+void capturePanelInput() {
+    if (chat_input::fieldActive()) {
+        // The editor owns keyboard messages. Bound menu actions (Space/letters)
+        // cannot commit a field or move the selection while it is being typed.
+        menuText = chat_input::fieldText();
+        menuKey = chat_input::fieldKey();
+        // Controller confirmation/cancel still work without keyboard bindings.
+        if (input::menuTriggered(input::action::menuConfirm, true))
+            menuKey = VK_RETURN;
+        else if (input::menuTriggered(input::action::menuBack, true))
+            menuKey = VK_ESCAPE;
+        return;
+    }
+    if (chat_input::capturesInput())
+        return;
+    captureMenuKey();
+}
 bool updateInputReleased() {
     for (const auto action :
          {input::action::menuConfirm, input::action::menuBack, input::action::menuLeft,
@@ -195,9 +212,10 @@ bool updateInputReleased() {
 int beginText(lua_State* L) {
     const char* value = lua.toString(L, 1, nullptr);
     const char* field = lua.toString(L, 2, nullptr);
-    const auto kind = field && std::strcmp(field, "seed") == 0   ? chat_input::TextField::seed
-                      : field && std::strcmp(field, "port") == 0 ? chat_input::TextField::port
-                                                                 : chat_input::TextField::address;
+    const auto kind = field && std::strcmp(field, "setting") == 0 ? chat_input::TextField::setting
+                      : field && std::strcmp(field, "seed") == 0  ? chat_input::TextField::seed
+                      : field && std::strcmp(field, "port") == 0  ? chat_input::TextField::port
+                                                                  : chat_input::TextField::address;
     menuText = value ? value : "";
     chat_input::beginField(kind, menuText);
     logger("native_menu_text=begin");
@@ -306,21 +324,7 @@ void __attribute__((fastcall)) gameMenuUpdate(void* menu, void*) {
         originalGameMenuUpdate(menu);
         return;
     }
-    if (chat_input::fieldActive()) {
-        // The editor owns keyboard messages. Bound menu actions (Space/letters)
-        // cannot commit a field or move the selection while it is being typed.
-        menuText = chat_input::fieldText();
-        menuKey = chat_input::fieldKey();
-        // Controller confirmation/cancel still work without keyboard bindings.
-        if (input::menuTriggered(input::action::menuConfirm, true))
-            menuKey = VK_RETURN;
-        else if (input::menuTriggered(input::action::menuBack, true))
-            menuKey = VK_ESCAPE;
-        return;
-    }
-    if (chat_input::capturesInput())
-        return;
-    captureMenuKey();
+    capturePanelInput();
 }
 
 int configurationHash(lua_State* L) {
@@ -637,7 +641,7 @@ LRESULT CALLBACK events(HWND h, UINT message, WPARAM w, LPARAM l) {
 }
 void map() {
     const auto& markers = engine::native_minimap::frameMarkers();
-    if (prepared && !markers.empty()) {
+    if (prepared && !visible && !markers.empty()) {
         const auto display = ImGui::GetIO().DisplaySize;
         const float logicalWidth = read<float>(image, bindings.logicalWidth);
         const float scale = logicalWidth > 0 ? display.x / logicalWidth : 2;
@@ -687,6 +691,8 @@ void renderNativeMenu() {
     GetClientRect(window, &rect);
     const float width = read<float>(image, bindings.logicalWidth),
                 height = read<float>(image, bindings.logicalHeight);
+    if (prepared && visible)
+        capturePanelInput();
     lua.pushBoolean(state, menuAvailable());
     lua.pushBoolean(state, visible);
     lua.pushInteger(state, menuKey);
@@ -834,18 +840,7 @@ void __attribute__((fastcall)) init(void* engine, void*, bool debug) {
             throw std::runtime_error("Cannot bind chat input");
         if (engine::profile().capabilities.nativeEmotes && !emotes::bind(state, module))
             throw std::runtime_error("Cannot bind original emotes");
-        lua.createTable(state, 0, 7);
-        for (const auto& [key, value] : {std::pair{"opacity", chatAppearance.opacity},
-                                         {"background", chatAppearance.background},
-                                         {"border", chatAppearance.border},
-                                         {"text", chatAppearance.text},
-                                         {"image_width", chatBackground.width},
-                                         {"image_height", chatBackground.height}}) {
-            lua.pushInteger(state, value);
-            lua.setField(state, -2, key);
-        }
-        lua.pushString(state, chatBackground.animation.c_str());
-        lua.setField(state, -2, "image");
+        pushChatStyle(state);
         lua.setField(state, -2, "chat_style");
         // Ordinary launches omit the global debug library. Keep the sandbox
         // intact and expose only our source/upvalue inspection functions.
@@ -945,6 +940,20 @@ void render() {
 }
 bool capturesInput() {
     return visible || updateNoticeVisible() || chat_input::capturesInput();
+}
+void pushChatStyle(lua_State* state) {
+    lua.createTable(state, 0, 7);
+    for (const auto& [key, value] : {std::pair{"opacity", chatAppearance.opacity},
+                                     {"background", chatAppearance.background},
+                                     {"border", chatAppearance.border},
+                                     {"text", chatAppearance.text},
+                                     {"image_width", chatBackground.width},
+                                     {"image_height", chatBackground.height}}) {
+        lua.pushInteger(state, value);
+        lua.setField(state, -2, key);
+    }
+    lua.pushString(state, chatBackground.animation.c_str());
+    lua.setField(state, -2, "image");
 }
 void configureChat(const chat::Appearance& appearance,
                    const presentation::ChatBackground& background) {
