@@ -395,6 +395,7 @@ local bindParty = _IsaacLanModules["runtime/party"](native, Isaac.GetPlayer)
 local function log(s)
     Isaac.DebugString("ISAAC_LAN " .. s)
 end
+local royale = _IsaacLanModules["lanbot/royale"](battleRules, battle.view, GetPtrHash)
 local function observer(view)
     return _IsaacLanModules["lanbot/observe"](
         native,
@@ -406,7 +407,8 @@ local function observer(view)
         function()
             return status
         end,
-        _IsaacLanModules["sync/weapon_pose"]
+        _IsaacLanModules["sync/weapon_pose"],
+        royale
     )
 end
 local observation = observer(integration)
@@ -424,6 +426,7 @@ local bot = _IsaacLanModules["lanbot"]({
 local takeover = native.menu_settings
     and _IsaacLanModules["lanbot/takeover"]({
         enabled = native.menu_settings()["players.disconnect_bot"] == "true",
+        solo = royale.active,
         info = native.api_info,
         create = function(slot, input)
             local view = observer({

@@ -124,6 +124,7 @@ lanbot/terrain
 lanbot/combat
 lanbot/items
 lanbot/greed
+lanbot/royale
 lanbot/planner
 lanbot/observe
 lanbot/takeover

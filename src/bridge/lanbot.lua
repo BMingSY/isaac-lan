@@ -198,7 +198,10 @@ return function(env, modules)
         bot.health = obs.actor.health
         obs.map.allowedExit = nil
         obs.map.allowedPickup = nil
+        -- Native knockback or a delayed pose can overlap a wall or door
+        -- even during combat. Allow steps that strictly reduce the overlap.
         obs.map.gridRecovery = obs.clear == true
+            or not nav.gridOpen(obs.map, obs.actor.x, obs.actor.y, obs.actor.radius)
         obs.assignments = nil
         if assignments and obs.squad then
             local team = assignments[obs.room] or { targets = {}, lanes = {} }
@@ -208,6 +211,15 @@ return function(env, modules)
         local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
         local goal = bot.plan:arrival(obs)
+        if
+            not goal
+            and obs.royale
+            and obs.royale.outside
+            and (bot.mode == "run" or bot.mode == "explore")
+        then
+            -- Open doors can lead out of danger before room combat ends.
+            goal = bot.plan:routes(obs, bot.style)
+        end
         local interrupt = not goal
             and (not obs.clear or obs.squad and obs.leader and obs.leader.room == obs.room)
             and combat.interrupt(obs, bot, function(id)

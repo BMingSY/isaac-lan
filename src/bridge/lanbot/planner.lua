@@ -197,6 +197,13 @@ return function(nav, greed, items)
     end
     local function rankFrontier(obs, mode, style, edge, entry, exitOnly)
         local score = 100 - entry.distance * roomCost
+        if obs.royale and obs.royale.outside then
+            -- Estimate only from already observed doors to the current circle.
+            local gap = obs.royale:distance(edge.index)
+            return branch.regular,
+                score - gap * roomCost,
+                nav.distance(obs.actor, entry.first or edge)
+        end
         if not obs.greed and not edge.greedExit then
             local priority = branchPriority(mode, style, edge, obs.actor.keys)
             -- Prefer treasure at the same depth without abandoning a nearby
@@ -219,6 +226,7 @@ return function(nav, greed, items)
         return branch.regular, score, math.huge
     end
     function methods:routes(obs, style, exitOnly, treasureOnly, destinationRoom)
+        local circle = obs.royale and obs.royale.survival and obs.royale
         local queue, seen = { { room = obs.room, distance = 0 } }, { [obs.room] = true }
         local best, bestScore, resourceBlocked, pending
         local bestPriority, bestTravel = branch.regular, math.huge
@@ -265,6 +273,7 @@ return function(nav, greed, items)
                     if
                         edge
                         and not edge.skip
+                        and (not circle or circle.outside or circle:distance(edge.index) == 0)
                         and (edge.open or edge.locked)
                         and not (destinationRoom and edge.locked)
                     then
@@ -281,6 +290,9 @@ return function(nav, greed, items)
                             )
                         then
                             local nextNode = self.nodes[edge.to]
+                            if circle and circle.outside and circle:distance(edge.index) == 0 then
+                                return goalForDoor(first)
+                            end
                             if destinationRoom and edge.to == destinationRoom then
                                 return goalForDoor(first)
                             end
@@ -630,7 +642,7 @@ return function(nav, greed, items)
                         contact.clearAt = nil
                     else
                         contact.clearAt = contact.clearAt or frame
-                        if frame - contact.clearAt >= 15 then
+                        if frame - contact.clearAt >= (exit.contactDelay or 15) then
                             contact.armed = frame
                         end
                     end
