@@ -1,7 +1,7 @@
 -- Pure numeric, continuous collision prediction shared by aim and movement.
 return function(nav)
     local hazards = {}
-    local meleeBuffer = 16
+    local meleeBuffer, spikeMargin = 16, 4
     local function segments(ax, ay, bx, by, cx, cy, dx, dy)
         local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
         local cross = ux * vy - uy * vx
@@ -19,7 +19,7 @@ return function(nav)
             nav.segmentDistance(dx, dy, ax, ay, bx, by)
         )
     end
-    function hazards.risk(obs, from, to, t0, t1, settings)
+    function hazards.risk(obs, from, to, t0, t1, settings, pressing)
         local value, age = 0, obs.age or 0
         for _, danger in ipairs(obs.dangers) do
             local start = math.max(t0, (danger.at or 0) - age)
@@ -41,7 +41,11 @@ return function(nav)
                         to.y - danger.y - vy * (t1 + age)
                     )
                 end
-                local radius = obs.actor.radius + danger.radius + settings.margin + age * 30
+                -- Stationary spike cells are already forbidden by navigation.
+                -- Projectile margins would close a one-tile path to a button.
+                local fixed = pressing and danger.spike
+                local margin = fixed and spikeMargin or settings.margin + age * 30
+                local radius = obs.actor.radius + danger.radius + margin
                 if danger.contact then
                     -- A resting contact enemy can start or redirect a charge.
                     -- Remember observed mobility instead of treating zero
@@ -59,7 +63,7 @@ return function(nav)
                 end
                 if distance < radius then
                     value = value + settings.risk * (1 + (radius - distance) / radius)
-                elseif distance < radius + 25 then
+                elseif not fixed and distance < radius + 25 then
                     value = value + settings.risk * 0.04 * (1 - (distance - radius) / 25)
                 end
             end
