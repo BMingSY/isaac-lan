@@ -372,7 +372,8 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 
 ## 开发专项入口
 
-- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避、移动目标射击和跨房跟队，还验证硫磺火、科技 X 和妈妈的刀的蓄力攻击，以及普通泪弹能否在实战中命中 Monstro。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
+- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避、移动目标射击和跨房跟队，还验证硫磺火、科技 X 和妈妈的刀的蓄力攻击，以及普通泪弹能否在实战中命中 Monstro。客机还要在 Stoney 旁命中可受伤的敌人，清房后绕过 Stonehead 拾取魂心。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
+- 同一工具的 `--case lanbot-run` 必须放在最后。主客机各托管一名以撒，从普通难度第一层按种子 `YV039KQF` 开始，不发额外道具、不传送、不提高伤害。20 分钟到时结束，连续 90 秒未进入新房间、清理新的战斗房或降低房内剩余敌人总血量的最低记录时判定停滞。`report.json` 的 `lanbot_run` 记录楼层、探索和清理的房间数、每人的泪弹发射数、生命值降低次数及双端输入计数。只有 `cleared=true` 表示原生通关。死亡、超时和停滞可作为完整的尝试记录，决策报错或任一端缺失结果会使检查失败。
 - [帧同步重连](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py) 的 `--takeover` 在普通对局通过联机聊天和菜单键调整建房偏好、队友不透明度与断线托管，检查当前模式不变，并检查离线时角色仍在模拟中。
 - [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔和停发结束到首次观察到新确认帧的时间。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。弱网客机另报 `outside_stall_gap_ms` 和最长间隔的起止帧 `longest_outside_stall`，排除与中继停发时段及其两侧计时误差重叠的间隔。其余样本仍包含随机丢包、限速和积压影响。
 

@@ -25,6 +25,10 @@ local weaponEnd = weaponStart + #weaponTrials * weaponInterval
 local fullyCharged, cycles, firstRelease
 local bossEnd = weaponEnd + 240
 local boss, bossShots
+local stoneyStart = bossEnd + 10
+local stoneyEnd, passageEnd = stoneyStart + 110, stoneyStart + 320
+local guestActive, seenHead, stone
+local bridge = assert(_IsaacLanModules["api/public"])
 local trace = host and io and assert(io.open("./lan-test-digest-lanbot.csv", "w"))
 if trace then
     trace:write("time_ms,tick,room,x,y,health,damage\n")
@@ -116,7 +120,22 @@ function _IsaacLanFrame()
         _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
     end
     native.test_gamepad(0)
-    if s.verified >= bossEnd + 20 and not done then
+    if not host and s.verified >= stoneyStart and not seenHead and bridge.ready() then
+        bridge.withView(function()
+            local stoney, fly
+            for _, e in ipairs(Isaac.GetRoomEntities()) do
+                stoney = stoney or e.Type == EntityType.ENTITY_STONEY
+                fly = fly or e.Type == EntityType.ENTITY_ATTACKFLY
+                seenHead = seenHead or e.Type == EntityType.ENTITY_STONEHEAD
+            end
+            if stoney and fly and not guestActive then
+                guestActive = true
+                command("mode hold")
+                command("on")
+            end
+        end)
+    end
+    if s.verified >= passageEnd + 20 and not done then
         done = true
         command("off")
         if trace then
@@ -135,11 +154,13 @@ function _IsaacLanFrame()
             end
             file:close()
         end
-        local passed = not host or #results == 13 + #weaponTrials
+        local passed = not host or #results == 15 + #weaponTrials
         if host then
             for _, result in ipairs(results) do
                 passed = passed and result.passed
             end
+        else
+            assert(guestActive and seenHead, "Guest did not observe both stone fixtures")
         end
         assert(passed, "LANBOT behavior checks failed; inspect LANBOT_CASE records")
         report("PASS lanbot behavior suite")
@@ -654,6 +675,54 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 "boss",
                 boss:IsBoss() and tears > bossShots and loss > 0,
                 "shots=" .. (tears - bossShots) .. " damage=" .. loss
+            )
+            clean()
+        elseif t == stoneyStart then
+            -- The guest must hit the fly before a stalled lock can expire.
+            -- A closer Stoney occupies the other firing axis.
+            local mid, guest = room:GetCenterPos(), Isaac.GetPlayer(native.rooms_heads()["1"])
+            ownerSeed = guest.InitSeed
+            player.Position, player.Velocity = mid - Vector(180, 80), Vector.Zero
+            guest.Position, guest.Velocity = mid, Vector.Zero
+            stone =
+                Isaac.Spawn(EntityType.ENTITY_STONEY, 0, 0, mid - Vector(0, 80), Vector.Zero, nil)
+            target = Isaac.Spawn(
+                EntityType.ENTITY_ATTACKFLY,
+                0,
+                0,
+                mid + Vector(180, 0),
+                Vector.Zero,
+                nil
+            )
+            target.MaxHitPoints, target.HitPoints = 1000, 1000
+            targetShots, targetHits = tears, 0
+            room:SetClear(false)
+        elseif t > stoneyStart and t < stoneyEnd then
+            stone.Position, stone.Velocity = room:GetCenterPos() - Vector(0, 80), Vector.Zero
+        elseif t == stoneyEnd then
+            check(
+                "guest-stoney",
+                stone:Exists() and targetHits > 0 and target.HitPoints < target.MaxHitPoints,
+                ("shots=%d hits=%d"):format(tears - targetShots, targetHits)
+            )
+            target = nil
+            clean()
+        elseif t == stoneyEnd + 10 then
+            local mid, guest = room:GetCenterPos(), Isaac.GetPlayer(native.rooms_heads()["1"])
+            guest.Position, guest.Velocity = mid + Vector(140, 0), Vector.Zero
+            baseline = health(guest)
+            stone = Isaac.Spawn(EntityType.ENTITY_STONEHEAD, 0, 0, mid, Vector.Zero, nil)
+            room:SetClear(true)
+            heart(mid - Vector(140, 0))
+        elseif t == passageEnd then
+            local guest = Isaac.GetPlayer(native.rooms_heads()["1"])
+            check(
+                "guest-stonehead",
+                room:IsClear()
+                    and stone:Exists()
+                    and health(guest) > baseline
+                    and guest.Position.X < room:GetCenterPos().X,
+                ("health=%d x=%.1f"):format(health(guest), guest.Position.X)
             )
             clean()
         end

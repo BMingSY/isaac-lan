@@ -25,7 +25,7 @@ from game_logs import freeze_probe_logs, probe_path, probe_text
 from check_performance import summarize
 from testing.engine import finalize_result
 from progress_fixture import LAYOUTS, MAGIC, PROFILE, checksum, patch, prepare
-from testing.special_routes import lanbot_behavior_passed, lanbot_greed_result
+from testing.special_routes import lanbot_behavior_passed, lanbot_greed_result, lanbot_run_result
 
 ROOT = Path(__file__).resolve().parents[1]
 BINARIES = ("winmm.dll", "isaac_lan_probe.dll", "isaac_lan_check.exe")
@@ -63,6 +63,8 @@ def test_lanbot_behavior_requires_all_successes():
         "tech-x",
         "knife",
         "boss",
+        "guest-stoney",
+        "guest-stonehead",
     ]
     checks = ["LANBOT_CASE " + name + " passed=true detail" for name in names]
     assert lanbot_behavior_passed(checks)
@@ -96,6 +98,40 @@ def test_lanbot_greed_distinguishes_valid_attempt_from_victory(outcome):
         ):
             with pytest.raises(ValueError):
                 lanbot_greed_result([invalid])
+
+
+def test_lanbot_run_requires_a_single_authoritative_result_and_input_evidence():
+    result = (
+        "LAN_NETWORK LANBOT_RUN RESULT outcome=win cleared=true stage=11 rooms=80 "
+        "cleared_rooms=63 shots0=1010 shots1=995 hits0=7 hits1=3 simulation_s=943.5 native_ending=true"
+    )
+    host = "LAN_NETWORK LANBOT_RUN PASS attempt observed move_inputs=715 shoot_inputs=830"
+    client = "LAN_NETWORK LANBOT_RUN PASS attempt observed move_inputs=504 shoot_inputs=713"
+    run = lanbot_run_result([result, host], [client])
+    assert run["cleared"] and run["native_ending"] and run["simulation_s"] == 943.5
+    assert run["cleared_rooms"] == 63 and run["rooms"] == 80
+    assert run["host"]["move_inputs"] == 715 and run["client"]["shoot_inputs"] == 713
+    for incomplete in (
+        ([host], [client]),
+        ([result, host, result], [client]),
+        ([result], [client]),
+        ([result, host], []),
+        ([result, host], [client, client]),
+        ([result, host], [result, client]),
+        ([result, host], [client.replace("shoot_inputs=713", "shoot_inputs=0")]),
+    ):
+        with pytest.raises(ValueError):
+            lanbot_run_result(*incomplete)
+    for invalid in (
+        result.replace("native_ending=true", "native_ending=false"),
+        result.replace("outcome=win", "outcome=death"),
+        result.replace("cleared_rooms=63", "cleared_rooms=81"),
+        result.replace("hits0=7", "hits0=-1"),
+        result.replace("simulation_s=943.5", "simulation_s=nan"),
+        result + " outcome=death",
+    ):
+        with pytest.raises(ValueError):
+            lanbot_run_result([invalid, host], [client])
 
 
 class ProgressFixtureTests(unittest.TestCase):

@@ -581,6 +581,57 @@ test("combat styles change actual positioning and ignore invulnerable targets", 
     local corner = assert(combat.goal(obs, target, "balanced"))
     assert(nav.passable(obs.map, corner.x, corner.y, obs.actor.radius))
 end)
+test("delayed tears use the edge of range only against a lone contact boss", function()
+    local obs = snapshot()
+    local boss = {
+        id = "boss",
+        x = 390,
+        y = 160,
+        radius = 29,
+        attackable = true,
+        contact = true,
+        boss = true,
+    }
+    obs.clear, obs.dangers, obs.actor.tearSpeed = false, { boss }, 300
+    local function distance()
+        local lane = assert(combat.goal(obs, boss, "balanced"))
+        assert(nav.passable(obs.map, lane.x, lane.y, obs.actor.radius))
+        return nav.distance(lane, boss)
+    end
+    local direct = distance()
+    obs.controlDelay = 1 / 30 + 0.15
+    local delayed = distance()
+    assert(delayed > direct and delayed <= obs.actor.range + boss.radius)
+    obs.controlDelay = 1 / 30 + 0.2
+    assert(distance() == direct, "Tried to brake beyond the contact radius")
+    obs.controlDelay = 1 / 30 + 0.15
+    obs.actor.tearSpeed = nil
+    assert(distance() == direct, "Overextended an unsupported weapon")
+    obs.actor.tearSpeed = 300
+    obs.dangers[2] = { x = 410, y = 40, radius = 4 }
+    assert(distance() < direct, "Prioritized a boss lane over other hazards")
+end)
+test("a delayed sidestep follows the incoming charge axis", function()
+    local obs = snapshot()
+    obs.clear, obs.actor.tearSpeed, obs.controlDelay = false, 300, 1 / 30 + 0.13
+    local p = obs.actor
+    p.x, p.y = 220, 180
+    for _, axis in ipairs({ { 1, 0, 12 }, { -1, 0, 12 }, { 0, 1, 3 }, { 0, -1, 3 } }) do
+        obs.dangers = {
+            {
+                x = p.x + axis[1] * 175,
+                y = p.y + axis[2] * 175,
+                vx = -axis[1] * 560,
+                vy = -axis[2] * 560,
+                radius = 25,
+                contact = true,
+                boss = true,
+            },
+        }
+        local move = combat.move(obs, nil, "balanced", 0)
+        assert(move ~= 0 and move & axis[3] == move, "Failed to move across a head-on charge")
+    end
+end)
 test("all nine movements evaluated; incoming bullet is avoided", function()
     local obs = snapshot()
     obs.dangers = { { x = 250, y = 160, vx = -300, vy = 0, radius = 5 } }
@@ -790,6 +841,8 @@ EntityType = {
     ENTITY_SLOT = 6,
     ENTITY_PROJECTILE = 9,
     ENTITY_FIREPLACE = 33,
+    ENTITY_STONEHEAD = 42,
+    ENTITY_STONEY = 302,
     ENTITY_EFFECT = 1000,
 }
 PlayerType = { PLAYER_AZAZEL = 7 }
@@ -1546,6 +1599,24 @@ test("a fast actor can dodge inside a pocket without leaving the walkable area",
     local move = combat.move(obs, nil, "balanced", 0)
     assert(move & 12 ~= 0, "Rejected all lateral steps because they end at a wall")
 end)
+test("shorter crossing lanes preserve spacing against charges and bosses", function()
+    local obs = snapshot()
+    obs.actor.tearSpeed = 300
+    local enemy =
+        { id = "runner", x = 335, y = 160, vx = 0, vy = 0, radius = 15, attackable = true }
+    local function range()
+        return nav.distance(enemy, assert(combat.goal(obs, enemy, "balanced")))
+    end
+    local still = range()
+    enemy.vy = 110
+    assert(range() < still)
+    enemy.vx = -200
+    assert(range() == still)
+    enemy.vx, enemy.vy = 0, obs.actor.speed
+    assert(range() == still)
+    enemy.vy, enemy.boss = 110, true
+    assert(range() == still)
+end)
 test("ordinary tears catch a crossing target without bypassing range or cover", function()
     local p = roster[2]
     p.ShotSpeed = 1
@@ -1565,6 +1636,26 @@ test("ordinary tears catch a crossing target without bypassing range or cover", 
         return false
     end
     assert(combat.shoot(obs, target, {}) == 0)
+end)
+test("dodging an incoming volley waits for sideways drift to settle before shooting", function()
+    local obs, memory = snapshot(), { style = "balanced" }
+    local target = { id = "shooter", x = 350, y = 160, radius = 15, attackable = true }
+    obs.actor.tearSpeed = 300
+    obs.clear, obs.enemies = false, { target }
+    obs.dangers = { { x = 280, y = 160, vx = -250, vy = 0, radius = 5 } }
+    obs.actor.vy = 180
+    local function shoot()
+        local focused = combat.focus(obs, memory)
+        local _, _, _, launch = combat.move(obs, nil, memory.style, 0)
+        return combat.shoot(obs, focused, memory, launch)
+    end
+    assert(shoot() == 0, "Fired on alignment despite lateral drift")
+    obs.frame, obs.actor.vy = 2, 0
+    assert(shoot() == 32, "Failed to exploit a clear shot against a stationary enemy")
+    obs.frame, obs.actor.vy = 3, 180
+    assert(shoot() == 0)
+    obs.frame = 33
+    assert(shoot() == 32, "Persistent drift starved direct shots")
 end)
 test("fast turns get direct shots if no reliable interception opens", function()
     local obs, memory = snapshot(), { style = "balanced" }
@@ -2972,6 +3063,79 @@ test("clear room and native ending ignore positive-health replica boss statues",
     obs = assert(observe.read(203, localInfo))
     assert(not obs.exit and obs.enemies[1].attackable, "An unfinished fight must remain active")
     room.IsClear, entities = original, {}
+end)
+test("a nearby Stoney cannot hold aim while a vulnerable enemy survives", function()
+    local stoney, enemy = fakeEntity(20), fakeEntity(20)
+    local old = room.IsClear
+    room.IsClear = function()
+        return false
+    end
+    stoney.Type, stoney.Position, stoney.CollisionDamage =
+        EntityType.ENTITY_STONEY, Vector(240, 160), 0
+    enemy.Position = Vector(200, 300)
+    entities = { stoney, enemy }
+    for _, authority in ipairs({ 0, 1 }) do
+        localInfo.authority = authority
+        enemy.IsVulnerableEnemy = function()
+            return authority == 1
+        end
+        local view = assert(observe.read(201, localInfo))
+        local memory = { style = "balanced", targetId = view.enemies[1].id }
+        local target = assert(combat.focus(view, memory))
+        assert(target.y == 300 and #view.dangers == 1, "A Stoney distracted the bot")
+    end
+    localInfo.authority, room.IsClear, entities = 0, old, {}
+end)
+test("both seats route past a dormant Stonehead after clearing the room", function()
+    local head = fakeEntity(EntityType.ENTITY_STONEHEAD)
+    head.Position, head.Size, head.CollisionDamage = Vector(200, 160), 20, 0
+    head.ToNPC = function()
+        return head
+    end
+    head.EntityCollisionClass = 0
+    entities = { head }
+    for _, authority in ipairs({ 0, 1 }) do
+        localInfo.authority = authority
+        local view = assert(observe.read(204, localInfo))
+        assert(not combat.target(view, "balanced"), "Kept shooting a cleared-room Stonehead")
+        local bot, source, obs = fixture()
+        obs.map.zones, obs.enemies, obs.dangers = view.map.zones, view.enemies, view.dangers
+        local p = obs.actor
+        p.x = authority == 1 and 223 or 385
+        obs.doors = { door(0, "boss", { x = 0, dx = -1, boss = true }) }
+        bot.command("on")
+        local crossed = false
+        for tick = 1, 480 do
+            bot.step(tick)
+            local mask = source.mask
+            assert(mask & 240 == 0 and bot.state == "running")
+            local dx = ((mask & 2) ~= 0 and 1 or 0) - ((mask & 1) ~= 0 and 1 or 0)
+            local dy = ((mask & 8) ~= 0 and 1 or 0) - ((mask & 4) ~= 0 and 1 or 0)
+            local scale = dx ~= 0 and dy ~= 0 and 0.7071 or 1
+            p.vx, p.vy =
+                p.vx * 0.88 + dx * scale * 260 * 0.12, p.vy * 0.88 + dy * scale * 260 * 0.12
+            local x, y = p.x + p.vx / 60, p.y + p.vy / 60
+            if (x - 200) ^ 2 + (y - 160) ^ 2 >= 23 ^ 2 then
+                p.x, p.y = x, y
+            end
+            if p.x <= 0 and math.abs(p.y - 160) < 20 then
+                crossed = true
+                break
+            end
+        end
+        assert(crossed, "Stalled against the solid body on the way to the boss")
+    end
+    localInfo.authority = 0
+    head.CollisionDamage = 1
+    local view = assert(observe.read(205, localInfo))
+    assert(#view.dangers == 1 and view.dangers[1].contact)
+    local old = room.IsClear
+    room.IsClear = function()
+        return false
+    end
+    assert(observe.read(206, localInfo).enemies[1].attackable)
+    room.IsClear, entities = old, {}
+    assert(#observe.read(207, localInfo).map.zones == 0)
 end)
 test("machines are obstacles even when replica entity collisions are disabled", function()
     local machine = fakeEntity(6)

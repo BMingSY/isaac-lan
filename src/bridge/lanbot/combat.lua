@@ -22,6 +22,7 @@ return function(nav, hazards, items)
     local sharedTargetCost, maxTargetCost = 85, 170
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
+    local crossingRangeWeight, maxLaneDelay = 0.5, 0.25
     local bossRangeFraction, landingClearance = 0.9, 1.75
     -- Prefer separate shooting positions, but don't turn an ally into a
     -- solid obstacle in a doorway or a reason to run through a projectile.
@@ -146,13 +147,44 @@ return function(nav, hazards, items)
             end
         end
     end
+    local tapRangeFraction, tapHorizon = 0.75, 0.35
+    local contactSteps, tapSteps = 16, 1
+    local function loneBoss(obs, enemy)
+        return enemy and enemy.boss and enemy.contact and not obs.actor.melee and #obs.dangers == 1
+    end
+    local function needsLeadRoom(obs, boss)
+        local p, control = obs.actor, obs.controlDelay or 1 / 30
+        local travel = (control - 1 / 30) * p.speed
+        -- Extra space helps once commands in flight consume the range reserve.
+        -- Beyond contact distance even a short tap can overshoot the lane.
+        return p.tearSpeed
+            and control <= maxLaneDelay
+            and travel > p.range * (1 - bossRangeFraction)
+            and travel <= p.radius + boss.radius
+    end
     function combat.goal(obs, target, style, available, previous)
         local p, settings = obs.actor, combat.styles[style]
         local distance = math.max(p.radius + target.radius + 18, p.range * settings.distance)
         -- Against a lone contact boss allow time to sidestep its first rush.
         -- Keep normal lanes during volleys, with adds, and for melee swings.
-        if target.boss and target.contact and not p.melee and #obs.dangers == 1 then
+        if loneBoss(obs, target) then
             distance = math.max(distance, p.range * bossRangeFraction)
+            if needsLeadRoom(obs, target) then
+                -- Aim at the near edge, with one render step to spare.
+                distance = math.max(distance, p.range + target.radius - p.speed / 60)
+            end
+        end
+        -- Shorten tear flight against a crossing target before it can turn.
+        -- Don't close on an incoming charge or chase a faster enemy.
+        if p.tearSpeed and not target.boss then
+            local horizontal = math.abs(target.x - p.x) >= math.abs(target.y - p.y)
+            local lateral = math.abs(horizontal and (target.vy or 0) or (target.vx or 0))
+            local along = math.abs(horizontal and (target.vx or 0) or (target.vy or 0))
+            if lateral > along and lateral < p.speed then
+                local lead = p.range * lateral / p.tearSpeed
+                distance =
+                    math.max(p.radius + target.radius + 18, distance - lead * crossingRangeWeight)
+            end
         end
         local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
@@ -300,6 +332,14 @@ return function(nav, hazards, items)
         end
         return (minimumTurns - open) * settings.risk * cornerPenalty
     end
+    local function rushCrosses(obs, boss, vx, vy, horizon, margin)
+        local p = obs.actor
+        if vx * (p.x - boss.x) + vy * (p.y - boss.y) <= 0 then
+            return false
+        end
+        local x, y = boss.x + vx * horizon, boss.y + vy * horizon
+        return nav.segmentDistance(p.x, p.y, boss.x, boss.y, x, y) < p.radius + boss.radius + margin
+    end
     function combat.move(obs, goal, style, previous, door, entering, target)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
@@ -333,6 +373,12 @@ return function(nav, hazards, items)
             end
         end
         local projectilePressure = #obs.dangers > contacts
+        -- Late commands leave too little time to correct a lateral turn.
+        -- Keep scoring range and shot drift even when we drop lane alignment.
+        local align = p.tearSpeed
+            and target
+            and not target.boss
+            and (obs.controlDelay or 0) <= maxLaneDelay
         local delay = math.max(0, (obs.controlDelay or 1 / 30) - 1 / 30)
         local startX, startY, startVx, startVy = p.x, p.y, p.vx, p.vy
         local holdX = ((previous & 2) ~= 0 and 1 or 0) - ((previous & 1) ~= 0 and 1 or 0)
@@ -386,6 +432,25 @@ return function(nav, hazards, items)
                 startVy = 0
             end
             elapsed = elapsed + dt
+        end
+        local boss = obs.dangers[1]
+        local prepare = not obs.clear
+            and not door
+            and loneBoss(obs, boss)
+            and needsLeadRoom(obs, boss)
+        local brake, chargeX, chargeY, preserveLane
+        if prepare then
+            local vx, vy = boss.vx or 0, boss.vy or 0
+            local speed = math.sqrt(vx * vx + vy * vy)
+            local horizon = delay + (obs.age or 0) + contactSteps / 30
+            if speed > p.speed and rushCrosses(obs, boss, vx, vy, horizon, settings.margin) then
+                chargeX, chargeY = vx / speed, vy / speed
+            elseif goal and target and target.id == boss.id then
+                brake = speed < p.speed
+                    and nav.distance(p, boss) >= p.range * tapRangeFraction
+                    and nav.distance(p, goal) < p.speed * tapHorizon
+                preserveLane = combat.aimed(obs, target)
+            end
         end
         local function trajectory(state, direction, steps)
             local x, y, vx, vy = state.x, state.y, state.vx, state.vy
@@ -480,7 +545,13 @@ return function(nav, hazards, items)
                         then
                             nextY, vy = y, 0
                         end
-                        if nextX == x and nextY == y and direction[3] ~= 0 then
+                        -- Tiny residual motion along a wall is not progress
+                        -- when every commanded axis is blocked.
+                        if
+                            direction[3] ~= 0
+                            and (nextX == x or prepare and target and direction[1] == 0)
+                            and (nextY == y or prepare and target and direction[2] == 0)
+                        then
                             score = score + settings.risk * 0.1
                         end
                     elseif arrived then
@@ -540,22 +611,35 @@ return function(nav, hazards, items)
                 score = score
                     + (math.min(dx, dy) + math.abs(math.max(dx, dy) - space)) * distanceWeight
             end
+            if preserveLane then
+                local offset = math.min(math.abs(state.x - boss.x), math.abs(state.y - boss.y))
+                score = score + offset * distanceWeight
+            end
             if surrounded then
                 score = score + escapeCost(obs, state, settings)
             end
             if goal then
-                score = score
-                    + nav.distance({ x = state.progressX, y = state.progressY }, goal)
-                        * distanceWeight
+                local progress = brake and state or { x = state.progressX, y = state.progressY }
+                score = score + nav.distance(progress, goal) * distanceWeight
                 -- Under fire, prefer dodges which leave the target in range.
                 -- The capped cost is far below even one imminent collision.
                 if projectilePressure and target then
                     local range = nav.distance(state, target)
                     -- With commands still in flight leave space to turn before
                     -- the next volley. Don't impose this on urgent escapes.
-                    local near = delay > 0 and p.range * settings.distance or 0
+                    local preferred = p.range * settings.distance
+                    local near = delay > 0 and preferred or 0
                     local excess = math.max(0, range - p.range, near - range)
-                    score = score + math.min(maxRangePenalty, excess * distanceWeight)
+                    local cost = excess * distanceWeight
+                    if align then
+                        -- A safe corner can still leave every firing lane out
+                        -- of reach. Favor positions near either axis at the
+                        -- preferred range, regardless of the current waypoint.
+                        local across =
+                            math.min(math.abs(state.x - target.x), math.abs(state.y - target.y))
+                        cost = cost + across + math.abs(range - preferred)
+                    end
+                    score = score + math.min(maxRangePenalty, cost)
                 end
             end
             return score
@@ -572,10 +656,23 @@ return function(nav, hazards, items)
             time = delay,
         }
         for _, direction in ipairs(directions) do
-            local predicted = trajectory(initial, direction, contact and 16 or 10)
+            local predicted
+            if brake then
+                -- Score a tap followed by the full coast to the edge of range.
+                local prefix = trajectory(initial, direction, tapSteps)
+                predicted = prefix and trajectory(prefix, directions[1], contactSteps - tapSteps)
+            else
+                predicted = trajectory(initial, direction, contact and contactSteps or 10)
+            end
             if predicted then
-                local continuity = direction[3] ~= previous and (contact and 12 or 3) or 0
+                local continuity = direction[3] ~= previous and (contact and not brake and 12 or 3)
+                    or 0
                 local score = value(predicted) + continuity
+                if chargeX then
+                    -- Prefer a lateral escape when a charge can outpace us.
+                    local along = chargeX * direction[1] + chargeY * direction[2]
+                    score = score + settings.risk * math.abs(along)
+                end
                 if score < bestScore then
                     best, bestScore = direction[3], score
                 end
@@ -601,7 +698,14 @@ return function(nav, hazards, items)
             end
         end
         local launch = p.tearSpeed
-            and { x = startX, y = startY, vx = startVx, vy = startVy, opening = restingBoss }
+            and {
+                x = startX,
+                y = startY,
+                vx = startVx,
+                vy = startVy,
+                opening = restingBoss,
+                underFire = projectilePressure,
+            }
         return best, bestScore, evaluated, launch
     end
     function combat.aimed(obs, target)
@@ -715,9 +819,17 @@ return function(nav, hazards, items)
                     end
                     return shot
                 end
-                -- A turning target can invalidate a constant-velocity estimate.
+                -- Dodging can carry tears past even a stationary target.
                 -- Keep occasional direct shots if no intercept opens up.
-                if aimed and focus and ((target.vx or 0) ~= 0 or (target.vy or 0) ~= 0) then
+                if
+                    aimed
+                    and focus
+                    and (
+                        (target.vx or 0) ~= 0
+                        or (target.vy or 0) ~= 0
+                        or launch and launch.underFire and not target.boss
+                    )
+                then
                     focus.directAt = focus.directAt or obs.frame + directFallback
                     if obs.frame < focus.directAt then
                         return 0

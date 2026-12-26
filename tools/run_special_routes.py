@@ -2,12 +2,19 @@
 """Run selected character, route, Greed and LANBOT fixtures with one protected native pair."""
 
 import argparse
-from testing.special_routes import lanbot_behavior_passed, lanbot_greed_result
 import json
 from pathlib import Path
 import re
 import subprocess
-from testing.special_routes import CASES, DIAGNOSTICS, build
+from testing.special_routes import (
+    CASES,
+    DIAGNOSTICS,
+    LANBOT_DECISION_ERROR,
+    build,
+    lanbot_behavior_passed,
+    lanbot_greed_result,
+    lanbot_run_result,
+)
 from testing.results import finish_run
 from testing.lockstep import check_lockstep
 from testing.delivery import analyze_delivery, assess_delivery, validate_delivery_limits
@@ -112,6 +119,8 @@ def main():
         parser.error("The LANBOT first-floor campaign must run last")
     if "lanbot-greed" in cases and cases[-1] != "lanbot-greed":
         parser.error("The LANBOT Greed challenge must run last")
+    if "lanbot-run" in cases and cases[-1] != "lanbot-run":
+        parser.error("The LANBOT unassisted run must run last")
     labs = validate_owned_labs(
         [args.host.resolve(), args.client.resolve()], args.output.resolve(), count=None
     )
@@ -153,6 +162,7 @@ def main():
                 "greedier",
                 "lanbot-campaign",
                 "lanbot-greed",
+                "lanbot-run",
             )
         )
         else "900",
@@ -200,6 +210,7 @@ def main():
             "greedier",
             "lanbot-campaign",
             "lanbot-greed",
+            "lanbot-run",
         )
     ):
         command.append("--endings-fixture")
@@ -232,6 +243,7 @@ def main():
                 "greedier",
                 "lanbot-campaign",
                 "lanbot-greed",
+                "lanbot-run",
             )
         ):
             # Prerequisite unlocks can queue native achievement screens and
@@ -287,6 +299,8 @@ def main():
                             and "LANBOT_SPIDERS " in line
                             or name == "lanbot-greed"
                             and "LANBOT_GREED " in line
+                            or name == "lanbot-run"
+                            and ("LANBOT_RUN " in line or LANBOT_DECISION_ERROR in line)
                             or name == "shared-curses"
                             and "SHARED_CURSES " in line
                             or name == "shared-deals"
@@ -398,9 +412,29 @@ def main():
             except (ValueError, KeyError) as error:
                 report["passed"] = False
                 report["lanbot_greed_error"] = str(error)
+        if "lanbot-run" in cases:
+            run = report["cases"]["lanbot-run"]
+            try:
+                report["lanbot_run"] = lanbot_run_result(
+                    run["host"]["checkpoints"], run["client"]["checkpoints"]
+                )
+                report["passed"] = (
+                    report["passed"] and report["lanbot_run"]["outcome"] != "bot_error"
+                )
+            except (ValueError, KeyError) as error:
+                report["passed"] = False
+                report["lanbot_run_error"] = str(error)
         if all(
             name
-            in ("greed", "greedier", "lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed")
+            in (
+                "greed",
+                "greedier",
+                "lanbot",
+                "lanbot-campaign",
+                "lanbot-spiders",
+                "lanbot-greed",
+                "lanbot-run",
+            )
             for name in cases
         ):
             report["native_game_starts"] = {}

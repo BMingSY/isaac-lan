@@ -153,9 +153,8 @@ if not ok then assert(message:find("A shot failed to hand over: still", 1, true)
     )
 
 
-@pytest.mark.parametrize("case", ["home", "home-debug", "dogma-warning"])
-@pytest.mark.parametrize("lockstep", [False, True])
-def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case, lockstep):
+@pytest.fixture
+def special_runner(tmp_path, monkeypatch):
     import run_special_routes as runner
 
     labs = [tmp_path / role for role in ("host", "client")]
@@ -182,11 +181,18 @@ def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case
             str(labs[1]),
             "--output",
             str(output),
-            "--case",
-            case,
-            *(["--lockstep"] if lockstep else []),
         ],
     )
+    return runner, labs, output
+
+
+@pytest.mark.parametrize("case", ["home", "home-debug", "dogma-warning"])
+@pytest.mark.parametrize("lockstep", [False, True])
+def test_home_scenarios_prepare_azazel_before_launch(special_runner, monkeypatch, case, lockstep):
+    runner, labs, output = special_runner
+    sys.argv.extend(["--case", case])
+    if lockstep:
+        sys.argv.append("--lockstep")
     commands = []
 
     def stop_before_launch(command, **kwargs):
@@ -202,6 +208,54 @@ def test_home_scenarios_prepare_azazel_before_launch(tmp_path, monkeypatch, case
     assert report["restored"] and not report["passed"]
     for lab in labs:
         assert (log_path(lab).parent / "options.ini").read_text() == "PopUps=1\n"
+
+
+@pytest.mark.parametrize(
+    "outcome", ["death", "timeout", "stalled", "bot_error", "missing_peer", "late_error"]
+)
+def test_lanbot_run_observation_is_distinct_from_victory(special_runner, monkeypatch, outcome):
+    runner, _, output = special_runner
+    sys.argv.extend(["--case", "lanbot-run"])
+
+    def observed(command, **kwargs):
+        for role in ("host", "client"):
+            path = output / "engine" / role
+            path.mkdir(parents=True)
+            (path / "probe.log").write_text("network_engine_start=REQUESTED")
+            lines = ["LAN_NETWORK SPECIAL_CASE_PASS index=1"]
+            if role == "host":
+                reason = "death" if outcome in ("missing_peer", "late_error") else outcome
+                lines.append(
+                    f"LAN_NETWORK LANBOT_RUN RESULT outcome={reason} cleared=false stage=1 rooms=5 "
+                    "cleared_rooms=3 shots0=100 shots1=70 hits0=3 hits1=4 simulation_s=180.00 native_ending=false"
+                )
+            if role == "client" and outcome == "late_error":
+                lines.append("ISAAC_LAN LANBOT error=decision failure after last status")
+            if role == "host" or outcome != "missing_peer":
+                lines.append(
+                    "LAN_NETWORK LANBOT_RUN PASS attempt observed move_inputs=89 shoot_inputs=39"
+                )
+            (path / "log.txt").write_text("\n".join(lines))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runner, "run_engine", observed)
+    failed = outcome in ("bot_error", "missing_peer", "late_error")
+    assert runner.main() == int(failed)
+    report = json.loads((output / "report.json").read_text())
+    assert report["restored"] and report["passed"] != failed
+    if outcome in ("missing_peer", "late_error"):
+        assert report["lanbot_run_error"]
+    else:
+        run = report["lanbot_run"]
+        assert run["outcome"] == outcome and not run["cleared"] and not run["native_ending"]
+
+
+def test_lanbot_run_must_be_last(special_runner):
+    runner, _, output = special_runner
+    sys.argv.extend(["--case", "lanbot-run", "--case", "lanbot"])
+    with pytest.raises(SystemExit) as error:
+        runner.main()
+    assert error.value.code == 2 and not output.exists()
 
 
 @pytest.mark.parametrize(
@@ -855,6 +909,7 @@ return {
         "lanbot_campaign",
         "lanbot_spiders",
         "lanbot_greed",
+        "lanbot_run",
         "local_hud",
         "guest_visuals",
         "character_revival",
@@ -873,6 +928,7 @@ return {
         (["greed", "greedier", "endings"], True),
         (["lobby-solo", "lobby-companion", "lobby-bots", "lobby-teamwork"], False),
         (["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"], False),
+        (["lanbot", "lanbot-run"], False),
         (["campaign", "ascent-compat"], False),
         (["local-hud", "guest-visuals", "character-revival"], False),
         (["item-room-effects", "abyss-escape", "beast-layering"], False),

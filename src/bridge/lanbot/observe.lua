@@ -568,6 +568,14 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 result.breakables[#result.breakables + 1] = value
                             end
                         end
+                    elseif npc and e.Type == EntityType.ENTITY_STONEHEAD and result.clear then
+                        -- Dormant heads still block walking. Replicas can list
+                        -- them as active even after the room is cleared.
+                        map.zones[#map.zones + 1] = value
+                        if (e.CollisionDamage or 0) > 0 and not friendly(e) then
+                            value.contact, value.chaseSpeed = true, 0
+                            result.dangers[#result.dangers + 1] = value
+                        end
                     elseif
                         npc
                         and e:IsActiveEnemy(false)
@@ -575,7 +583,10 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         and not friendly(e)
                     then
                         local targetable = (e:GetEntityFlags() & EntityFlag.FLAG_NO_TARGET) == 0
+                        -- Replicas cannot use vulnerability to filter Stoney.
+                        -- Keep its body in view without locking aim on it.
                         value.attackable = targetable
+                            and e.Type ~= EntityType.ENTITY_STONEY
                             and not e:IsInvincible()
                             and (info.authority == 0 or e:IsVulnerableEnemy())
                         value.boss = e:IsBoss()
