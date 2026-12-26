@@ -5,7 +5,7 @@ return function(env)
         { RoomType.ROOM_TREASURE, RoomType.ROOM_SHOP, RoomType.ROOM_LIBRARY, RoomType.ROOM_ARCADE }
     local targets = { 16, 8, 4, 4 }
     local stage, number, selected, source, since, controls, price, purchased, currency
-    local replica = {}
+    local replica, checkedShops = {}, {}
     local function mark(value)
         stage, since = value, Game():GetFrameCount()
     end
@@ -160,8 +160,10 @@ return function(env)
             report("BATTLE PASS native cross-pool quality rewards and Chaos cleanup")
         end)
     end
-    local function nextCase()
-        number = (number or 0) + 1
+    local function nextCase(anotherShop)
+        if not anotherShop then
+            number = (number or 0) + 1
+        end
         if not types[number] then
             native.api_move(0, env.rules.center, 0)
             native.api_move(1, env.rules.center, 0)
@@ -172,7 +174,11 @@ return function(env)
         selected, source = nil, nil
         for index = 0, level:GetRooms().Size - 1 do
             local desc = level:GetRooms():Get(index)
-            if desc.SafeGridIndex >= 0 and desc.Data.Type == types[number] then
+            if
+                desc.SafeGridIndex >= 0
+                and desc.Data.Type == types[number]
+                and not checkedShops[desc.SafeGridIndex]
+            then
                 if number > 2 then
                     selected = desc.SafeGridIndex
                     break
@@ -189,7 +195,11 @@ return function(env)
                 end
             end
         end
-        assert(selected, "Missing reachable resource sample")
+        assert(
+            selected,
+            anotherShop and "No reachable shop sells a key or bomb"
+                or "Missing reachable resource sample"
+        )
         assert(native.api_move(0, source or selected, 0))
         mark("arrive")
     end
@@ -268,7 +278,13 @@ return function(env)
                     end
                 end
                 if number == 2 then
-                    assert(paid, "Shop has no paid resource pickup")
+                    -- Native stock may consist entirely of pills or cards. Keep
+                    -- the purchase assertion on a consumable with a counter.
+                    if not paid then
+                        checkedShops[selected] = true
+                        report("BATTLE shop lacks a key or bomb, sampling another room")
+                        return
+                    end
                     currency = {
                         coins = player:GetNumCoins(),
                         keys = player:GetNumKeys(),
@@ -283,7 +299,7 @@ return function(env)
                 end
             end)
             if stage ~= "unpaid" then
-                nextCase()
+                nextCase(checkedShops[selected])
             end
         elseif stage == "unpaid" and elapsed > 30 then
             actor(0, function(player)
