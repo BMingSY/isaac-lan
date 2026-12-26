@@ -469,6 +469,9 @@ if enabled and not resume then
     end, function()
         assert(health(1) == 23, "Continuous laser did not accumulate raw damage")
         report("native_laser_cadence", nativeLaserHits)
+        -- The frozen target can thaw while the next case waits for the
+        -- players' native hurt cooldowns. Remove it before that wait.
+        clear()
     end)
     add("laser_ring_edge", function(at)
         if at == 0 then
