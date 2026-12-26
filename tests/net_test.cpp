@@ -1221,7 +1221,56 @@ void renderInputs() {
         "PASS mixed 30/60 Hz guest samples coalesce into 30 Hz host steps with one-shot edges and "
         "acknowledgements");
 }
+void inputBlackout() {
+    // 60 Hz input, 250 ms blackout starting at the press. Drop one more
+    // realtime packet after recovery and delay the reliable copy by 2 s.
+    constexpr unsigned blackoutSamples = 15, recoveryDeadline = 21, delayed = 130;
+    Peer sender;
+    InputEvents receiver;
+    const InputRoom room{0, 84, 0};
+    InputFrame tap;
+    tap.triggered = 1u << isaac::input::action::item;
+    tap.values[isaac::input::action::item] = maxInputValue;
+    unsigned copies = 0, arrived = 0, actions = 0;
+    bool dropped = false;
+    for (unsigned n = 0; n <= delayed; ++n) {
+        sender.submitInput({n, n == 0 ? tap : InputFrame{}, room});
+        Reader reader(sender.unsentTail(Message::input).subspan(1));
+        const auto current = readInput(reader);
+        require(current.sequence == n && !current.input.triggered &&
+                    (n == 0 || current.input.values == InputFrame{}.values),
+                "Repeating a press prolonged the held input");
+        const auto count = reader.u8();
+        require(count <= 1, "Repeated the same press in a single packet");
+        if (count) {
+            const auto event = readInputEvent(reader);
+            ++copies;
+            if (n >= blackoutSamples) {
+                if (dropped) {
+                    receiver.receive(event);
+                    receiver.receive(event);
+                }
+                dropped = true;
+            }
+        }
+        reader.finish();
+        if (n == delayed) {
+            const auto& reliable = sender.outgoing.front();
+            Reader edges(std::span<const std::uint8_t>(reliable).subspan(1));
+            receiver.receive(readInputEvent(edges));
+            edges.finish();
+        }
+        if (const auto used = receiver.consume(n, room, true)) {
+            require(used == tap.triggered, "Recovered press changed");
+            ++actions;
+            arrived = n;
+        }
+    }
+    require(actions == 1 && arrived <= recoveryDeadline, "Tap lost across a 250 ms blackout");
+    require(copies <= 13, "Blackout protection increased the realtime byte budget");
+}
 void inputBackpressure() {
+    inputBlackout();
     Group group(2);
     group.ready();
     group.step(0);

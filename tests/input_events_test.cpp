@@ -12,7 +12,7 @@ int main() {
     receiver.receive(second);
     require(!receiver.consume(2, room, true), "A later press overtook a missing predecessor");
     // Only the next held sample survives; it carries both recent events.
-    const auto message = inputMessage({3, {}, room}, sender.recent());
+    const auto message = inputMessage({3, {}, room}, sender.recent(3));
     require(message.bytes.size() < 1200, "Repeated input exceeded one datagram");
     Reader r(std::span(message.bytes).subspan(1));
     const auto held = readInput(r);
@@ -48,11 +48,11 @@ int main() {
     receiver.receive(*sender.submit({131, press, nextFloor}));
     require(receiver.consume(131, nextFloor, true) == press.triggered,
             "Expired input left a permanent ordinal gap");
-    sender.submit({144, {}, nextFloor});
-    require(sender.recent().empty(), "Old events wasted bandwidth indefinitely");
-    for (unsigned sequence = 145; sequence < 155; ++sequence)
+    sender.submit({152, {}, nextFloor});
+    require(sender.recent(152).empty(), "Old events wasted bandwidth indefinitely");
+    for (unsigned sequence = 153; sequence < 163; ++sequence)
         sender.submit({sequence, press, nextFloor});
-    require(sender.recent().size() == maxRepeatedInputEvents, "Repeated history grew unbounded");
+    require(sender.recent(162).size() == maxRepeatedInputEvents, "Repeated history grew unbounded");
     receiver = {};
     sender = {};
     receiver.receive(*sender.submit({0, press, room}));

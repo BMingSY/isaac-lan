@@ -13,6 +13,7 @@ local linked, chosen, finished = false, false, false
 local nextAction, releaseAt, previousTick, verified = 120, 0, -1, -1
 local lastAuthority, settled = nil, 0
 local sourceRoom
+local received = 0
 local enemies, combatSamples = {}, 0
 local function report(message)
     Isaac.DebugString("LAN_NETWORK WEAK_NET " .. message)
@@ -72,7 +73,8 @@ function _IsaacLanFrame()
     native.test_gamepad(buttons, active)
     if verified >= finishTick and not finished then
         if host then
-            assert(used == actionCount, "An active-item press was lost")
+            assert(received == actionCount, "Host received " .. received .. " active-item presses")
+            assert(used == actionCount, "Host executed " .. used .. " active-item presses")
         else
             assert(
                 sent == actionCount and confirmed == actionCount,
@@ -89,6 +91,14 @@ end
 native.net_gate = function(capture, before, collect, restore, present, beginFloor)
     return gate(capture, function(tick, count, bytes)
         before(tick, count, bytes)
+        local input = _IsaacLanTestInput.decode(bytes, 1)
+        local action = ButtonAction.ACTION_ITEM
+        if input.triggered & (1 << action) ~= 0 then
+            received = received + 1
+            report(
+                "EDGE tick=" .. tick .. " count=" .. received .. " held=" .. input.values[action]
+            )
+        end
         if tick == 0 then
             local room = Game():GetRoom()
             for index = 0, room:GetGridSize() - 1 do
@@ -172,13 +182,17 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
     end, function(slot, tick)
         local bytes, stable = collect(slot, tick)
         if slot == 1 then
-            report("VIEW tick=" .. tick .. " ms=" .. Isaac.GetTime())
+            report("VIEW tick=" .. tick .. " ms=" .. native.api_info().nowMs)
         end
         return bytes, stable
     end, function(bytes, tick, ack, betweenUpdates, stable)
-        if restore(bytes, tick, ack, betweenUpdates, stable) == false then
-            return false
+        -- Use one OS uptime clock for both processes. Exclude the fixture's
+        -- second decode and verification work from the application timestamp.
+        local applied, invalidated = restore(bytes, tick, ack, betweenUpdates, stable)
+        if applied == false then
+            return false, invalidated
         end
+        local appliedAt = native.api_info().nowMs
         local value = worldSchema.unpack(_IsaacLanState.decode(bytes, stable), tick)
         if tick >= combatStart + 30 and tick < combatEnd and tick ~= previousTick then
             local count = 0
@@ -210,7 +224,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if tick ~= previousTick then
             samples = samples + 1
             previousTick = tick
-            report("APPLY tick=" .. tick .. " ms=" .. Isaac.GetTime() .. " ack=" .. ack)
+            report("APPLY tick=" .. tick .. " ms=" .. appliedAt .. " ack=" .. ack)
         end
     end, present, beginFloor)
 end

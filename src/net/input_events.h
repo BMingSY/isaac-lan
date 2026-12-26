@@ -1,20 +1,25 @@
 #pragma once
 #include "net/messages.h"
+#include <array>
 #include <map>
 
 namespace isaac::lan {
 // Reliable events and their short-lived realtime copies share an ordinal.
 // Wait for missing predecessors, then consume each press on its own host update.
 class InputEvents {
-    static constexpr std::uint32_t repeatSampleAge = 12, maxSampleAge = 120, maxPending = 128;
+    // Keep 13 copies per press. Space out the tail so realtime packets
+    // still cover a 250 ms blackout at 60 Hz while reliable retry backs off.
+    static constexpr std::uint32_t continuousAge = 8, maxSampleAge = 120, maxPending = 128;
+    static constexpr std::array<std::uint32_t, 4> laterAges{10, 12, 16, 20};
     std::uint32_t sent = 0, consumed = 0;
     std::vector<InputEvent> repeated;
+    std::array<InputEvent, maxRepeatedInputEvents> copies{};
     std::map<std::uint32_t, InputSample> pending;
 
   public:
     std::optional<InputEvent> submit(const InputSample& sample) {
         std::erase_if(repeated, [&](const auto& event) {
-            return sample.sequence - event.sample.sequence > repeatSampleAge;
+            return sample.sequence - event.sample.sequence > laterAges.back();
         });
         if (!sample.input.triggered)
             return {};
@@ -23,8 +28,15 @@ class InputEvents {
         repeated.push_back({++sent, sample});
         return repeated.back();
     }
-    std::span<const InputEvent> recent() const {
-        return repeated;
+    std::span<const InputEvent> recent(std::uint32_t sequence) {
+        if (repeated.empty() || sequence - repeated.front().sample.sequence <= continuousAge)
+            return repeated;
+        const auto end =
+            std::copy_if(repeated.begin(), repeated.end(), copies.begin(), [&](const auto& event) {
+                const auto age = sequence - event.sample.sequence;
+                return age <= continuousAge || std::ranges::find(laterAges, age) != laterAges.end();
+            });
+        return {copies.begin(), end};
     }
     void receive(const InputEvent& event) {
         if (!event.id || !event.sample.input.triggered)

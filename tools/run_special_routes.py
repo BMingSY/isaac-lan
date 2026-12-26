@@ -17,7 +17,13 @@ from testing.special_routes import (
 )
 from testing.results import finish_run
 from testing.lockstep import check_lockstep
-from testing.delivery import analyze_delivery, assess_delivery, validate_delivery_limits
+from testing.delivery import (
+    analyze_delivery,
+    assess_delivery,
+    delivery_costs,
+    validate_delivery_limits,
+    windows_clock,
+)
 from testing.input_response import measure as measure_response, passed as response_passed
 from testing.engine import configure_interrupts, engine_command, run_engine
 from lab_profile import validate_labs as validate_owned_labs
@@ -264,6 +270,7 @@ def main():
                         text += f"\n{setting}\n"
                 options.write_text(text)
             report["native_options"] = native_options
+        anchor = windows_clock() if "weak-network" in cases and args.relay_control else None
         with (output / "engine.log").open("w") as log:
             result = run_engine(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         for index, name in enumerate(cases, 1):
@@ -356,10 +363,18 @@ def main():
         if "weak-network" in cases and all(
             peer["passed"] for peer in report["cases"]["weak-network"].values()
         ):
+            engine = output / "engine"
+            profile = json.loads((engine / "result.json").read_text()).get("relay_profile")
+            if args.relay_control and not profile:
+                raise ValueError("Missing weak-network relay evidence")
             report["delivery"] = analyze_delivery(
                 (output / "engine/host/log.txt").read_text(errors="replace"),
                 (output / "engine/client/log.txt").read_text(errors="replace"),
+                relay=profile,
+                anchor=anchor,
             )
+            if args.performance and len(cases) == 1:
+                report["delivery_costs"] = delivery_costs(engine)
             report["delivery_acceptance"] = assess_delivery(report["delivery"], delivery_limits)
             report["passed"] = report["passed"] and report["delivery_acceptance"]["passed"]
         if "input-response" in cases and all(
