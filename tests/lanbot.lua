@@ -3466,6 +3466,44 @@ test("adapter avoids hostile creep and respects flight and friendly ownership", 
     assert(#observe.read(3, localInfo).dangers == 0)
     entities = {}
 end)
+test("clear-room travel retains the safe lane after a spike-room button is pressed", function()
+    local bot, source, obs = fixture()
+    obs.map.zones = {
+        { id = "spikes:1", x = 120, y = 200, radius = 19, spike = true },
+        { id = "spikes:2", x = 200, y = 200, radius = 19, spike = true },
+    }
+    obs.dangers = obs.map.zones
+    obs.doors = { door(3, "0:2", { x = 160, y = 360, dx = 0, dy = 1 }) }
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(
+        bot.task == "move_to_door" and (source.mask & 15) == 8,
+        "Would not enter the safe gap after clearing"
+    )
+    assert(not nav.line(obs.map, obs.actor, obs.dangers[1], obs.actor.radius))
+    assert(not nav.line(obs.map, obs.actor, obs.dangers[2], obs.actor.radius))
+end)
+test("the safe approach to a timed spike lets a replica clear its arrival door", function()
+    local bot, source, obs = fixture()
+    obs.actor.x, obs.actor.y = 310, 384.6
+    obs.doors = { door(3, "0:84", { x = 320, y = 440, dx = 0, dy = 1 }) }
+    obs.map.x, obs.map.y, obs.map.width, obs.map.height = 40, 120, 15, 9
+    obs.map.timed = true
+    obs.controlDelay, obs.age = nav.controlDelay(150), 0.06
+    local spike =
+        { id = "spikes:82", x = 320, y = 320, radius = 19, spike = true, timed = true, safeFor = 0 }
+    obs.map.zones, obs.dangers = { spike }, { spike }
+    for i = 1, 135 do
+        local point = nav.position(obs.map, i)
+        obs.map.walk[i] = point.x == 320 and point.y <= 400
+    end
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "leave_door" and source.mask & 4 ~= 0)
+    assert(not nav.line(obs.map, obs.actor, spike, obs.actor.radius))
+end)
 test("cleared retracted spikes pass; unknown and active spikes still block", function()
     local getGrid, isClear = room.GetGridEntity, room.IsClear
     local spike = { State = 1, Timeout = -1 }

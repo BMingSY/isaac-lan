@@ -44,7 +44,8 @@ return function(nav)
                 -- Navigation already forbids these stationary contacts.
                 -- Projectile margins can pin a bot against a wall beside a
                 -- fireplace or close a one-tile path to a button.
-                local fixed = pressing and danger.spike or obs.clear and danger.clearable
+                local fixed = danger.spike and (pressing or obs.clear)
+                    or obs.clear and danger.clearable
                 local margin = fixed and fixedMargin or settings.margin + age * 30
                 local radius = obs.actor.radius + danger.radius + margin
                 if danger.contact then
