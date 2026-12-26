@@ -312,6 +312,90 @@ test("explore ignores known exit until next", function()
     plan:observe(obs)
     assert(not plan.advance and not plan:nextExit())
 end)
+test("run finishes a reachable side branch before entering the boss room", function()
+    local plan, obs = planner.new(), snapshot()
+    obs.doors = { door(1, "0:branch"), door(2, "0:fork") }
+    plan:observe(obs)
+    obs.room = "0:fork"
+    obs.doors = { door(0, "0:1"), door(1, "0:boss", { boss = true }) }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:1")
+    plan:block("door:1:0:boss", obs.frame + 10)
+    plan:block("door:0:0:1", obs.frame + 5)
+    assert(select(2, plan:choose(obs, "run", "balanced")) == "route_blocked")
+    obs.frame = obs.frame + 5
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:1")
+    obs.frame = obs.frame + 5
+    plan:block("door:0:0:1", obs.frame + 5)
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:boss")
+end)
+test("a nearby branch beats a round trip to a distant treasure room", function()
+    local plan, obs = planner.new(), snapshot()
+    obs.doors = { door(1, "0:gold", { treasure = true }), door(2, "0:fork") }
+    plan:observe(obs)
+    obs.room = "0:fork"
+    obs.doors = { door(0, "0:1"), door(1, "0:branch") }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:branch")
+    obs.room, obs.doors = "0:branch", { door(0, "0:fork") }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:fork")
+end)
+test("save the last key for treasure until free branches are exhausted", function()
+    local plan, obs = planner.new(), snapshot()
+    local shop = door(0, "0:shop", { shop = true, locked = true, open = false })
+    local branch = door(1, "0:branch")
+    local vault = door(2, "0:gold", { treasure = true, locked = true, open = false })
+    obs.actor.keys, obs.doors = 1, { shop, branch }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door == branch)
+    obs.doors = { shop, branch, vault }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door == vault)
+    assert(plan:choose(obs, "run", "cautious").door == branch)
+    obs.doors = { shop, vault }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "cautious").door == vault)
+    obs.actor.keys = 0
+    assert(select(2, plan:choose(obs, "run", "balanced")) == "resource_missing")
+    obs.actor.keys, obs.doors = 1, { shop }
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").door == shop)
+end)
+test("equal routes favor the nearer door and keep it while taking a detour", function()
+    local plan, obs = planner.new(), snapshot()
+    local far = door(0, "0:left", { x = 0, dx = -1 })
+    local near = door(2, "0:right")
+    obs.actor.x, obs.doors = 320, { far, near }
+    plan:observe(obs)
+    local goal = plan:choose(obs, "explore", "balanced")
+    assert(goal.door == near and plan:waypoint(obs, goal))
+    obs.actor.x = 180
+    assert(plan:choose(obs, "explore", "balanced").door == near)
+    near.open = false
+    plan:observe(obs)
+    assert(plan:choose(obs, "explore", "balanced").door == far)
+end)
+test("pickup contact times out without claiming the reward and can be retried", function()
+    local plan, obs = planner.new(), snapshot()
+    obs.boss = true
+    obs.pickups = { { id = "reward", x = obs.actor.x, y = obs.actor.y, collectible = true } }
+    obs.doors = { door(2, "0:next") }
+    plan:observe(obs)
+    local goal = plan:choose(obs, "run", "balanced")
+    assert(goal.task == "pickup" and plan:waypoint(obs, goal))
+    obs.frame = 182
+    plan:observe(obs)
+    assert(select(2, plan:waypoint(obs, goal)) == "route_blocked")
+    assert(not plan.bossClaims[obs.room])
+    assert(plan:choose(obs, "run", "balanced").door.to == "0:next")
+    obs.frame = obs.frame + 300
+    plan:observe(obs)
+    assert(plan:choose(obs, "run", "balanced").id == "reward")
+    obs.pickups = {}
+    plan:observe(obs)
+    assert(plan.bossClaims[obs.room] == 1)
+end)
 test("follow catches up, keeps its distance, stops on disconnect and leaves loot alone", function()
     local bot, _, obs = fixture()
     obs.leader = { owner = 2, room = obs.room, x = 350, y = 160 }

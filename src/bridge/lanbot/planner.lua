@@ -176,16 +176,58 @@ return function(nav, greed, items)
         }
     end
     local wantsShop = greed.needsShop
+    local branch = { boss = 1, locked = 2, lockedTreasure = 3, regular = 4 }
+    local roomCost = 20
+    local function branchPriority(mode, style, edge, keys)
+        -- Boss rooms often contain the floor exit. Clear other reachable
+        -- branches first so the bot can take that exit without a return trip.
+        if mode == "run" and edge.boss then
+            return branch.boss
+        end
+        if edge.locked then
+            if style == "cautious" then
+                return edge.treasure and branch.lockedTreasure or branch.locked
+            end
+            if keys == 1 and not edge.treasure then
+                return branch.locked
+            end
+        end
+        return branch.regular
+    end
+    local function rankFrontier(obs, mode, style, edge, entry, exitOnly)
+        local score = 100 - entry.distance * roomCost
+        if not obs.greed and not edge.greedExit then
+            local priority = branchPriority(mode, style, edge, obs.actor.keys)
+            -- Prefer treasure at the same depth without abandoning a nearby
+            -- branch to retrace several rooms for it.
+            if mode == "run" and edge.treasure then
+                score = score + roomCost / 2
+            end
+            return priority, score, nav.distance(obs.actor, entry.first or edge)
+        end
+        score = exitOnly and 2000 - entry.distance * roomCost or score - edge.slot * 0.01
+        if mode == "run" then
+            score = score
+                + (edge.boss and 350 or edge.treasure and 250 or 0)
+                + (edge.greedExit and 500 or 0)
+                + (edge.shop and wantsShop(obs) and 700 or 0)
+        end
+        if style == "cautious" and edge.cost then
+            score = score - 300
+        end
+        return branch.regular, score, math.huge
+    end
     function methods:routes(obs, style, exitOnly, treasureOnly, destinationRoom)
         local queue, seen = { { room = obs.room, distance = 0 } }, { [obs.room] = true }
         local best, bestScore, resourceBlocked, pending
+        local bestPriority, bestTravel = branch.regular, math.huge
         local cursor = 1
         while cursor <= #queue and cursor <= 512 do
             local entry = queue[cursor]
             cursor = cursor + 1
             local node = self.nodes[entry.room]
             if node and node.exit and entry.first and exitOnly then
-                local score = 2000 - entry.distance * 20
+                local score = 2000 - entry.distance * roomCost
                 if not bestScore or score > bestScore then
                     best, bestScore = goalForDoor(entry.first), score
                 end
@@ -209,7 +251,7 @@ return function(nav, greed, items)
                                 and items.affordable(pickup.itemScore, pickup.price, obs.actor)
                         )
                     then
-                        local score = 800 - entry.distance * 20
+                        local score = 800 - entry.distance * roomCost
                         if not bestScore or score > bestScore then
                             best, bestScore = goalForDoor(entry.first), score
                         end
@@ -247,24 +289,19 @@ return function(nav, greed, items)
                                     and (not exitOnly or obs.greed and edge.greedExit)
                                     and (not treasureOnly or edge.treasure)
                                 then
-                                    local score = 100 - entry.distance * 20 - slot * 0.01
-                                    if exitOnly then
-                                        score = 2000 - entry.distance * 20
-                                    end
-                                    if self.mode == "run" then
-                                        score = score
-                                            + (edge.boss and 350 or edge.treasure and 250 or 0)
-                                            + (edge.greedExit and 500 or 0)
-                                            + (edge.shop and wantsShop(obs) and 700 or 0)
-                                    end
-                                    if style == "cautious" and edge.cost then
-                                        score = score - 300
-                                    end
+                                    local priority, score, travel =
+                                        rankFrontier(obs, self.mode, style, edge, entry, exitOnly)
                                     if self.goal and self.goal.id == id then
-                                        score = score + 20
+                                        score = score + roomCost
                                     end
-                                    if not bestScore or score > bestScore then
+                                    if
+                                        not bestScore
+                                        or priority > bestPriority
+                                        or priority == bestPriority
+                                            and (score > bestScore or score == bestScore and travel < bestTravel)
+                                    then
                                         best, bestScore = goalForDoor(first), score
+                                        bestPriority, bestTravel = priority, travel
                                     end
                                 end
                             elseif not seen[edge.to] then
@@ -694,9 +731,12 @@ return function(nav, greed, items)
         if obs.clear and not self.waitingTrap and goal.task and goal.task ~= "follow" then
             local distance = nav.distance(p, goal)
             local progress = self.progress
+            -- A pickup can stay visible at point-blank range. Contact alone
+            -- doesn't confirm collection or justify waiting forever.
+            local incomplete = distance > 16 or goal.task == "pickup"
             if not progress or progress.goal ~= self.goal or distance < progress.best - 6 then
                 self.progress = { goal = self.goal, best = distance, frame = obs.frame }
-            elseif distance > 16 and obs.frame - progress.frame > 180 then
+            elseif incomplete and obs.frame - progress.frame > 180 then
                 self:block(goal.id, obs.frame + 300)
                 self.goal, self.path, self.progress = nil, nil, nil
                 return nil, "route_blocked"

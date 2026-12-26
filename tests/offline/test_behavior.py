@@ -108,6 +108,22 @@ def test_explores_room_graph_without_bouncing_or_premature_exit(lua, side, mode)
 
 
 @pytest.mark.parametrize("side", range(4))
+def test_clears_treasure_branch_before_boss_without_return_trip(lua, side):
+    lua.call("bot_rooms_reset", "boss-fork", "run", side, 260)
+    result = lua.call("bot_rooms_step", 1800)
+    assert result[10:12] == [True, True], result
+    assert result[:2] == [3, 1], result
+
+
+@pytest.mark.parametrize("side", range(4))
+def test_uncollected_pickup_does_not_trap_the_explorer(lua, side):
+    lua.call("bot_rooms_reset", "stuck-pickup", "explore", side, 260)
+    result = lua.call("bot_rooms_step", 900)
+    assert result[4:6] == [1, "b"], result
+    assert result[0] == 1 and result[7] == "exploration_complete", result
+
+
+@pytest.mark.parametrize("side", range(4))
 @pytest.mark.parametrize("speed", [160, 400])
 def test_arrival_brakes_outward_inertia_and_leaves_door_in_hold(lua, side, speed):
     lua.call("bot_rooms_reset", "arrival", "hold", side, speed)
