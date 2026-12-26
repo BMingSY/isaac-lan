@@ -171,6 +171,7 @@ def main():
                 or max((s["connections"] for s in samples), default=0) != 1
             ):
                 raise ValueError("Missing evidence of a single impaired guest")
+            report["measured_profile"] = weak
             report["delivery"] = {}
             sources = (engine / "host/log.txt").read_text(errors="replace")
         else:
@@ -191,11 +192,15 @@ def main():
                     log,
                     report["relay"]["resume_times"],
                     anchor,
-                    stall_ms=report["relay"]["stall_ms"] if role == "client" else None,
+                    # The final phase releases the caps. The relay's exit
+                    # settings no longer describe the measured blackout.
+                    stall_ms=weak["stall_ms"] if role == "client" else None,
                 )
-            for step, values in zip(
-                stages, bandwidth.observations(log, stages, split=args.split_party)
-            ):
+            observations = bandwidth.observations(log, stages, split=args.split_party)
+            if args.mixed and role != "host":
+                for values, ages in zip(observations, bandwidth.arrival_ages(sources, log, stages)):
+                    values.update(ages)
+            for step, values in zip(stages, observations):
                 step["peers"][role] = values
         if args.split_party:
             for step in stages:

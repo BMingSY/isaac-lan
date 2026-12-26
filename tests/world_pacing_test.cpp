@@ -129,6 +129,75 @@ static void bottleneck() {
     require(delay / delivered < 0.2, "Realtime pacing retained excessive queue delay");
 }
 
+static void interruptedDelivery() {
+    WorldPacing pacing;
+    auto now = Clock::time_point{};
+    std::uint64_t bytes = 0, milliseconds = 0;
+    const auto sample = [&](int gap, int rtt, unsigned size) {
+        now += std::chrono::milliseconds(gap);
+        milliseconds += gap;
+        bytes += size;
+        pacing.delivery(bytes, milliseconds, rtt, now);
+    };
+    sample(0, 75, 1000);
+    sample(100, 116, 3000);
+    sample(100, 115, 3000);
+    const auto before = pacing.bytesPerSecond();
+    sample(370, 122, 2800);
+    require(pacing.bytesPerSecond() == before && !pacing.optionalBudget(),
+            "A blackout was treated as low throughput or spare capacity");
+    sample(90, 85, 2800);
+    sample(90, 110, 2800);
+    sample(90, 110, 2800);
+    sample(90, 110, 2800);
+    require(pacing.bytesPerSecond() == before, "One noisy window reduced the delivery estimate");
+    for (unsigned i = 0; i < 4; ++i)
+        sample(100, 118, 2800);
+    require(pacing.bytesPerSecond() < before && !pacing.optionalBudget(),
+            "Persistent queue growth after a blackout was ignored");
+}
+
+static void loadSpike() {
+    WorldPacing pacing;
+    auto now = Clock::time_point{};
+    pacing.delivery(0, 0, 85, now);
+    pacing.delivery(4800, 150, 95, now + 150ms);
+    auto healthy = pacing;
+    healthy.startView(3000, now + 180ms);
+    require(healthy.bytesPerSecond() == WorldPacing::initialRate,
+            "Light traffic limited a healthy path");
+    pacing.delivery(5600, 490, 96, now + 490ms);
+    pacing.startView(800, now + 530ms);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "A short outage alone reduced the available rate");
+    pacing.startView(3000, now + 550ms);
+    require(pacing.bytesPerSecond() >= 32000 && pacing.bytesPerSecond() <= 48000,
+            "A sudden large view flooded a recently interrupted path");
+    const auto limited = pacing.bytesPerSecond();
+    pacing.delivery(14000, 670, 90, now + 670ms);
+    pacing.startView(4000, now + 680ms);
+    require(pacing.bytesPerSecond() > limited && pacing.bytesPerSecond() <= limited * 1.08,
+            "A compressed receipt train reset or overshot the pacing probe");
+    // A busy but healthy link may keep probing. The recovery window
+    // grows more slowly while the rate exceeds measured throughput.
+    auto busy = healthy;
+    busy.delivery(5600, 490, 96, now + 490ms);
+    busy.startView(3000, now + 550ms);
+    busy.delivery(10400, 640, 86, now + 640ms);
+    const auto slowGain = busy.bytesPerSecond() / limited;
+    require(slowGain > 1 && slowGain < 1.08, "Recovery probe was unbounded or stalled");
+    pacing = healthy;
+    pacing.delivery(5600, 3490, 96, now + 3490ms);
+    pacing.startView(3000, now + 3500ms);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "An idle link reused a stale measurement");
+    pacing = healthy;
+    pacing.delivery(5600, 490, 96, now + 490ms);
+    pacing.startView(3000, now + 10s);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "Old interruption throttled an unrelated burst");
+}
+
 static void receiverDelivery() {
     WorldPacing pacing;
     auto now = Clock::time_point{};
@@ -167,6 +236,8 @@ int main(int argc, char** argv) {
     return runTests(argc, argv,
                     {{"budget", budget},
                      {"receiver-delivery", receiverDelivery},
+                     {"interrupted-delivery", interruptedDelivery},
+                     {"load-spike", loadSpike},
                      {"feedback", feedback},
                      {"bottleneck", bottleneck},
                      {"path-changes", pathChanges}});

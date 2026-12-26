@@ -482,7 +482,7 @@ struct DatagramConnection {
         }
         if (input)
             message(std::move(*input), codec);
-        constexpr auto qualityInterval = std::chrono::milliseconds(500);
+        constexpr auto qualityInterval = WorldRedundancy::feedbackInterval;
         if (!authority && !closingAt && (shards.quality.completed || shards.quality.discarded) &&
             Clock::now() - qualityAt >= qualityInterval) {
             Writer quality(Message::world);
@@ -618,7 +618,11 @@ struct DatagramConnection {
                 const auto fragmentLimit =
                     peer->mtu - sizeof(ENetProtocolHeader) - sizeof(ENetProtocolSendFragment) -
                     (peer->host->checksum ? sizeof(enet_uint32) : 0) - envelopeHeader;
-                const auto parity = redundancy.parity(Clock::now());
+                const auto parity =
+                    !recovery && state->bytes.size() > fragmentLimit
+                        ? redundancy.selectParity(state->bytes.size(), world.bytesPerSecond(),
+                                                  Clock::now())
+                        : WorldShards::redundancy(state->bytes.size());
                 const auto shardCount = WorldShards::packetCount(state->bytes.size(), parity);
                 if (!recovery && state->bytes.size() > fragmentLimit &&
                     shardCount <= ENET_PEER_UNSEQUENCED_WINDOW_SIZE) {
@@ -682,7 +686,8 @@ struct DatagramConnection {
             if (!world.permitDatagram(datagramCost(shard.size())))
                 break;
             send(shard, worldChannel, outgoingKind);
-            world.transmitted(outgoingTick);
+            const bool repair = outgoingKind == Envelope::shard && WorldShards::isParity(shard);
+            world.transmitted(outgoingTick, Clock::now(), repair ? datagramCost(shard.size()) : 0);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
             outgoingShards.pop_front();

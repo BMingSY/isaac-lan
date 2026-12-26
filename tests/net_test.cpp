@@ -4460,14 +4460,23 @@ void worldLossProbe() {
     // Both data shards were lost. The parity shard alone cannot yield a receipt.
     const auto sent = start + 2s;
     offer(719, sent - 20ms, 2903);
-    sender.transmitted(719, sent);
+    sender.transmitted(719, sent, 970);
     require(!sender.acknowledge(1, 715) && !sender.canCapture(70, false, sent + 140ms),
             "Repeated receipt or early shard allowed a premature probe");
     require(!sender.canCapture(210, false, sent + 165ms), "Probe ignored the path latency");
     require(sender.canCapture(70, false, sent + 165ms), "Single lost view stalled the path");
+    auto delayed = sender;
+    delayed.observeLatency(680);
+    require(!delayed.canCapture(70, false, sent + 175ms), "Silence bypassed measured latency");
+    delayed.observeInput(sent + 180ms);
+    require(!delayed.canCapture(210, false, sent + 180ms),
+            "Fresh input bypassed the measured minimum latency");
+    require(delayed.canCapture(70, false, sent + 180ms),
+            "Stale smoothed RTT blocked recovery on a live path");
     offer(725, sent + 165ms, 960);
     require(sender.inFlightStates() == 2 && sender.acknowledgedRevision() == 715,
             "Probe displaced the old receipt or the application baseline");
+    sender.transmitted(725, sent + 204ms, 310);
     require(!sender.canCapture(70, false, sent + 267ms), "Another probe bypassed the path budget");
     require(sender.queueMs == 12 && sender.delivered(725, 33460, 2200, sent + 270ms) == 105 &&
                 !sender.delivered(725, 33460, 2200, sent + 271ms),
@@ -4588,6 +4597,36 @@ void worldDetail() {
     capture(3, WorldTransfer::maxInFlightBytes);
     sender.delivered(3, 32100 + WorldTransfer::maxInFlightBytes, 1400);
     require(!sender.canCapture(0), "Network receipts bypassed the application cache limit");
+    sender.resetSender();
+    capture(10, 8080);
+    require(sender.acknowledge(1, 10), "Missing busy room baseline");
+    sender.delivered(10, 8080, 0);
+    capture(11, 100);
+    sender.delivered(11, 8180, 200);
+    const auto spare = sender.optionalBudget();
+    require(spare && (spare + 8080) * 30 <= sender.bytesPerSecond(),
+            "A small delta let drawing detail consume the next core view's budget");
+    require(sender.acknowledge(1, 11) && sender.optionalBudget() > spare,
+            "A retired large view still held the optional budget");
+    capture(12, 34000);
+    sender.delivered(12, 42180, 400); // Decoded, still awaiting the gameplay receipt.
+    capture(13, 100);
+    require(!sender.optionalBudget(), "A pending large view lost priority to detail");
+
+    sender.resetSender();
+    capture(20, 100);
+    const auto sent = WorldTransfer::Clock::now();
+    sender.transmitted(20, sent);
+    sender.delivered(20, 100, 1000, sent);
+    require(sender.acknowledge(1, 20), "Missing baseline for parity tail");
+    capture(21, 7100);
+    require(!sender.canCapture(0), "An unfinished data group opened the next view");
+    sender.transmitted(21, WorldTransfer::Clock::now(), 900);
+    require(sender.canCapture(0), "A trailing repair stalled an otherwise ready view");
+    capture(22, 7100);
+    sender.transmitted(22, WorldTransfer::Clock::now(), 900);
+    require(!sender.canCapture(0) && sender.inFlightBytes() == 14200,
+            "Overlapping a repair released another view or uncharged the path");
 
     Group group(2);
     group.ready();

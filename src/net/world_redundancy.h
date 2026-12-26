@@ -1,4 +1,5 @@
 #pragma once
+#include "net/datagram_protocol.h"
 #include "net/world_shards.h"
 #include <chrono>
 
@@ -16,7 +17,7 @@ class WorldRedundancy {
   private:
     WorldShards::Quality previous;
     std::optional<Clock::time_point> received;
-    std::optional<Clock::time_point> impaired;
+    std::optional<Clock::time_point> impaired, discarded, lastBoost;
     Clock::time_point cleanAt{};
     std::uint32_t clean = 0;
 
@@ -39,6 +40,8 @@ class WorldRedundancy {
             cleanAt = now;
         else
             clean += value.completed - previous.completed;
+        if (value.discarded > previous.discarded)
+            discarded = now;
         previous = value;
         received = now;
     }
@@ -51,6 +54,22 @@ class WorldRedundancy {
         if (impaired && now - *impaired < cleanInterval)
             return spare / 2;
         return spare;
+    }
+    // Reordering can report a successful repair even on a healthy path.
+    // Spend an extra shard on small views only after incomplete delivery,
+    // at most once per feedback interval, within a bounded pacing cost.
+    static constexpr auto feedbackInterval = std::chrono::milliseconds(500);
+    std::size_t selectParity(std::size_t bytes, double rate, Clock::time_point now) {
+        if (bytes > WorldShards::smallViewShards * WorldShards::shardSize)
+            return parity(now);
+        constexpr double maxRepairSeconds = 0.04;
+        if (bytes <= WorldShards::shardSize || !discarded || now - *discarded >= feedbackInterval ||
+            (lastBoost && now - *lastBoost < feedbackInterval) ||
+            rate * maxRepairSeconds < datagram::mtu)
+            return 1;
+        lastBoost = now;
+        discarded.reset();
+        return WorldShards::parityShards;
     }
     std::size_t parity(Clock::time_point now) const {
         return received && now - *received < feedbackExpiry && clean >= cleanViews &&
