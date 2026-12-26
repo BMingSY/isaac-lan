@@ -903,6 +903,16 @@ for frame = 1, 60 do
 end
 assert(rockSamples > 5 and player.Position.X > 380)
 print("PASS native poop contact, rock boundary, corner correction and broken-grid cleanup")
+do
+    local head = { x = 200, y = 280, round = 20 }
+    local resolve = walkCollision(room, 10, false, nil, false, nil, { head })
+    local start, wanted = Vector(140, 280), Vector(244, 280)
+    close(resolve(start, wanted).X, 170, "Unacknowledged walk crossed a stone head")
+    close(resolve(Vector(171, 280), wanted).X, 171, "Authoritative overlap forced a jump")
+    close(resolve(Vector(171, 280), start).X, 140, "Confirmed contact prevented escape")
+    local free = walkCollision(room, 10, false)
+    close(free(start, wanted).X, wanted.X, "Removed entity retained collision")
+end
 -- A normal walking step must reach the tile face and retain its tangent,
 -- even when the remaining clearance is smaller than one prediction step.
 do

@@ -17,6 +17,8 @@ local stage, start, progress, outcome = 1
 local terminal, endedAt, saveRequested
 local shots, hits, health, lastRoom = { 0, 0 }, { 0, 0 }, {}, {}
 local visited = {}
+local maxStall, splitTicks, deaths, spendEvents = 0, 0, 0, 0
+local lastDead, coins = {}, {}
 local function report(line)
     Isaac.DebugString("LAN_NETWORK LANBOT_RUN " .. line)
 end
@@ -34,7 +36,7 @@ local function result(reason, ending)
     outcome = reason
     if host then
         report(
-            ("RESULT outcome=%s cleared=%s stage=%d rooms=%d cleared_rooms=%d shots0=%d shots1=%d hits0=%d hits1=%d simulation_s=%.2f native_ending=%s"):format(
+            ("RESULT outcome=%s cleared=%s stage=%d rooms=%d cleared_rooms=%d shots0=%d shots1=%d hits0=%d hits1=%d simulation_s=%.2f native_ending=%s max_stall_s=%.2f split_s=%.2f deaths=%d coin_drops=%d"):format(
                 reason,
                 tostring(reason == "win"),
                 stage,
@@ -45,7 +47,11 @@ local function result(reason, ending)
                 hits[1],
                 hits[2],
                 ticks / ticksPerSecond,
-                tostring(ending)
+                tostring(ending),
+                maxStall / 1000,
+                splitTicks / ticksPerSecond,
+                deaths,
+                spendEvents
             )
         )
     end
@@ -107,6 +113,8 @@ local function observe()
         start, progress = now, now
     end
     ticks = ticks + 1
+    maxStall = math.max(maxStall, now - progress)
+    local firstRoom
     local positions, heads = native.rooms_positions(), native.rooms_heads()
     for slot = 0, 1 do
         assert(native.rooms_with_player(slot, function()
@@ -124,6 +132,31 @@ local function observe()
             local descriptor = pos.index >= 0 and level:GetRoomByIdx(pos.index, pos.dimension)
             local index = descriptor and descriptor.Data and descriptor.SafeGridIndex or pos.index
             local key = stage .. ":" .. pos.dimension .. ":" .. index
+            if firstRoom and firstRoom ~= key then
+                splitTicks = splitTicks + 1
+            end
+            firstRoom = key
+            local dead = player:IsDead() or player:IsCoopGhost()
+            if dead and not lastDead[id] then
+                deaths = deaths + 1
+                report(("DEATH slot=%d room=%s tick=%d"):format(slot, key, ticks))
+            end
+            lastDead[id] = dead
+            local balance = player:GetNumCoins()
+            if coins[id] and balance < coins[id] then
+                spendEvents = spendEvents + 1
+                report(
+                    ("COINS slot=%d room=%s tick=%d from=%d to=%d shop=%s"):format(
+                        slot,
+                        key,
+                        ticks,
+                        coins[id],
+                        balance,
+                        tostring(room:GetType() == RoomType.ROOM_SHOP)
+                    )
+                )
+            end
+            coins[id] = balance
             local seen = visited[key]
             if not seen then
                 seen = { combat = not room:IsClear() }

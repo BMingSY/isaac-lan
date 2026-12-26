@@ -119,6 +119,16 @@ return function(fields)
             end
             return roomChanged
         end
+        local function hitPoints(inventory)
+            local hearts = inventory and inventory[Inventory.hearts]
+            local heart = fields.hearts
+            return hearts
+                and (
+                    (hearts[heart.red] or 0)
+                    + (hearts[heart.soul] or 0)
+                    + (hearts[heart.bone] or 0) * 2
+                )
+        end
         local function restoreActors(value, now, tick)
             deps.restoreActorRoster(value.actors)
             local inventoryCatalog = {}
@@ -166,8 +176,15 @@ return function(fields)
                     )
                     deps.temporaryEffects.apply(p, actor[Actor.temporaryEffects])
                 end, 1))
-                lastInventory[actor[Actor.entity][Entity.id]] = inventory
+                local id = actor[Actor.entity][Entity.id]
+                local previous = lastInventory[id]
+                lastInventory[id] = inventory
                 applyEntity(p, actor[Actor.entity], now, tick)
+                local m = motion[id]
+                if m.prediction and m.controller == value.slot + 1 then
+                    local before, after = hitPoints(previous), hitPoints(inventory)
+                    m.lostHealth = before and after and after < before
+                end
                 actorsPresentation.apply(p, actor)
                 poop.apply(p, actor[Actor.poop])
                 craftingBag.apply(p, actor[Actor.craftingBag])
@@ -337,7 +354,7 @@ return function(fields)
             performance.counter("map_rooms", #value.map)
             for _, m in pairs(motion) do
                 if m.prediction and m.controller == value.slot + 1 then
-                    m.prediction:confirm(m.target, ack, m.velocity * 60, tick)
+                    m.prediction:confirm(m.target, ack, m.velocity * 60, tick, m.lostHealth)
                 end
             end
             assert(native.rooms_with_player(value.slot, function()

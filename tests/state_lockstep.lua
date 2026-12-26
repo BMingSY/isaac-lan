@@ -1,6 +1,8 @@
 -- Two independent native simulations. Only the host config selects lockstep.
 local native, input = assert(_IsaacLan), assert(_IsaacLanTestInput)
 local host, port
+local seats = _IsaacLanGoodTripBot and 3 or 2
+local botMask = _IsaacLanGoodTripBot and 4 or 0
 if _IsaacLanTest then
     host, port = _IsaacLanTest.host, _IsaacLanTest.port
 else
@@ -63,6 +65,9 @@ function _IsaacLanFrame()
         _IsaacLanCommand(host and "host" or "join", host and port or "127.0.0.1:" .. port)
         if host then
             assert(native.net_configure_options(options), "Host could not select room rules")
+            if _IsaacLanGoodTripBot then
+                _IsaacLanCommand("bots", { 0 })
+            end
         end
         report("MENU_READY")
     end
@@ -82,11 +87,12 @@ function _IsaacLanFrame()
         host
         and runs == 0
         and s.phase == phases.lobby
-        and s.players == 2
+        and s.players == seats
         and s.ready0 == 1
         and s.ready1 == 1
     then
-        _IsaacLanCommand("start", "YV039KQF:0:0:0:0:0")
+        assert(not _IsaacLanGoodTripBot or s.botCount == 1 and s.ready2 == 1)
+        _IsaacLanCommand("start", "YV039KQF:0" .. string.rep(":0", seats))
     end
     if s.phase == phases.failed then
         if not host and _IsaacLanTestDropLink and requested == 1 then
@@ -208,7 +214,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         return input.neutral
     end, function(t, n, bytes)
         before(t, n, bytes)
-        assert(t == ticks and n == 2, "Gap in simulation")
+        assert(t == ticks and n == seats, "Gap in simulation")
         ticks = ticks + 1
         if restored then
             return
@@ -225,12 +231,16 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         local a, b = positions["0"], positions["1"]
         if t == 0 then
             assert(native.api_info().roomOptions == options, "Lost room rules")
+            assert(native.api_info().bots == botMask, "Wrong companion roster")
         end
-        local disconnected = native.api_info().connected == 1
+        local disconnected = native.api_info().connected == (1 | botMask)
         if disconnected and takeoverFixture then
             assert(native.rooms_connected() == 3 and b, "Assisted player was parked")
+            if not away then
+                checkStandInExplosion(native)
+            end
         end
-        if (takeoverFixture and disconnected) or native.rooms_connected() == 1 then
+        if (takeoverFixture and disconnected) or native.rooms_connected() == (1 | botMask) then
             away = away or t
         else
             if not split and (t == 0 or t == 110 or t == 210) then

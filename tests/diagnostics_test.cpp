@@ -180,6 +180,8 @@ void preservation() {
     file.close();
     using namespace isaac::configuration;
     auto live = invalid.settings;
+    require(!parse(isaac::configuration::defaults).settings.disconnectBot && !live.disconnectBot,
+            "Stand-in must be opt-in on both fresh and existing configurations");
     require(update(path, live, "network.input_hz", "30") == Update::saved && live.inputHz == 30,
             "Save input rate");
     require(update(path, live, "players.disconnect_bot", "true") == Update::saved &&

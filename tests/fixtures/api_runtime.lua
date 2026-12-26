@@ -72,6 +72,7 @@ return function(root)
                 slot = slot,
                 players = p.players or 2,
                 connected = p.connected or 3,
+                bots = p.bots or 0,
                 worldEpoch = p.epoch,
                 tick = p.tick,
                 challenge = p.challenge,

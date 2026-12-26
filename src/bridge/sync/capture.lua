@@ -26,40 +26,12 @@ return function(fields)
             locations, shared = nil, nil
             roomState = deps.roomFactory()
         end
-        local function capture(slot, tick, layered, detailBudget)
-            local game = deps.game()
-            local level = game:GetLevel()
-            local epoch = native.net_floor_epoch()
-            if captureTick ~= tick or captureEpoch ~= epoch then
-                previousActors = captureEpoch == epoch and captureActors or {}
-                previousMap = captureEpoch == epoch and currentMap or {}
-                previousEncoded = {}
-                -- Carry only reusable stable fragments, not the prior room's
-                -- entity graph and all its encoded bytes.
-                for _, actor in pairs(previousActors) do
-                    local items = actor[Actor.inventory][fields.inventory.items]
-                    if items then
-                        previousEncoded[items] = captureEncoded[items]
-                    end
-                end
-                for _, record in pairs(previousMap) do
-                    previousEncoded[record] = captureEncoded[record]
-                end
-                if captureEpoch == epoch then
-                    for grids in pairs(currentGrids) do
-                        previousEncoded[grids] = captureEncoded[grids]
-                    end
-                end
-                currentMap, currentGrids = {}, {}
-                captureTick, captureEpoch = tick, epoch
-                captureStarted = deps.clock and deps.clock() or 0
-                captureActors, captureVisuals, captureEncoded = {}, {}, {}
-                inventoryCatalog, projectedRooms = {}, {}
-                locations, shared = nil, nil
+        local function actorsForRoom(game, view)
+            local key = view.dimension .. ":" .. view.index
+            if projectedRooms[key] then
+                return projectedRooms[key]
             end
-            locations = locations or native.rooms_positions()
             local actors = {}
-            local view = assert(locations[tostring(slot)])
             for index = 0, game:GetNumPlayers() - 1 do
                 local p
                 local base = captureActors[index]
@@ -139,6 +111,44 @@ return function(fields)
                     captureEncoded[shared] = false
                 end
             end
+            -- Only this capture generation owns and freezes these lists.
+            projectedRooms[key], captureEncoded[actors] = actors, false
+            return actors
+        end
+        local function capture(slot, tick, layered, detailBudget)
+            local game = deps.game()
+            local level = game:GetLevel()
+            local epoch = native.net_floor_epoch()
+            if captureTick ~= tick or captureEpoch ~= epoch then
+                previousActors = captureEpoch == epoch and captureActors or {}
+                previousMap = captureEpoch == epoch and currentMap or {}
+                previousEncoded = {}
+                -- Carry only reusable stable fragments, not the prior room's
+                -- entity graph and all its encoded bytes.
+                for _, actor in pairs(previousActors) do
+                    local items = actor[Actor.inventory][fields.inventory.items]
+                    if items then
+                        previousEncoded[items] = captureEncoded[items]
+                    end
+                end
+                for _, record in pairs(previousMap) do
+                    previousEncoded[record] = captureEncoded[record]
+                end
+                if captureEpoch == epoch then
+                    for grids in pairs(currentGrids) do
+                        previousEncoded[grids] = captureEncoded[grids]
+                    end
+                end
+                currentMap, currentGrids = {}, {}
+                captureTick, captureEpoch = tick, epoch
+                captureStarted = deps.clock and deps.clock() or 0
+                captureActors, captureVisuals, captureEncoded = {}, {}, {}
+                inventoryCatalog, projectedRooms = {}, {}
+                locations, shared = nil, nil
+            end
+            locations = locations or native.rooms_positions()
+            local view = assert(locations[tostring(slot)])
+            local actors = actorsForRoom(game, view)
             if not shared then
                 local loc = {}
                 local heads = native.rooms_heads()

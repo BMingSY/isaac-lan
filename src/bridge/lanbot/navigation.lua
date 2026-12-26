@@ -1,5 +1,12 @@
 -- Numeric observations only: no game calls, randomness or world mutations.
 local nav = {}
+-- Control travels back to the host after the snapshot reaches us. Keep the
+-- extrapolation bounded independently of the stale-view guard.
+local maxRoundTripMs, unknownPingMs = 300, 100
+function nav.controlDelay(pingMs)
+    local roundTrip = pingMs and pingMs >= 0 and pingMs or unknownPingMs
+    return 1 / 30 + math.min(maxRoundTripMs, roundTrip) / 1000
+end
 function nav.distance(a, b)
     return math.sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
 end

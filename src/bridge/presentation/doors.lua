@@ -53,8 +53,11 @@ return function(env)
         return arrival ~= nil and arrival.blockMovement and not arrival.visible
     end
     local function begin()
-        if not departure then
-            departure, arrival = now(), nil
+        if not departure and not movementBlocked() then
+            -- A second crossing can begin during the first reveal. Keep
+            -- the visible shade continuous without extending the input lock.
+            local shade = math.min(waitingAlpha, alpha())
+            departure, arrival = now() - fadeOut * shade / waitingAlpha, nil
         end
     end
     local function preview(room, player, position, direction, owner)

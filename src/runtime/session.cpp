@@ -123,8 +123,7 @@ bool supportedChallenge(const compat::challenges::Definition& definition) {
 }
 bool challengePartyReady(const lan::RunRules& rules, unsigned connected) {
     const auto* def = challengeCatalog.lookup(rules);
-    return !def || !def->requiredPlayers ||
-           def->requiredPlayers == static_cast<unsigned>(std::popcount(connected));
+    return !def || def->acceptsParty(std::popcount(connected));
 }
 bool validRules(const lan::RunRules& rules) {
     const auto* definition = challengeCatalog.lookup(rules);
@@ -504,10 +503,11 @@ void publishState() {
     // Readiness can arrive between a game update and its half update. Publish
     // only the roster already applied to this game state; a new guest gets its
     // first view after setConnected has restored the actor and room.
-    const auto simulatedMask = rooms::connected();
+    // A stand-in keeps its actor connected. A newly ready peer may only
+    // inherit a view after a frame from its own input stream has run.
+    const auto recipients = view.recipients(rooms::connected(), session->connectedMask());
     for (unsigned slot = 1; slot < session->players(); ++slot) {
-        if (!(simulatedMask & session->connectedMask() & (1u << slot)) ||
-            !session->captureRequested(slot))
+        if (!(recipients & (1u << slot)) || !session->captureRequested(slot))
             continue;
         const int top = lua.getTop(state);
         const auto began = InputClock::now();
@@ -531,7 +531,7 @@ void publishState() {
         }
         lan::WorldState packet;
         packet.tick = currentTick;
-        packet.connected = simulatedMask & session->connectedMask();
+        packet.connected = recipients;
         packet.paused = backend::pause() != 0;
         packet.pauseOwner = input::menuOwner();
         packet.inputSequence = consumedInputSequences[slot];
@@ -638,6 +638,10 @@ bool applyReplicaView(bool betweenUpdates) {
         lua.setTop(state, top);
         if (!applied)
             return false;
+        if (diagnostics::enabled() && packet->queuedAt != InputClock::time_point{})
+            diagnostics::sample(
+                "world.apply_wait",
+                std::chrono::duration<double, std::milli>(began - packet->queuedAt).count());
         // Zero also means no input has arrived yet; wait for an unambiguous ack.
         if (const auto sequence = packet->inputSequence; sequence)
             if (auto elapsed = inputLatency.confirm(sequence)) {
@@ -764,8 +768,6 @@ void supplyInputs(lan::Frame& frame) {
                     if (!(frame.assisted & (1u << slot)))
                         continue;
                     auto& input = standIns[slot];
-                    if (!(lastAssisted & (1u << slot)))
-                        input.clear();
                     input.set(true, static_cast<std::uint8_t>(buttons[slot - 1]), frame.tick);
                     frame.inputs[slot] = input.compose({}, frame.tick, true);
                     if (slot < at.size())
@@ -778,6 +780,10 @@ void supplyInputs(lan::Frame& frame) {
             logger("lanbot_error=takeover");
     }
     lua.setTop(state, top);
+    const auto released = lastAssisted & ~frame.assisted;
+    for (unsigned slot = 1; released && slot < standIns.size(); ++slot)
+        if (released & (1u << slot))
+            standIns[slot].clear();
     if (lastAssisted != frame.assisted && logger)
         logger("lanbot_assisted=" + std::to_string(frame.assisted));
     lastAssisted = frame.assisted;
@@ -921,6 +927,7 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
             session->recordSyncLatency(*elapsed);
     }
     consumedInputSequences = session->inputSequences();
+    view.simulatedPeers = frame.connected;
     const auto simulated = frame.connected | frame.assisted;
     const auto arrivals = simulated & ~rooms::connected();
     rooms::setConnected(simulated, frame.assisted & ~session->botMask());
@@ -1686,6 +1693,7 @@ int challengeList(lua_State* L) {
         integer("character", def.character);
         integer("difficulty", def.difficulty);
         integer("nextBag", def.nextBag);
+        integer("minimumPlayers", def.minimumPlayers);
         integer("requiredPlayers", def.requiredPlayers);
         lua.pushBoolean(L, def.roomOptionsLocked);
         lua.setField(L, -2, "roomOptionsLocked");
@@ -1935,6 +1943,15 @@ int startEngine(lua_State* L) {
         fail("Cannot preserve the existing solo save");
         lua.pushBoolean(L, false);
         return 1;
+    }
+    if (session->isHost() && settings.snapshot.empty() && !settings.rules.transient) {
+        try {
+            SessionStore(archivePath()).backupPrevious();
+        } catch (const std::exception& error) {
+            fail(error.what());
+            lua.pushBoolean(L, false);
+            return 1;
+        }
     }
     if (!settings.snapshot.empty()) {
         try {

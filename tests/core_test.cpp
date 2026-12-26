@@ -1765,6 +1765,10 @@ void challengeRules() {
     using isaac::SyncMode;
     using isaac::SyncModes;
     using isaac::compat::challenges::ExternalCatalog;
+    for (const auto& builtin : isaac::compat::challenges::definitions) {
+        require(!builtin.acceptsParty(1) && builtin.acceptsParty(2) && builtin.acceptsParty(8),
+                "Built-in multiplayer challenge must accept 2-8 seats");
+    }
     ExternalCatalog host, guest;
     constexpr auto slot = isaac::externalRuleBase;
     constexpr std::uint64_t first = 0x1122334455667788ull, second = first + 1;
@@ -1780,6 +1784,8 @@ void challengeRules() {
                 host.localId(selected, SyncMode::lockstep) == slot &&
                 guest.localId(selected, SyncMode::lockstep) == -1 &&
                 host.lookup(selected)->requiredPlayers == 4 &&
+                !host.lookup(selected)->acceptsParty(3) && host.lookup(selected)->acceptsParty(4) &&
+                !host.lookup(selected)->acceptsParty(5) &&
                 !host.lookup(selected)->roomOptionsLocked &&
                 guest.lookup(selected)->name == "Localized name",
             "Network identity, local menu slots or default room policy changed");

@@ -11,9 +11,9 @@ return function(Vector, collision, types)
         if tile.round then
             local length = math.sqrt(x * x + y * y)
             if length == 0 then
-                return -poopRadius, 1, 0
+                return -tile.round, 1, 0
             end
-            return length - poopRadius, x / length, y / length
+            return length - tile.round, x / length, y / length
         end
         local dx, dy = math.abs(x) - halfCell, math.abs(y) - halfCell
         local sx, sy = x < 0 and -1 or 1, y < 0 and -1 or 1
@@ -26,7 +26,7 @@ return function(Vector, collision, types)
         return dy, 0, sy
     end
 
-    return function(room, radius, flying, corridor, controls, preview)
+    return function(room, radius, flying, corridor, controls, preview, obstacles)
         -- All tiles, including empty ones, are cached only for this render and
         -- body. Replay sees broken pots, filled pits and changed doors immediately.
         local origin, rows = room:GetGridPosition(0), {}
@@ -53,7 +53,7 @@ return function(Vector, collision, types)
                     line[col] = {
                         x = x,
                         y = y,
-                        round = kind == types.GRID_POOP,
+                        round = kind == types.GRID_POOP and poopRadius,
                         doorWall = class == collision.COLLISION_WALL
                             and (not kind or kind == types.GRID_WALL or kind == types.GRID_DOOR),
                     }
@@ -95,6 +95,20 @@ return function(Vector, collision, types)
                                 depth, nx, ny = limit - distance, dx, dy
                             end
                         end
+                    end
+                end
+            end
+            for i = 1, obstacles and #obstacles or 0 do
+                local body = obstacles[i]
+                local reach = radius + body.round
+                if
+                    math.abs(position.X - body.x) < reach
+                    and math.abs(position.Y - body.y) < reach
+                then
+                    local distance, dx, dy = surface(body, position)
+                    local limit = from and math.min(radius, (surface(body, from))) or radius
+                    if limit - distance > depth then
+                        depth, nx, ny = limit - distance, dx, dy
                     end
                 end
             end

@@ -1,7 +1,7 @@
 -- Pure numeric, continuous collision prediction shared by aim and movement.
 return function(nav)
     local hazards = {}
-    local meleeBuffer, spikeMargin = 16, 4
+    local meleeBuffer, fixedMargin = 16, 4
     local function segments(ax, ay, bx, by, cx, cy, dx, dy)
         local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
         local cross = ux * vy - uy * vx
@@ -41,10 +41,11 @@ return function(nav)
                         to.y - danger.y - vy * (t1 + age)
                     )
                 end
-                -- Stationary spike cells are already forbidden by navigation.
-                -- Projectile margins would close a one-tile path to a button.
-                local fixed = pressing and danger.spike
-                local margin = fixed and spikeMargin or settings.margin + age * 30
+                -- Navigation already forbids these stationary contacts.
+                -- Projectile margins can pin a bot against a wall beside a
+                -- fireplace or close a one-tile path to a button.
+                local fixed = pressing and danger.spike or obs.clear and danger.clearable
+                local margin = fixed and fixedMargin or settings.margin + age * 30
                 local radius = obs.actor.radius + danger.radius + margin
                 if danger.contact then
                     -- A resting contact enemy can start or redirect a charge.

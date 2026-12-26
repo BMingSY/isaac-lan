@@ -91,6 +91,11 @@ def main():
         help="Load GoodTrip and test shared actions and chat commands after reconnect",
     )
     parser.add_argument(
+        "--goodtrip-bot",
+        action="store_true",
+        help="Add a permanent third seat to the two-peer GoodTrip test",
+    )
+    parser.add_argument(
         "--check-common-mods",
         action="store_true",
         help="Check EID player context, Mod Config Menu and Planetarium Chance after each start",
@@ -111,6 +116,8 @@ def main():
         "--record", action="store_true", help="Record one native view per second on both peers"
     )
     args = parser.parse_args()
+    if args.goodtrip_bot and not args.goodtrip:
+        parser.error("--goodtrip-bot requires --goodtrip")
     if args.takeover and (args.challenges or args.replay_mismatch or args.goodtrip):
         parser.error("Takeover requires the ordinary two-reconnect scenario")
     if args.challenges and any(
@@ -188,6 +195,7 @@ def main():
                 body = fixture.read_text(encoding="utf-8") + "\n" + body
             script = output / "lockstep.lua"
             script.write_text(
+                f"local _IsaacLanGoodTripBot = {literal(args.goodtrip_bot)}\n"
                 f"local _IsaacLanReplayMismatch = {literal(args.replay_mismatch)}\n"
                 f"local _IsaacLanTestDropLink = {literal(interrupt)}\n"
                 f"local _IsaacLanCheckCommonMods = {literal(args.check_common_mods)}\n"

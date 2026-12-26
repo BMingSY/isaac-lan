@@ -926,6 +926,43 @@ for _, host in ipairs({ 0, 1 }) do
     assert(selected[1] == "choose" and selected[2] == "1:0")
 end
 
+do
+    local function start(count, bots, challenge)
+        local lobby = {
+            phase = phaseValues.lobby,
+            hosting = 1,
+            slot = 0,
+            players = count,
+            challenge = challenge,
+            botCount = bots,
+            ready0 = 1,
+            eligible0 = true,
+            ready1 = 1,
+            eligible1 = true,
+        }
+        local rows = model.rows({ page = "lan", difficulty = 0, seed = "" }, lobby, { 0 }, {
+            ["1003"] = {
+                id = 1003,
+                name = "吃鸡",
+                character = 0,
+                difficulty = 0,
+                minimumPlayers = 2,
+            },
+        }, { character = tostring, command = function() end })
+        for _, row in ipairs(rows) do
+            if row.label == "开始游戏" then
+                return row.enabled
+            end
+            if row.label == "至少需要 2 名玩家" then
+                assert(not row.enabled)
+                return false
+            end
+        end
+        error("Missing start row")
+    end
+    assert(start(1, 0, 0) and not start(1, 0, 1003))
+    assert(start(2, 1, 1003) and start(2, 0, 1003))
+end
 -- Native seed effects leave the ordinary lobby map seed independent.
 for id, name in pairs({ [1008] = "幺幺幺九", [1009] = "圣诞快乐" }) do
     local lobby = {

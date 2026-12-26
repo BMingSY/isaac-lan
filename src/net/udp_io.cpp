@@ -325,6 +325,7 @@ struct DatagramConnection {
                 throw std::runtime_error("Invalid UDP world message");
             incoming.world = world.receive(r, worldCodec);
             if (incoming.world) {
+                incoming.world->queuedAt = Clock::now();
                 Writer receipt(Message::world);
                 receipt.u32(incoming.world->tick);
                 receipt.u64(deliveredBytes);
@@ -342,7 +343,8 @@ struct DatagramConnection {
             const auto tick = envelope.u32();
             const auto bytes = envelope.u64(), milliseconds = envelope.u64();
             envelope.finish();
-            world.delivered(tick, bytes, milliseconds);
+            if (const auto elapsed = world.delivered(tick, bytes, milliseconds))
+                pipe->samples.push({"world.receipt_rtt", *elapsed});
             return;
         } else if (kind == Envelope::detail) {
             if (channel != detailChannel || authority)
@@ -400,6 +402,8 @@ struct DatagramConnection {
                 pipe->incoming.invalidate();
             incoming = receiveMessage(std::move(bytes), world, reliable, pipe->answerPing.load(),
                                       [&](Writer pong) { message(std::move(pong.bytes), codec); });
+            if (authority && type == Message::input)
+                world.observeInput(Clock::now());
         } else
             throw std::runtime_error("Invalid UDP envelope");
         if (incoming.world)
@@ -662,6 +666,7 @@ struct DatagramConnection {
                     outgoingShards.push_back(std::move(state->bytes));
                     emission.begin(outgoingShardBytes, Clock::now());
                 }
+                pipe->samples.push({"world.send_wait", world.queueMs});
                 pipe->samples.push({"compress", world.compressMs});
                 pipe->samples.push({"delta.encode", world.prefixMs});
                 if (world.trace.tick % 300 == 0)

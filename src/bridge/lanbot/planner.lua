@@ -4,6 +4,7 @@ return function(nav, greed, items)
     local formationStop = 20
     local formationRadius = followStop - formationStop
     local doorClearance, arrivalDistance = 70, 84
+    local breakTimeout, breakRetry, breakProgress = 60 * 4, 60 * 8, 8
     local methods = {}
     methods.__index = methods
     function planner.new()
@@ -17,19 +18,60 @@ return function(nav, greed, items)
         self.advance, self.pendingPickup, self.entry, self.buttonWait = false, nil, nil, nil
         self.waitingTrap = nil
         self.exitContact = nil
-        self.breaking = nil
+        self.breaking, self.breakAttempt = nil, nil
         self.progress = nil
         self.flow:reset()
         self.needsArrival = true
-        self.sighting = nil
+        self.sighting, self.gatherSince, self.trail = nil, nil, nil
+    end
+    -- Breadcrumbs are destinations, never new edges. Only take a real,
+    -- open, free door that the follower can see in its own room.
+    local trailLength, trailLifetime = 8, 60 * 15
+    local gatherGrace = 60 * 6
+    local function rememberLeader(self, obs)
+        local leader = obs.leader
+        if not leader then
+            self.trail = nil
+            return
+        end
+        local trail = self.trail
+        if not trail or trail.owner ~= leader.owner then
+            trail = { owner = leader.owner }
+            self.trail = trail
+        end
+        if #trail == 0 or trail[#trail].room ~= leader.room then
+            for i = #trail, 1, -1 do
+                if trail[i].room == leader.room then
+                    for j = #trail, i, -1 do
+                        trail[j] = nil
+                    end
+                    break
+                end
+            end
+            trail[#trail + 1] = { room = leader.room }
+            if #trail > trailLength then
+                table.remove(trail, 1)
+            end
+        end
+        trail[#trail].at = obs.frame
     end
     function methods:observe(obs)
         if self.world ~= obs.world then
             self.nodes, self.blocked, self.bossClaims = {}, {}, {}
             self:cancel()
-            self.world, self.room = obs.world, nil
+            self.world, self.room, self.trail = obs.world, nil, nil
         end
+        rememberLeader(self, obs)
         local changed = self.room ~= obs.room
+        -- Wait normally for humans. A separated follower cannot indefinitely
+        -- hold a cleared exit or a Greed start plate after everyone else arrived.
+        if changed or not obs.waitingForBots or not obs.clear or not (obs.exit or obs.greed) then
+            self.gatherSince = nil
+        elseif not self.gatherSince then
+            self.gatherSince = obs.frame
+        elseif obs.frame - self.gatherSince >= gatherGrace then
+            obs.partyReady = true
+        end
         local previousRoom = self.room
         local node = self.nodes[obs.room] or { visits = 0, edges = {} }
         self.nodes[obs.room] = node
@@ -45,7 +87,7 @@ return function(nav, greed, items)
             self.goal, self.path, self.lastPosition, self.stuckAt = nil, nil, nil, nil
             self.waitingTrap = nil
             self.exitContact = nil
-            self.breaking = nil
+            self.breaking, self.breakAttempt = nil, nil
             self.pendingPickup = nil
             self.progress = nil
             node.visits = node.visits + 1
@@ -359,13 +401,36 @@ return function(nav, greed, items)
         end
         return best or patrol and goalForDoor(patrol), resourceBlocked, pending
     end
+    local function startBreaking(self, obs, value)
+        self.breaking = value.id
+        self.breakAttempt = {
+            frame = obs.frame,
+            distance = nav.distance(obs.actor, value),
+            health = value.health,
+        }
+        return value
+    end
     function methods:obstacle(obs, goal, direct)
+        -- Changing firing lanes must not renew a failed attempt at the same
+        -- obstacle. On expiry, route around it as a solid hazard until retry.
         for _, value in ipairs(obs.breakables or {}) do
             if value.id == self.breaking then
+                local attempt = self.breakAttempt
+                local distance = nav.distance(obs.actor, value)
+                if
+                    distance < attempt.distance - breakProgress
+                    or value.health and attempt.health and value.health < attempt.health
+                then
+                    attempt.frame, attempt.health = obs.frame, value.health
+                    attempt.distance = math.min(attempt.distance, distance)
+                elseif obs.frame - attempt.frame >= breakTimeout + (obs.actor.charge or 0) then
+                    self:block(value.id, obs.frame + breakRetry)
+                    break
+                end
                 return value
             end
         end
-        self.breaking = nil
+        self.breaking, self.breakAttempt = nil, nil
         if not goal or #(obs.breakables or {}) == 0 then
             return nil
         end
@@ -379,7 +444,8 @@ return function(nav, greed, items)
             for _, value in ipairs(obs.breakables) do
                 local travel = nav.distance(obs.actor, value)
                 if
-                    (not value.cell or not obs.map.walk[value.cell])
+                    self:available(value.id, obs.frame)
+                    and (not value.cell or not obs.map.walk[value.cell])
                     and travel <= obs.actor.range + value.radius
                     and nav.segmentDistance(
                         value.x,
@@ -396,10 +462,7 @@ return function(nav, greed, items)
                     best, distance = value, travel
                 end
             end
-            if best then
-                self.breaking = best.id
-            end
-            return best
+            return best and startBreaking(self, obs, best)
         end
         -- The speculative map identifies a blocker; movement keeps using the
         -- real map until normal tears actually destroy that grid entity.
@@ -413,10 +476,12 @@ return function(nav, greed, items)
         end
         local clearable = {}
         for _, value in ipairs(obs.breakables) do
-            if value.cell then
-                map.walk[value.cell] = true
+            if self:available(value.id, obs.frame) then
+                if value.cell then
+                    map.walk[value.cell] = true
+                end
+                clearable[value.id] = true
             end
-            clearable[value.id] = true
         end
         map.zones = {}
         for _, zone in ipairs(obs.map.zones or {}) do
@@ -433,8 +498,16 @@ return function(nav, greed, items)
             local best, distance
             for _, value in ipairs(obs.breakables) do
                 if
-                    nav.segmentDistance(value.x, value.y, previous.x, previous.y, point.x, point.y)
-                    < value.radius + obs.actor.radius
+                    clearable[value.id]
+                    and nav.segmentDistance(
+                            value.x,
+                            value.y,
+                            previous.x,
+                            previous.y,
+                            point.x,
+                            point.y
+                        )
+                        < value.radius + obs.actor.radius
                 then
                     local travel = nav.distance(previous, value)
                     if not distance or travel < distance then
@@ -443,8 +516,7 @@ return function(nav, greed, items)
                 end
             end
             if best then
-                self.breaking = best.id
-                return best
+                return startBreaking(self, obs, best)
             end
             previous = point
         end
@@ -525,6 +597,26 @@ return function(nav, greed, items)
         end
         if leader.room ~= obs.room then
             local route = self:routes(obs, nil, false, false, leader.room)
+            if not route and self.trail then
+                for index = #self.trail - 1, 1, -1 do
+                    local stop = self.trail[index]
+                    if stop.room == obs.room or obs.frame - stop.at > trailLifetime then
+                        break
+                    end
+                    for _, door in ipairs(obs.doors) do
+                        if
+                            door.to == stop.room
+                            and door.open
+                            and not (door.skip or door.locked or door.cost)
+                        then
+                            local goal = goalForDoor(door)
+                            if self:available(goal.id, obs.frame) then
+                                return goal
+                            end
+                        end
+                    end
+                end
+            end
             return route, not route and "wait_for_route" or nil
         end
         local id = "follow:" .. leader.owner
@@ -609,7 +701,7 @@ return function(nav, greed, items)
         for _, item in ipairs(obs.pickups) do
             if
                 self:available(item.id, obs.frame)
-                and (mode ~= "hold" or item.heal)
+                and (mode ~= "hold" or item.heal and not item.paid)
                 and not (
                     item.paid
                     and (

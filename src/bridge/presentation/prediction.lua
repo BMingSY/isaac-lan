@@ -13,6 +13,8 @@ local correctionTime, correctionSpeed = 0.06, 120
 local brakingStart, maxPendingTime = 0.35, 0.5
 local turnLookahead, maxTurnOffset = 1 / 30, 8
 local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
+local releaseGrace, delayedInput = 1 / 30, 0.1
+local impulseSpeed = 2 * nativeRate
 local stoppedDistance, contactLead = 0.05, 1
 local contactAlignment = math.cos(math.rad(15))
 local function zero()
@@ -79,7 +81,7 @@ local function contactNormal(self, direction, traveled, lead)
         return normal
     end
 end
-function methods:confirm(position, sequence, velocity, tick)
+function methods:confirm(position, sequence, velocity, tick, lostHealth)
     if
         sequence < self.acknowledged or (tick and self.confirmedTick and tick <= self.confirmedTick)
     then
@@ -122,6 +124,18 @@ function methods:confirm(position, sequence, velocity, tick)
     -- Compare both at the acknowledged sample, never an unacknowledged turn.
     local lead = confirmed
         and expected - position + (confirmed.velocity - velocity) * (2 / nativeRate)
+    -- A hit can throw an actor away from a previously confirmed obstacle.
+    -- Keep pending inputs, but do not fight the new velocity with a stale
+    -- contact plane or the previous local turn. Health spending alone is inert.
+    local impulse = lostHealth
+        and velocity:LengthSquared() >= impulseSpeed * impulseSpeed
+        and (velocity - (confirmed and confirmed.velocity or self.authorityVelocity)):LengthSquared()
+            >= impulseSpeed * impulseSpeed
+    if impulse then
+        direction = nil
+        self.previousDirection = zero()
+        self.brakingAxis, self.turnDirection = nil, nil
+    end
     self.contactNormal = tick
             and self.confirmedTick
             and contactNormal(self, direction, position - self.authority, lead)
@@ -221,14 +235,22 @@ local function beginSteering(self, direction, locked)
         return
     end
     local previous = self.previousDirection
+    -- Keyboards often report one neutral frame between opposite keys.
+    -- During braking retain the original axis for the pending reversal.
     local reversing = dot(previous, direction) < 0
+        or (
+            previous:LengthSquared() == 0
+            and self.brakingAxis
+            and dot(self.brakingAxis, direction) < 0
+        )
     local releasing = direction:LengthSquared() == 0 and previous:LengthSquared() > 0
     if reversing or releasing then
         -- Do not let a late position push the display onward as the player
         -- brakes. A full reversal must also shed the prior walking velocity.
         local axis = reversing and direction * -1 or previous
         self.brakingAxis = axis * (1 / math.sqrt(axis:LengthSquared()))
-        self.brakingTime = reversing and -reversalGrace or 0
+        self.brakingTime = reversing and -reversalGrace
+            or (self.pendingTime >= delayedInput and -releaseGrace or 0)
         if reversing and self.pendingTime > turnLookahead then
             self.turnDirection = self.brakingAxis * -1
             self.turnDistance = 0
@@ -285,7 +307,7 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     beginSteering(self, direction, locked)
     local turn = self.turnDirection
     local enteringSpeed = turn and dot(self.velocity, turn)
-    self.previousDirection = direction
+    self.previousDirection = locked and zero() or direction
     if sequence > self.acknowledged then
         local elapsed = 0
         for index = #self.pending, 1, -1 do

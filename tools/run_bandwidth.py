@@ -122,7 +122,7 @@ def main():
             "--scenario-timeout",
             str(90 + stages[-1]["finish"] // 10),
         )
-        if args.split_party:
+        if args.split_party or args.mixed:
             command.append("--performance")
         if args.mixed:
             command.append("--direct-extra-clients")
@@ -181,6 +181,10 @@ def main():
             step["peers"] = {}
         for role in roles:
             log = (engine / role / "log.txt").read_text(errors="replace")
+            if args.split_party and role != "host":
+                report.setdefault("delivery", {})[role] = delivery.update_gaps(
+                    delivery.bandwidth_readings(log)
+                )
             if args.mixed and role != "host":
                 report["delivery"][role] = delivery.mixed_delivery(
                     sources,
@@ -198,6 +202,10 @@ def main():
                 bandwidth.verify_split(step["peers"])
             summary = json.loads((engine / "performance-summary.json").read_text())
             report["host_capture"] = bandwidth.capture_cost(summary)
+            report["slowest_peer"] = max(
+                report["delivery"],
+                key=lambda role: report["delivery"][role]["update_gap_ms"]["p99"],
+            )
         report["passed"] = True
         if args.lockstep:
             check_lockstep(output, report, expected_runs=1, roles=roles)

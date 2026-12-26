@@ -37,6 +37,12 @@ for _, host in ipairs({ true, false }) do
         local index = slot
         local methods = {
             ControllerIndex = slot + 1,
+            IsDead = function()
+                return health[index + 1] <= 0
+            end,
+            IsCoopGhost = function()
+                return false
+            end,
             GetHearts = function()
                 return health[index + 1]
             end,
@@ -533,6 +539,7 @@ for _, host in ipairs({ true, false }) do
                 text
             )
             assert(text:find("shots0=1 shots1=1 hits0=1 hits1=0", 1, true), text)
+            assert(text:find("split_s=0.03 deaths=0 coin_drops=0", 1, true), text)
             if reason ~= "win" then
                 assert(text:find("rooms=2 cleared_rooms=1", 1, true), text)
             end

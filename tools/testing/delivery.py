@@ -77,6 +77,11 @@ def time_weighted_age(intervals):
     }
 
 
+def update_gaps(readings):
+    gaps = [b[1] - a[1] for a, b in zip(readings, readings[1:])]
+    return {"update_gap_ms": distribution(gaps), "gaps_over_250ms": sum(gap > 250 for gap in gaps)}
+
+
 def analyze_delivery(host_log, client_log, *, minimum_samples=100):
     sources = {}
     for tick, timestamp in re.findall(r"WEAK_NET VIEW tick=(\d+) ms=([\d.]+)", host_log):
@@ -100,7 +105,7 @@ def analyze_delivery(host_log, client_log, *, minimum_samples=100):
     return {
         "received_states": len(applied),
         "arrival_age_ms": distribution(ages),
-        "update_gap_ms": distribution(gaps),
+        **update_gaps(applied),
         "view_age_ms": time_weighted_age(list(zip(ages, gaps))),
     }
 
@@ -133,20 +138,20 @@ def windows_clock():
     return min(samples)
 
 
+def bandwidth_readings(text):
+    values = [
+        (int(tick), int(ms))
+        for tick, ms in re.findall(r"BW_STATE tick=(\d+) ms=(\d+)", text)
+        if int(tick) >= 60
+    ]
+    if len(values) < 2 or any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(values, values[1:])):
+        raise ValueError("Incomplete or unordered bandwidth views")
+    return values
+
+
 def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
-
-    def readings(text):
-        values = [
-            (int(tick), int(ms))
-            for tick, ms in re.findall(r"BW_STATE tick=(\d+) ms=(\d+)", text)
-            if int(tick) >= 60
-        ]
-        if len(values) < 2 or any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(values, values[1:])):
-            raise ValueError("Incomplete or unordered bandwidth views")
-        return values
-
-    host, guest = readings(host_log), readings(guest_log)
+    host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
     rtt, relay, tick = anchor
     wrap = 1 << 32
     tick += round((host[0][1] - tick) / wrap) * wrap
@@ -166,7 +171,7 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
     report = {
         "clock_uncertainty_ms": errors,
         "first_fresh_view_ms": distribution(samples),
-        "update_gap_ms": distribution(b[1] - a[1] for a, b in zip(guest, guest[1:])),
+        **update_gaps(guest),
     }
     if stall_ms is not None:
         # Only the impaired peer traverses the relay. Exclude even partial
@@ -177,6 +182,7 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
             if i == len(resumes) or resumes[i] - stall_ms > end + errors:
                 outside.append((end - start, before, after))
         report["outside_stall_gap_ms"] = None
+        report["outside_stall_over_250ms"] = sum(gap[0] > 250 for gap in outside)
         if outside:
             _, first, last = max(outside, key=lambda gap: gap[0])
             report["outside_stall_gap_ms"] = distribution(gap[0] for gap in outside)

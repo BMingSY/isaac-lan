@@ -112,7 +112,7 @@ return function(root)
                     room = "0:84",
                     simulationTick = s.tick,
                     age = (frame % 2) / 60,
-                    controlDelay = latency * 2 / 1000 + 1 / 30,
+                    controlDelay = modules["lanbot/navigation"].controlDelay(latency * 2),
                     map = {
                         x = 40,
                         y = 120,

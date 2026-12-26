@@ -2661,8 +2661,10 @@ bool Session::publish(unsigned slot, WorldState state) {
         return false;
     if (state.detail.size() > maxWorldDetail)
         state.detail.clear();
-    if (auto& p = impl->peers[slot]; p && p->ready)
+    if (auto& p = impl->peers[slot]; p && p->ready) {
+        state.queuedAt = Clock::now();
         p->pending = std::move(state);
+    }
     return true;
 }
 bool Session::captureRequested(unsigned slot) const {

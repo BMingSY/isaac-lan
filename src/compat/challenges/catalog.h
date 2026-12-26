@@ -33,6 +33,11 @@ struct Definition {
     unsigned requiredPlayers = 0;
     std::uint64_t contract = 0;
     SyncModes syncModes = SyncModes::both;
+    unsigned minimumPlayers = 2;
+
+    bool acceptsParty(unsigned seats) const {
+        return requiredPlayers ? seats == requiredPlayers : seats >= minimumPlayers;
+    }
 
     unsigned nativeRewardChallenge(int stage) const {
         // Borrow the route only up to the target floor. I RULE! continues

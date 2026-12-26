@@ -27,7 +27,7 @@ return function(fields)
     -- Render-only movement and interpolation; authority remains on the host.
     return function(native, actorsPresentation, view)
         local Vector = view.vector
-        local lastRender, captured
+        local lastRender, captured, obstacles
         local corrections, correctionTotal, correctionMax = 0, 0, 0
         local buckets = { 0, 0, 0, 0, 0 }
         local limits = { 1, 4, 16, 64, math.huge }
@@ -230,7 +230,8 @@ return function(fields)
                                     p.CanFly or p:IsCoopGhost(),
                                     doorCorridor,
                                     controls,
-                                    preview
+                                    preview,
+                                    obstacles
                                 )
                             if m.doorway then
                                 local door = room:GetDoor(m.doorway.slot)
@@ -378,6 +379,21 @@ return function(fields)
         return {
             track = track,
             trackVisual = function(prior, entity, value, now)
+                -- The replica disables native collision. An immobile stone
+                -- head still blocks walking before the first contact ack.
+                if
+                    view.stoneHeadType
+                    and value[Entity.type] == view.stoneHeadType
+                    and entity.Visible
+                    and entity.Velocity:LengthSquared() == 0
+                then
+                    obstacles = obstacles or {}
+                    obstacles[#obstacles + 1] = {
+                        x = entity.Position.X,
+                        y = entity.Position.Y,
+                        round = entity.Size,
+                    }
+                end
                 if view.visuals then
                     return view.visuals.observe(prior, entity, value, now, captured)
                 end
@@ -385,6 +401,7 @@ return function(fields)
             sample = sample,
             present = present,
             observe = function(sourceMs, now)
+                obstacles = nil
                 if view.timeline then
                     local status = view.status()
                     captured = view.timeline.observe(
@@ -401,7 +418,7 @@ return function(fields)
                 if view.hits then
                     view.hits.reset(clearMetrics)
                 end
-                lastRender, captured = nil, nil
+                lastRender, captured, obstacles = nil, nil, nil
                 if view.doors then
                     if clearMetrics then
                         view.doors.reset()

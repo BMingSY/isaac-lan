@@ -46,13 +46,15 @@ BUG 修复、需求新增和日常重构按影响范围执行离线回归与必�
 
 离线用例 `net.lockstep` 检查模式协商、输入顺序、不同往返延迟下的队列上限和单端分歧隔离，`net.lockstep-recovery` 检查缺帧处理、三人局持续推进、身份和 Mod 校验、原席追帧及共同读档，`bridge.lockstep-digest` 检查摘要字段、实体顺序和弹幕随机序列隔离。双端定向检查使用 [run_lockstep.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py)，指定 `--build`、两个隔离目录 `--host` 与 `--client`、独立的 `--port` 和新建的 `--output`。`--latency-ms` 可为中继的每个方向添加指定毫秒数的延迟。仅房主配置帧同步，客机使用默认配置。默认夹具选择全部自动传送房型，验证输入驱动的移动和射击、两个座位分别发起全队换房、跨层推进及世界状态回调隔离，并在换层后先保留客机模拟重连，再让客机回到菜单重新加入。核对两端帧摘要、重新接管时间、席位、楼层、金币、钥匙和恢复后的输入。`--drop-link` 让中继在首次重连前丢弃双向流量，客机检测到断线后恢复网络，验证自动重连。`--stall-link` 则只中断 1.5 秒，验证连接仍在时自动追帧。使用 `--replay-mismatch` 在重新加入后的第 30 帧改动客机金币，检查房主清房后共同读档，恢复后核对两端的资源和摘要。
 
+使用 `--takeover` 检查普通局从设置启用断线托管、两次重连和临时托管席的双向队友爆炸保护。伤害检查通过原生炸弹来源触发伤害回调。
+
 使用 `--challenges` 在同一对隔离实例中运行[内置挑战场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_challenges.lua)。《忏悔》覆盖七项，《忏悔＋》还覆盖「幺幺幺九」和「圣诞快乐」。检查开局规则、「运气游戏」的拾取与换层转移、「吃鸡」的两轮结算、「你的准星」的客机重连、「挑战45」的错误道具拾取、「幺幺幺九」的客机拾枪射击，以及「圣诞快乐」的雪球、客机抱礼物换房、送回圣诞树与大教堂送礼。夹具跳至目标楼层并加速击杀，核对两端的帧摘要、目标达成、结束事件及返回大厅。该检查不覆盖逐层通关。
 
 用 [run_network_engine.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_network_engine.py) 运行[第三方挑战场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_challenge_modes.lua)，指定 `--frontend --menu-start --automatic --heap-check` 和 `--completion "LAN_NETWORK PASS challenge sync modes"`。默认检查状态同步，房主加 `--lockstep` 检查帧同步。两端用不同顺序注册挑战，核对大厅筛选、房间准入、玩法回调、结算与清理，帧同步还检查原席追帧。
 
 使用 `--explore` 运行[分房场景](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_rooms.lua)，核对同房队友伤害、走门、分房射击、同时换房、清房充能、汇合、换层、分房重连、道具掷骰、指定房型集合、个人回退点与单人 Boss 演出。
 
-使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、发起者回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。
+使用 `--goodtrip <原版 GoodTrip 目录>` 在两个隔离副本启用该 Mod。附加 `--goodtrip-bot` 可让第三席由大厅机器人控制，验证动作协商。第二次重连后进入[同帧动作检查](https://github.com/BMingSY/isaac-lan/blob/main/tests/state_lockstep_actions.lua)，分别由主客机发送请求，核对道具归属、移除、实体生成、同房与跨房传送、GoodTrip 双向传送、发起者回退、换层及过期命令取消。夹具清除目标房间的敌人，以满足 GoodTrip 的清房条件。
 
 长局检查可追加 `--soak-frames 36000 --latency-ms 75 --drop-link --heap-check --record`。第二次重连后，两端持续移动和射击，每 450 帧轮换发起换房并检查到达位置。`LOCKSTEP_INPUT` 记录转向输入从本地采样到同编号逻辑帧开始执行的等待时间，不含屏幕显示延迟。用多个 `--mod` 指定两端共用的 Mod 目录。另加 `--check-common-mods` 时，需要同时提供 EID、Mod Config Menu 和 Planetarium Chance，检查每次开局和读档后的本地玩家视角与 Mod 初始化。
 
@@ -372,10 +374,11 @@ Boss 整组时限按用例数量预留加载与转场时间，单项进度断言
 
 ## 开发专项入口
 
-- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避、移动目标射击、跨房跟队和付费商品旁的跟随，还验证硫磺火、科技 X 和妈妈的刀的蓄力攻击，以及普通泪弹能否在实战中命中 Monstro。客机还要在 Stoney 旁命中可受伤的敌人，清房后绕过 Stonehead 拾取魂心。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
-- 同一工具的 `--case lanbot-run` 必须放在最后。主客机各托管一名以撒，从普通难度第一层按种子 `YV039KQF` 开始，不发额外道具、不传送、不提高伤害。20 分钟到时结束，连续 90 秒未进入新房间、清理新的战斗房或降低房内剩余敌人总血量的最低记录时判定停滞。`report.json` 的 `lanbot_run` 记录楼层、探索和清理的房间数、每人的泪弹发射数、生命值降低次数及双端输入计数。只有 `cleared=true` 表示原生通关。死亡、超时和停滞可作为完整的尝试记录，决策报错或任一端缺失结果会使检查失败。
+- [专项场景](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case lanbot` 检查离门、障碍、按键、闪避、移动目标射击、跨房跟队和付费商品旁的跟随，还验证硫磺火、科技 X 和妈妈的刀的蓄力攻击，以及普通泪弹能否在实战中命中 Monstro。客机还要在 Stoney 旁命中可受伤的敌人，清房后绕过 Stonehead 拾取魂心。`--case lobby-challenge` 检查「运气游戏」拒绝单席开局，添加一名大厅机器人后可开始。`--case lobby-companion` 在续玩后检查幽灵房主指派带队和复活。`--case lobby-teamwork` 用两名真人和两个 LANBot 检查重叠起点的分散跟随、保存退出和恢复阵容。`--case lanbot-spiders` 屏蔽射击，记录九只蜘蛛追击下的存活时间和受击次数。`--case revive-command` 检查幽灵指定观战、恢复自动跟随和复活后的权限。
+- 同一工具的 `--case lanbot-run` 必须放在最后。主客机各托管一名以撒，从普通难度第一层按种子 `YV039KQF` 开始，不发额外道具、不传送、不提高伤害。20 分钟到时结束，连续 90 秒未进入新房间、清理新的战斗房或降低房内剩余敌人总血量的最低记录时判定停滞。`report.json` 的 `lanbot_run` 记录楼层、探索和清理的房间数、每人的泪弹发射数、生命值降低次数及双端输入计数。另记最长无进展时间、分房模拟时间、观察到的阵亡次数和金币余额下降次数。余额变化附席位、房间和前后金额，需对照场景判断是否误购。只有 `cleared=true` 表示原生通关。死亡、超时和停滞可作为完整的尝试记录，决策报错或任一端缺失结果会使检查失败。
+- 状态同步的 `--case reconnect-motion` 检查重连后双方看到的实际移动范围。`--case reconnect-takeover` 还会检查初始托管设置、离线期间的输入归属，以及重连首帧只交还一次控制且不保留机器人按键。`--case reconnect-shop` 在贪婪商店检查托管角色与付费魂心的距离和金币余额，交还后通过原生碰撞验证商品可购买。
 - [帧同步重连](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lockstep.py) 的 `--takeover` 在普通对局通过联机聊天和菜单键调整建房偏好、队友不透明度与断线托管，检查当前模式不变，并检查离线时角色仍在模拟中。
-- [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔和停发结束到首次观察到新确认帧的时间。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。弱网客机另报 `outside_stall_gap_ms` 和最长间隔的起止帧 `longest_outside_stall`，排除与中继停发时段及其两侧计时误差重叠的间隔。其余样本仍包含随机丢包、限速和积压影响。
+- [带宽测试](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_bandwidth.py) 使用 `--mixed` 和至少一个 `--extra-client` 时，第一位客机经过[弱网配置](https://github.com/BMingSY/isaac-lan/blob/main/tests/fixtures/udp_weak_network.json)，其余客机在同机直连。仅用于状态同步，阶段上下行限速参数均填 0。报告分别列出更新间隔、超过 250 ms 的次数和停发结束到首次观察到新确认帧的时间。分房压测按更新间隔 P99 标出最慢客机。性能日志中的 `world.send_wait` 为房主发布到开始压缩的等待时间，`world.receipt_rtt` 为最后一片发出到收到解码回执的往返时间，`world.apply_wait` 为客机解码后至成功应用开始前的等待时间，`apply` 为应用耗时。匹配时用同机 Windows 计时器校准中继时钟，跳过计时误差窗口内的旧帧。弱网客机另报 `outside_stall_gap_ms` 和最长间隔的起止帧 `longest_outside_stall`，排除与中继停发时段及其两侧计时误差重叠的间隔。其余样本仍包含随机丢包、限速和积压影响。
 
 捕风捉影使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 的 `--case chasing-shadows --record`。双端在地下室和积水房间核对两名玩家、普通敌人、Boss 的本体和地面阴影，并用金币核对拾取物。夹具跳过普通房间，验证妈腿和妈心的原生地洞、撒旦宝箱进入暗室，以及羔羊的奖杯。全队领奖后，用相同种子的普通局对照画面。离线用例 `bridge.chasing-shadows` 覆盖重复更新、恢复和退出时的效果清理。
 

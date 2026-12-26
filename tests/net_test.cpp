@@ -4440,6 +4440,7 @@ void worldLossProbe() {
     auto offer = [&](unsigned tick, auto when, std::size_t bytes) {
         WorldState view;
         view.tick = view.revision = tick;
+        view.queuedAt = when - 12ms;
         view.epoch = 1;
         view.bytes = {1, 2, 3};
         sender.publish(std::move(view));
@@ -4468,13 +4469,17 @@ void worldLossProbe() {
     require(sender.inFlightStates() == 2 && sender.acknowledgedRevision() == 715,
             "Probe displaced the old receipt or the application baseline");
     require(!sender.canCapture(70, false, sent + 267ms), "Another probe bypassed the path budget");
-    sender.delivered(725, 33460, 2200, sent + 270ms);
+    require(sender.queueMs == 12 && sender.delivered(725, 33460, 2200, sent + 270ms) == 105 &&
+                !sender.delivered(725, 33460, 2200, sent + 271ms),
+            "Bad queue or receipt sample");
     require(sender.canCapture(70, false, sent + 270ms) && sender.acknowledgedRevision() == 715,
             "Transport receipt changed the baseline or failed to release the path");
     require(sender.acknowledge(1, 719) && sender.acknowledge(1, 725),
             "Late application receipts were lost after a probe");
     offer(730, sent + 300ms, 2903);
     sender.accountWire(730, 2903, true);
+    sender.observeInput(sent + 300ms);
+    sender.observeInput(sent + 490ms);
     require(!sender.canCapture(70, false, sent + 490ms), "Probe bypassed a reliable transfer");
     sender.delivered(730, 36363, 2420, sent + 495ms);
     // No application ACK for 730 yet. It occupies cache but no path bytes.
@@ -4484,6 +4489,27 @@ void worldLossProbe() {
     offer(741, sent + 670ms, 960);
     require(sender.inFlightStates() == 3 && sender.acknowledgedRevision() == 725,
             "Probe retired an unapplied reliable transfer");
+    sender.delivered(741, 40226, 2700, sent + 780ms);
+    require(sender.acknowledge(1, 741), "Missing baseline for burst loss");
+    sender.observeInput(sent + 840ms);
+    offer(747, sent + 840ms, 1550);
+    offer(748, sent + 880ms, 1550);
+    require(!sender.canCapture(70, false, sent + 1020ms) &&
+                sender.canCapture(70, false, sent + 1045ms),
+            "Burst loss probe ignored newest view");
+    offer(753, sent + 1045ms, 960);
+    require(!sender.canCapture(70, false, sent + 1090ms) && sender.acknowledgedRevision() == 741,
+            "A second probe bypassed receipt accounting");
+    sender.observeInput(sent + 1090ms);
+    require(sender.canCapture(70, false, sent + 1090ms),
+            "Restored input stream did not wake the lost probe");
+    offer(754, sent + 1090ms, 2903);
+    sender.observeInput(sent + 1105ms);
+    require(!sender.canCapture(70, false, sent + 1105ms) && sender.acknowledgedRevision() == 741,
+            "A resumed input became a repeating probe or an application ACK");
+    sender.resetSender();
+    require(sender.inFlightStates() == 0 && !sender.hasBaseline(),
+            "Stale resumed state after reset");
 }
 void worldRecoveryWindow() {
     using namespace std::chrono_literals;

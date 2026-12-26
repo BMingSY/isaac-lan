@@ -49,7 +49,8 @@ class ExternalCatalog {
                             .roomOptionsLocked = lockRoomOptions,
                             .requiredPlayers = players,
                             .contract = contract,
-                            .syncModes = modes};
+                            .syncModes = modes,
+                            .minimumPlayers = 1};
         return slot;
     }
     void erase(unsigned id) {

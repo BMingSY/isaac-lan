@@ -28,12 +28,22 @@ std::size_t replaceFile(const std::filesystem::path& path, std::filesystem::path
     commit(temporary, path);
     return bytes.size();
 }
-std::optional<lan::Archive> readFile(const std::filesystem::path& path) {
+std::optional<lan::Archive> readFile(const std::filesystem::path& path,
+                                     std::vector<std::uint8_t>* original = nullptr) {
     if (!std::filesystem::exists(path) || std::filesystem::file_size(path) > lan::maxSnapshotSize)
         return {};
     std::ifstream file(path, std::ios::binary);
-    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
-    return lan::Archive::decode(bytes);
+    if (!file)
+        throw std::filesystem::filesystem_error("Cannot read LAN saved session", path,
+                                                std::make_error_code(std::errc::io_error));
+    std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(file), {}};
+    if (file.bad() || bytes.size() != std::filesystem::file_size(path))
+        throw std::filesystem::filesystem_error("Incomplete LAN saved session", path,
+                                                std::make_error_code(std::errc::io_error));
+    auto archive = lan::Archive::decode(bytes);
+    if (original)
+        *original = std::move(bytes);
+    return archive;
 }
 } // namespace
 std::filesystem::path SessionStore::floorPath() const {
@@ -55,14 +65,35 @@ std::size_t SessionStore::writeFloor(const std::vector<std::uint8_t>& bytes) con
     return replaceFile(floor, floor, bytes);
 }
 std::optional<lan::Archive> SessionStore::read() const {
+    return readCurrent(nullptr);
+}
+std::optional<lan::Archive> SessionStore::readCurrent(std::vector<std::uint8_t>* original) const {
     try {
-        if (auto saved = readFile(floorPath()))
+        if (auto saved = readFile(floorPath(), original))
             return saved;
+    } catch (const std::filesystem::filesystem_error&) {
+        if (original || !std::filesystem::exists(path))
+            throw;
     } catch (const std::runtime_error&) {
         if (!std::filesystem::exists(path))
             throw;
     }
-    return readFile(path);
+    return readFile(path, original);
+}
+void SessionStore::backupPrevious() const {
+    // Preserve the exact bytes, including a legacy writer's format and roster.
+    // A missing or corrupt Continue must not evict the last good backup.
+    std::vector<std::uint8_t> bytes;
+    try {
+        if (!readCurrent(&bytes))
+            return;
+    } catch (const std::filesystem::filesystem_error&) {
+        throw;
+    } catch (const std::runtime_error&) {
+        return;
+    }
+    const auto previous = std::filesystem::path(path).replace_extension(".previous.bin");
+    replaceFile(previous, previous, bytes);
 }
 void SessionStore::discard() const {
     std::filesystem::remove(path);

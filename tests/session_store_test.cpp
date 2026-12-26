@@ -1,4 +1,5 @@
 #include "runtime/session_store.h"
+#include "runtime/session_state.h"
 #include <chrono>
 #include <fstream>
 #include <iostream>
@@ -16,6 +17,15 @@ int main() {
                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto path = root / "slot/session.bin";
     try {
+        isaac::runtime::SessionView view;
+        view.simulatedPeers = 1;
+        require(view.recipients(3, 3) == 1, "Stand-in frame sent to a newly ready guest");
+        view.simulatedPeers = 3;
+        require(view.recipients(3, 3) == 3 && view.recipients(3, 1) == 1 &&
+                    view.recipients(1, 3) == 1,
+                "Roster change ignored during half frame");
+        view.stop();
+        require(!view.recipients(3, 3), "Old input stream leaked through stop");
         isaac::runtime::SessionStore store(path);
         require(!store.read(), "Missing save was accepted");
         isaac::lan::Archive archive;
@@ -48,6 +58,13 @@ int main() {
             98, 0,   0,   0,   3,   1,   2,  3,  179, 15, 82, 83, 132, 179, 243, 139,
         };
         store.writeBytes(oldSave);
+        const auto previousPath = path.parent_path() / "session.previous.bin";
+        isaac::runtime::SessionStore backup(previousPath);
+        store.backupPrevious();
+        std::ifstream legacy(previousPath, std::ios::binary);
+        require(std::vector<std::uint8_t>(std::istreambuf_iterator<char>(legacy), {}) == oldSave,
+                "Backup rewrote legacy format");
+        legacy.close();
         const auto saved = store.read();
         require(saved && saved->mode == isaac::SyncMode::state && saved->roster == archive.roster &&
                     saved->encode() == checkpoint,
@@ -111,6 +128,20 @@ int main() {
         require(store.read()->game == archive.game && store.read()->roster == archive.roster &&
                     std::filesystem::exists(path),
                 "Floor checkpoint did not take precedence over the manual save");
+        std::filesystem::create_directory(previousPath.string() + ".tmp");
+        bool blockedBackup = false;
+        try {
+            store.backupPrevious();
+        } catch (const std::exception&) {
+            blockedBackup = true;
+        }
+        require(blockedBackup && backup.read()->mode == isaac::SyncMode::state &&
+                    store.read()->mode == isaac::SyncMode::lockstep,
+                "Failed backup damaged current or previous run");
+        std::filesystem::remove(previousPath.string() + ".tmp");
+        store.backupPrevious();
+        require(backup.read()->mode == archive.mode && backup.read()->game == archive.game,
+                "Backup ignored newest floor snapshot");
         const auto resumed = isaac::lan::Archive::decode(store.read()->encodeCheckpoint("rejoin"));
         require(store.read()->mode == isaac::SyncMode::lockstep &&
                     resumed.mode == store.read()->mode && !resumed.roster &&
@@ -121,6 +152,8 @@ int main() {
         next.game = {8};
         bool floorFailed = false;
         try {
+            store.backupPrevious();
+            require(backup.read()->game == archive.game, "Corruption replaced previous backup");
             store.writeFloor(next.encode());
         } catch (const std::exception&) {
             floorFailed = true;
@@ -174,6 +207,8 @@ int main() {
         require(failed, "Corrupt archive was accepted");
         store.writeFloor(next.encode());
         store.discard();
+        store.backupPrevious();
+        require(backup.read()->game == archive.game, "Ending removed previous run");
         require(!store.read() && !std::filesystem::exists(floor),
                 "Ending retained a continuable floor");
         std::filesystem::remove_all(root);

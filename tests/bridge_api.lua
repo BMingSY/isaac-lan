@@ -40,6 +40,33 @@ rejects(function()
     codec.encode(cyclic)
 end)
 local runtime = assert(loadfile(root .. "/tests/fixtures/api_runtime.lua"))()(root)
+do
+    local party = assert(loadfile(root .. "/tests/fixtures/api_runtime.lua"))()(root)
+    local owner, client = party.peer(0), party.peer(1)
+    local function register(p, name, version)
+        p.lockstep, p.players, p.connected, p.bots = true, 3, 7, 4
+        return p.api:Attach({}, name):Action("travel", {
+            version = version,
+            lockstep = true,
+            execute = function()
+                return { status = "applied", code = "ok" }
+            end,
+        })
+    end
+    local travel = register(owner, "test.travel", 1)
+    local different = register(owner, "test.incompatible", 1)
+    register(client, "test.travel", 1)
+    register(client, "test.incompatible", 2)
+    owner.bridge.commit()
+    client.bridge.commit()
+    assert(not travel:IsAvailable(), "Missing human capability ignored")
+    client.bridge.actions.poll()
+    owner.bridge.actions.poll()
+    assert(travel:IsAvailable() and not different:IsAvailable())
+    assert(travel:Request().status == "pending")
+    owner.players, owner.connected, owner.bots = 2, 3, 2
+    assert(different:IsAvailable(), "A bot cannot announce an action")
+end
 local peer = runtime.peer
 local actor1, actor2 = runtime.actors[1], runtime.actors[2]
 local host, guest = peer(0), peer(1)

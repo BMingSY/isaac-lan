@@ -427,6 +427,16 @@ local takeover = native.menu_settings
     and _IsaacLanModules["lanbot/takeover"]({
         enabled = native.menu_settings()["players.disconnect_bot"] == "true",
         solo = royale.active,
+        living = function()
+            local mask = 0
+            for _, actor in ipairs(native.api_actors()) do
+                local player = Isaac.GetPlayer(actor.index)
+                if player:Exists() and not player:IsDead() and not player:IsCoopGhost() then
+                    mask = mask | (1 << (actor.owner - 1))
+                end
+            end
+            return mask
+        end,
         info = native.api_info,
         create = function(slot, input)
             local view = observer({
@@ -456,6 +466,13 @@ function _IsaacLanTakeover(tick, connected, players, bots)
         return takeover.step(tick, connected, players, bots)
     end
     return "", 0
+end
+local function botCommand(args)
+    local target = (args or ""):match("^lead%s+(%S+)$")
+    if target and takeover then
+        return takeover.command(target)
+    end
+    return bot.command(args)
 end
 local chatLimits = native.chat_limits()
 local emotes = native.emote_count and native.emote_count() or 0
@@ -500,7 +517,7 @@ chat = _IsaacLanModules["runtime/chat"]({
         native.chat_ui_open(false)
         _IsaacLanOpenSettings()
     end,
-    bot = bot.command,
+    bot = botCommand,
     opacity = playerOpacity.command,
     feedback = function(text)
         return feedback.submit(text, function(message)
@@ -552,7 +569,7 @@ function _IsaacLanChatMessages()
 end
 -- Automation entry for lab fixtures; players use /lanbot in the LAN chat.
 function _IsaacLanBotCommand(args)
-    Isaac.ConsoleOutput(bot.command(args) .. "\n")
+    Isaac.ConsoleOutput(botCommand(args) .. "\n")
 end
 function _IsaacLanBotFrame(frame)
     bot.step(frame)

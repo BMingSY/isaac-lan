@@ -24,11 +24,12 @@ class WorldTransfer {
         Clock::time_point started = Clock::now();
         std::uint32_t revision = 0;
         Clock::time_point transmitted = started;
+        bool probe = false;
     };
     struct Totals {
         std::uint64_t snapshots = 0, deltas = 0, raw = 0, wire = 0, full = 0, compared = 0;
     } totals;
-    double compressMs = 0, prefixMs = 0, expandMs = 0;
+    double queueMs = 0, compressMs = 0, prefixMs = 0, expandMs = 0;
     struct Trace {
         std::uint32_t tick = 0, base = 0;
         std::size_t raw = 0, wire = 0, full = 0;
@@ -49,6 +50,7 @@ class WorldTransfer {
     bool sendingDelta = false, receivingDelta = false, sendingStable = false,
          receivingStable = false;
     Clock::time_point fullAt{}, baselineAt{}, sentAt{};
+    std::optional<Clock::time_point> lastInput, resumed;
     WorldPacing pacing;
     int networkLatency = -1;
     unsigned sinceComparison = 0;
@@ -74,15 +76,30 @@ class WorldTransfer {
                now - view.transmitted >=
                    std::clamp(2 * roundTrip(latency) + receiptSlack, minimumWait, lostStateAge);
     }
+    // An input after a bidirectional outage can arrive before the next
+    // receipt timer. Allow one paced view, even if the previous probe was
+    // lost in the same outage. Do not replace a just-transmitted view.
+    bool resumeDue(Clock::time_point now) const {
+        return resumed && now - *resumed < congestedInterval && !flight.empty() &&
+               awaitingDelivery(flight.back()) && now - flight.back().transmitted >= receiptSlack;
+    }
     bool throttled(int latency, Clock::time_point now) const {
         if (flight.empty())
             return false;
         constexpr auto receiptFloor = std::chrono::milliseconds(200);
         const auto wait = std::max(receiptFloor, 2 * std::chrono::milliseconds(latency));
-        return now - flight.front().started > wait && now - sentAt < congestedInterval;
+        return now - flight.front().started > wait && now - sentAt < congestedInterval &&
+               !resumeDue(now);
     }
 
   public:
+    void observeInput(Clock::time_point now) {
+        constexpr auto interruption = std::chrono::milliseconds(150);
+        if (lastInput && now - *lastInput >= interruption && !flight.empty() &&
+            awaitingDelivery(flight.front()) && now - flight.front().transmitted >= interruption)
+            resumed = now;
+        lastInput = now;
+    }
     void resetSender() {
         for (const auto& value : flight)
             if (value.complete)
@@ -95,6 +112,8 @@ class WorldTransfer {
         pending.reset();
         sending.reset();
         sentAt = {};
+        lastInput.reset();
+        resumed.reset();
         pacing = {};
         sinceComparison = 0;
         transportReceipt.reset();
@@ -149,13 +168,15 @@ class WorldTransfer {
             return 0;
         return pacing.optionalBudget();
     }
-    bool roomForWorldBytes(int latency, Clock::time_point now) const {
-        std::size_t total = 0, onPath = 0, outstanding = 0;
+    bool roomForWorldBytes(int latency, Clock::time_point now, bool* probe = nullptr) const {
+        std::size_t total = 0, onPath = 0;
+        bool replaceable = true, hasProbe = false;
         for (const auto& view : flight) {
             total += view.wireBytes;
             if (!transportReceipt || view.tick > *transportReceipt) {
                 onPath += view.wireBytes;
-                ++outstanding;
+                replaceable &= awaitingDelivery(view);
+                hasProbe |= view.probe;
             }
         }
         // Game-thread ACKs own the compression cache. Network receipts free only
@@ -164,14 +185,16 @@ class WorldTransfer {
             return false;
         if (!transportReceipt || onPath < pacing.flightBudget(latency))
             return true;
-        // A single lost view can occupy the entire path budget. After one
-        // round trip, probe with fresh gameplay instead of retiring its ACK.
-        // The probe itself fills the second slot. Burst and rate limits still
-        // apply, and decoded views waiting for application are not probes.
-        if (outstanding != 1 || !awaitingDelivery(flight.back()))
-            return false;
+        // A burst of lost realtime views can fill the path budget. Permit
+        // one fresh probe after the newest view has had a full round trip.
+        // Never probe past a reliable transfer.
         const auto delay = std::max(congestedInterval, roundTrip(latency) + receiptSlack);
-        return now - flight.back().transmitted >= delay;
+        if (!replaceable || flight.empty() ||
+            ((hasProbe || now - flight.back().transmitted < delay) && !resumeDue(now)))
+            return false;
+        if (probe)
+            *probe = true;
+        return true;
     }
     bool permitDatagram(std::size_t bytes) {
         return pacing.consume(bytes, Clock::now());
@@ -238,10 +261,11 @@ class WorldTransfer {
         return flight.size() < window(latency) && roomForWorldBytes(latency, now) &&
                cachedBytes() < maxCachedBytes;
     }
-    void delivered(std::uint32_t tick, std::uint64_t bytes, std::uint64_t milliseconds,
-                   Clock::time_point now = Clock::now()) {
+    std::optional<double> delivered(std::uint32_t tick, std::uint64_t bytes,
+                                    std::uint64_t milliseconds,
+                                    Clock::time_point now = Clock::now()) {
         if (transportReceipt && tick <= *transportReceipt)
-            return;
+            return {};
         const auto found = std::find_if(flight.begin(), flight.end(), [&](const Cached& item) {
             return item.tick == tick && item.complete;
         });
@@ -250,7 +274,7 @@ class WorldTransfer {
         if (!view && baseline && baseline->tick == tick)
             view = &*baseline;
         if (!view)
-            return;
+            return {};
         const auto ms = std::chrono::duration<double, std::milli>(now - view->transmitted).count();
         // Receipt is generated on the network thread before Lua applies the world.
         // A queued relay can delay these probes without changing ENet's smoothed RTT.
@@ -258,6 +282,8 @@ class WorldTransfer {
             pacing.acknowledge(view->wireBytes, ms, networkLatency, now);
         pacing.delivery(bytes, milliseconds, static_cast<int>(ms), now);
         transportReceipt = tick;
+        resumed.reset();
+        return ms;
     }
     bool acknowledge(std::uint32_t epoch, std::uint32_t tick) {
         if (epoch < sendEpoch)
@@ -317,11 +343,17 @@ class WorldTransfer {
             // immediately would flood a congested path with newer snapshots.
             while (!flight.empty() && expired(flight.front(), minimumLatency, now))
                 flight.pop_front();
+            bool probing = false;
             if (!pacing.ready(datagram::mtu, now) || flight.size() >= window(minimumLatency) ||
-                !roomForWorldBytes(minimumLatency, now) ||
+                !roomForWorldBytes(minimumLatency, now, &probing) ||
                 cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
                 return {};
+            resumed.reset();
             sending = std::move(pending);
+            queueMs =
+                sending->queuedAt == Clock::time_point{}
+                    ? 0
+                    : std::chrono::duration<double, std::milli>(now - sending->queuedAt).count();
             pending.reset();
             sent = 0;
             const auto began = Clock::now();
@@ -388,6 +420,7 @@ class WorldTransfer {
             flight.push_back({sending->tick, std::move(raw), sending->bytes.size()});
             flight.back().started = flight.back().transmitted = now;
             flight.back().revision = sending->revision;
+            flight.back().probe = probing;
             compressMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
         }
         if (!sending)
