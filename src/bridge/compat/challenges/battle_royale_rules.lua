@@ -43,8 +43,8 @@ function rules.bounds(zones, step)
 end
 function rules.plan(candidates, random)
     assert(#candidates > 0, "Battle royale has no final safe room")
-    -- Choose the final playable room uniformly, then randomize each enclosing
-    -- square inside its predecessor. Edges and corners remain eligible.
+    -- Draw from the eligible final rooms, then randomize each enclosing
+    -- square inside its predecessor.
     local target = candidates[random(1, #candidates)]
     local x, y = target % rules.width, target // rules.width
     local zones = { 0 }

@@ -76,28 +76,37 @@ return function(deps)
         end,
         source = source,
         observe = function(entries, room, tick)
-            local active, power, rates = {}, {}, {}
+            local power, flightReduction = {}, {}
             for _, entry in ipairs(entries) do
                 local value = source(entry.entity, entry.actor, room, tick, entry.mode)
                 local group = value.group
-                entry.group = group
-                active[deps.identity(entry.entity)] = value
-                local damage = entry.damage
-                local spawner = entry.entity.SpawnerEntity
-                if not group.continuous and not (spawner and spawner:ToFamiliar()) then
+                entry.group, entry.emission = group, value
+                if group.continuous then
+                    power[group] = (power[group] or 0) + entry.damage
+                    if entry.interval > policy.continuousInterval then
+                        -- Only the passing-hit bonus uses the slower throw
+                        -- interval. All sustained contact uses the beam rate.
+                        flightReduction[group] = (flightReduction[group] or 0)
+                            + entry.damage
+                                * policy.updatesPerSecond
+                                * (1 / policy.continuousInterval - 1 / entry.interval)
+                    end
+                elseif not value.scale then
                     -- Charged/critical hits retain their multiplier. The normal
                     -- firing stream is priced using the owner's damage stat.
-                    damage = math.min(damage, entry.actor.player.Damage)
-                end
-                power[group] = (power[group] or 0) + damage
-                if group.continuous then
-                    rates[group] = (rates[group] or 0)
-                        + damage * policy.updatesPerSecond / entry.interval
+                    local damage = entry.damage
+                    local spawner = entry.entity.SpawnerEntity
+                    if not (spawner and spawner:ToFamiliar()) then
+                        damage = math.min(damage, entry.actor.player.Damage)
+                    end
+                    power[group] = (power[group] or 0) + damage
                 end
             end
             for group, damage in pairs(power) do
-                if group.continuous or group.power == 0 then
+                if group.continuous then
                     group.power = damage
+                else
+                    group.power = group.power + damage
                 end
                 local stream = streams[group.streamId]
                 if group.continuous or not stream or group.birth >= stream.birth then
@@ -106,8 +115,7 @@ return function(deps)
                         room = room,
                         birth = group.continuous and tick or group.birth,
                         interval = group.interval,
-                        dps = rates[group]
-                            or group.power * policy.updatesPerSecond / group.interval,
+                        dps = group.power * policy.updatesPerSecond / group.interval,
                     }
                 end
                 if
@@ -128,22 +136,42 @@ return function(deps)
                     totals[stream.owner] = (totals[stream.owner] or 0) + stream.dps
                 end
             end
+            for group, added in pairs(power) do
+                local own = group.power * policy.updatesPerSecond / group.interval
+                local total = totals[group.owner] or own
+                if group.continuous then
+                    group.scale = policy.scale(total)
+                    if flightReduction[group] then
+                        if group.flightAt ~= tick - 1 then
+                            group.flight = {}
+                        end
+                        group.flightAt = tick
+                        group.flightScale = policy.scale(total - flightReduction[group])
+                    end
+                elseif added > 0 then
+                    -- A delayed split adds only the increase in volley output.
+                    -- Preserve the original parallel streams, even if a newer
+                    -- shot has since replaced this stream's rate.
+                    group.parallel = group.parallel or math.max(0, total - own)
+                    local budget = group.power * policy.scale(group.parallel + own)
+                    group.scale = math.max(0, budget - (group.budget or 0)) / added
+                    group.budget = budget
+                else
+                    group.scale = 0
+                end
+            end
             for _, entry in ipairs(entries) do
                 local group = entry.group
-                if group.continuous or not group.scale then
-                    group.scale = policy.scale(
-                        totals[entry.actor.id]
-                            or group.power * policy.updatesPerSecond / group.interval
-                    )
+                if group.continuous then
+                    entry.scale = group.scale
+                else
+                    local value = entry.emission
+                    value.scale = value.scale or group.scale
+                    entry.scale = value.scale
                 end
-                entry.scale = group.scale
             end
             for id, value in pairs(sources) do
-                if
-                    value.room == room
-                    and not active[id]
-                    and tick - value.at > policy.accumulationGap
-                then
+                if value.room == room and tick - value.at > policy.accumulationGap then
                     sources[id] = nil
                 end
             end

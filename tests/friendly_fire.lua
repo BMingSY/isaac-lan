@@ -46,6 +46,52 @@ print(
     )
 )
 
+-- A delayed split must cost the same output as emitting the complete spread
+-- at once. Verify that neither vanished nor surviving parents are double-priced.
+local function splitDuel(late, missed)
+    local w, parent = new(root)
+    for tick = 0, 300 do
+        if tick % 11 == 0 then
+            parent = w:shot(3.5)
+            if missed then
+                parent.Position.X = 300
+            end
+        end
+        if tick % 11 == late then
+            for _ = 1, 5 do
+                local child = w:shot(3.5)
+                child.SpawnerEntity = parent
+            end
+        end
+        w:step()
+        if w.guest.dead then
+            return tick / 30
+        end
+    end
+    error("split shot never finished")
+end
+local split = splitDuel(1)
+check(splitDuel(0) == scatter, "same-frame children changed volley pricing")
+check(math.abs(split - scatter) <= 1 / 30, "late split bypassed volley pricing")
+check(splitDuel(1, true) >= split, "missing the parent shot increased damage")
+
+local function knifeDuel(flying)
+    local w = new(root)
+    local blade = w.entity(8, 100, 3.5)
+    blade.SpawnerEntity, blade.flying = w.host, flying
+    w.entities = { blade }
+    for tick = 0, 180 do
+        w:step()
+        if w.guest.dead then
+            return tick / 30
+        end
+    end
+    error("persistent blade never finished")
+end
+local thrown, held = knifeDuel(true), knifeDuel(false)
+check(thrown >= 2 and thrown < held, "a lingering flying knife kept the full passing-hit rate")
+print(("PvP seconds: split=%.3f thrown=%.3f held=%.3f"):format(split, thrown, held))
+
 local w = new(root)
 shoot(w, 3.5)
 check(w.guest.hearts == 6, "fractional damage applied before half-heart threshold")
@@ -259,7 +305,10 @@ check(w.guest.hearts == 6, "one piercing contact accumulated repeated damage")
 w = new(root)
 local delayed = w:shot(8)
 delayed.Position.X = 150
-w:step(60)
+w:step()
+local splitMiss = w:shot(3.5)
+splitMiss.Position.X, splitMiss.SpawnerEntity = 150, delayed
+w:step(59)
 delayed.Position.X = 100
 w:step()
 check(w.guest.hearts == 5, "a delayed hit lost its emission multiplier")
@@ -358,6 +407,16 @@ knife.SpawnerEntity, knife.flying = w.host, true
 w.entities = { knife }
 w:step(5)
 check(w.guest.hearts == 5, "a thrown knife was priced as an uninterrupted beam")
+knife.Position.X = 150
+w:step(9)
+knife.Position.X = 100
+w:step(5)
+check(w.guest.hearts == 5, "returning blade regained a second passing bonus")
+knife.flying, knife.Position.X = false, 150
+w:step(31)
+knife.flying, knife.Position.X = true, 100
+w:step(5)
+check(w.guest.hearts == 4, "a new throw did not regain its passing bonus")
 
 w = new(root)
 local familiar = w.entity(3, 0)

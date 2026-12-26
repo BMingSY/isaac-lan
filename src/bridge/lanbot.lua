@@ -176,6 +176,9 @@ return function(env, modules)
         local start = env.clock()
         local obs, reason = env.observe(frame, info)
         if not obs then
+            if bot.plan.sighting then
+                bot.plan:cancel()
+            end
             bot.task, bot.reason, bot.previous, bot.charging = "wait", reason, 0, nil
             neutral()
             return

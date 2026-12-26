@@ -1755,24 +1755,264 @@ do
         assert(model.enter(0) and step(5) == 0)
         takeover.reset()
     end)
+    local function open(index, x, kind)
+        return {
+            TargetRoomIndex = index,
+            TargetRoomType = kind or 1,
+            Position = Vector(x, 160),
+            IsOpen = function()
+                return true
+            end,
+            IsLocked = function()
+                return false
+            end,
+        }
+    end
+    local function arena(name, scenario)
+        test(name, function()
+            local read, model, info, bot, source = royaleFixture()
+            local oldDoor, host, body = room.GetDoor, roster[0], roster[2]
+            roster[0], roster[2] = fakePlayer(100), fakePlayer(200)
+            local doors = { [0] = open(1, 0), [2] = open(3, 440) }
+            room.GetDoor = function(_, slot)
+                return doors[slot]
+            end
+            local function step(tick)
+                info.tick = tick
+                bot.step(tick * 2)
+                assert(bot.state == "running", bot.status())
+                return source.mask
+            end
+            scenario(step, bot, doors, model, info, read)
+            room.GetDoor, roster[0], roster[2] = oldDoor, host, body
+            positions["0"].index, positions["1"].index, entities = 1, 2, {}
+        end)
+    end
+    arena(
+        "royale leaves an unresponsive ordinary plate only through an open safe door",
+        function(step, bot, doors)
+            local grid, clear = room.GetGridEntity, room.IsClear
+            local plate = {
+                State = 0,
+                GetType = function()
+                    return GridEntityType.GRID_PRESSURE_PLATE
+                end,
+                GetVariant = function()
+                    return 0
+                end,
+            }
+            room.GetGridEntity = function(_, index)
+                return index == 53 and plate or nil
+            end
+            room.IsClear = function()
+                return false
+            end
+            doors[0] = nil
+            local passable, locked = false, false
+            doors[2].IsOpen = function()
+                return passable
+            end
+            doors[2].IsLocked = function()
+                return locked
+            end
+            step(1)
+            assert(step(2) == 0 and bot.task == "press_button")
+            for tick = 3, 60 do
+                assert(step(tick) == 0)
+            end
+            assert(bot.reason == "button_not_activated")
+            passable, locked = true, true
+            assert(step(61) == 0 and bot.reason == "button_not_activated")
+            locked, doors[2].TargetRoomType = false, RoomType.ROOM_BOSS
+            assert(step(62) == 0 and bot.reason == "button_not_activated")
+            doors[2].TargetRoomType = 1
+            assert(step(63) & 2 ~= 0 and bot.task == "move_to_door")
+            room.GetGridEntity, room.IsClear = grid, clear
+        end
+    )
+    arena(
+        "royale searches inward without consulting later circles or remote positions",
+        function(step, bot, doors, model, info, read)
+            local function direction()
+                local plan = planner.new()
+                local obs = read()
+                plan:observe(obs)
+                return plan:choose(obs, "run").door.index
+            end
+            assert(direction() == 3)
+            model.state.zones = { 0, 0, 0, 0 }
+            positions["0"].index = 3
+            assert(direction() == 3)
+            info.challenge = 0
+            assert(direction() == 1, "Cooperative exploration changed")
+        end
+    )
+    arena(
+        "royale investigates a seen departure and stops firing without tracking across rooms",
+        function(step, bot, doors)
+            doors[0] = open(1, 0, RoomType.ROOM_TREASURE)
+            positions["0"].index = 2
+            roster[0].Position.X, roster[0].Velocity.X = 410, 1
+            step(1)
+            assert(step(2) & 240 == 32)
+            positions["0"].index, roster[0].Position.X = 1, 30
+            local buttons = step(3)
+            assert(
+                buttons & 2 ~= 0
+                    and buttons & 240 == 0
+                    and not bot.targetId
+                    and bot.task == "pursue"
+            )
+            positions["0"].index, roster[0].Position.X = 4, 300
+            assert(step(4) & 2 ~= 0 and bot.task == "pursue")
+            assert(step(3 + 2 * rules.framesPerSecond) & 1 ~= 0 and bot.task == "move_to_door")
+        end
+    )
+    arena(
+        "royale limits a search to the last visible point and clears it on interrupted views",
+        function(step, bot, doors, model, info)
+            positions["0"].index = 2
+            step(1)
+            step(2)
+            roster[0].Visible, roster[0].Position.X = false, 400
+            assert(step(3) & 1 ~= 0 and bot.task == "pursue" and not bot.targetId)
+            info.ready = 0
+            assert(step(4) == 0)
+            info.ready = 1
+            assert(step(5) & 2 ~= 0 and bot.task == "move_to_door")
+            roster[0].Visible = true
+            step(6)
+            positions["0"].index = 1
+            model.step(1, 2, true)
+            step(7)
+            assert(bot.task ~= "pursue", "Pursued an eliminated rival")
+        end
+    )
+    arena(
+        "royale cancels the pursuit when an exit closes or falls outside the new circle",
+        function(step, bot, doors, model)
+            positions["0"].index, positions["1"].index = 3, 3
+            doors[0], doors[2] = open(2, 0), open(4, 440)
+            roster[0].Position.X, roster[0].Velocity.X = 30, -1
+            step(1)
+            step(2)
+            positions["0"].index = 2
+            assert(step(3) & 1 ~= 0 and bot.task == "pursue")
+            doors[0].IsOpen = function()
+                return false
+            end
+            assert(step(4) & 2 ~= 0 and bot.task == "move_to_door")
+            doors[0], positions["0"].index = open(2, 0), 3
+            step(5)
+            positions["0"].index = 2
+            model.step(rules.shrinkFrames[1], 3)
+            assert(step(6) & 2 ~= 0 and bot.task == "move_to_door")
+        end
+    )
+    arena(
+        "royale forgets observations across room, round and mode boundaries",
+        function(step, bot, doors, model)
+            positions["0"].index = 2
+            step(1)
+            step(2)
+            positions["0"].index, positions["1"].index = 1, 4
+            doors[0], doors[2] = open(3, 0), open(5, 440)
+            assert(step(3) == 0)
+            assert(step(4) & 2 ~= 0 and bot.task == "move_to_door")
+            positions["0"].index = 4
+            step(5)
+            model.start({ 0, 3, 3, 3 })
+            model.step(1, 3)
+            positions["0"].index = 1
+            assert(step(6) == 0)
+            assert(step(7) & 2 ~= 0 and bot.task == "move_to_door")
+            positions["0"].index = 4
+            step(8)
+            bot.command("mode hold")
+            positions["0"].index = 1
+            assert(step(9) == 0 and bot.reason == "room_clear")
+            bot.command("mode run")
+            assert(step(10) & 2 ~= 0 and bot.task == "move_to_door")
+        end
+    )
+    arena("royale does not give up a critical heart to follow a rival", function(step, bot)
+        roster[2].GetHearts = function()
+            return 1
+        end
+        positions["0"].index = 2
+        step(1)
+        step(2)
+        positions["0"].index = 1
+        local heart = fakeEntity(5)
+        heart.Variant, heart.SubType, heart.Price, heart.Wait =
+            PickupVariant.PICKUP_HEART, HeartSubType.HEART_SOUL, 0, 0
+        entities = { heart }
+        assert(step(3) & 2 ~= 0 and bot.task == "pickup")
+    end)
+    arena(
+        "royale patrols a known safe branch after exploring the other one",
+        function(step, bot, doors)
+            positions["0"].index = 9
+            local function visit(tick, index, left, right)
+                positions["1"].index = index
+                doors[0], doors[2] = left and open(left, 0), right and open(right, 440)
+                step(tick)
+            end
+            visit(1, 1, nil, 2)
+            visit(31, 2, 1, 3)
+            visit(71, 3, 2)
+            visit(92, 2, 1, 3)
+            assert(step(93) & 1 ~= 0 and bot.task == "move_to_door", bot.status())
+            doors[0] = nil
+            assert(step(94) & 15 == 0, "Reversed immediately into the most recently visited room")
+            assert(step(155) & 2 ~= 0)
+        end
+    )
+    arena(
+        "royale holds the final safe room away from exits and resumes fighting on contact",
+        function(step, bot, doors, model)
+            positions["1"].index = 3
+            roster[2].Position.X = 90
+            doors[0], doors[2] = open(2, 0), open(4, 440)
+            model.step(rules.shrinkFrames[#rules.shrinkFrames], 3)
+            step(1)
+            assert(step(2) & 2 ~= 0 and bot.task == "guard_circle")
+            roster[2].Position = Vector(220, 180)
+            assert(step(3) == 0 and bot.reason == "guard_circle")
+            positions["0"].index = 3
+            roster[0].Position.Y = 180
+            assert(step(4) & 240 == 16 and bot.task == "attack")
+            positions["0"].index = 4
+            step(5)
+            assert(not bot.targetId and bot.task ~= "pursue")
+        end
+    )
+    arena(
+        "royale guards beside a blocked center and respects hold",
+        function(step, bot, doors, model, info, read)
+            positions["1"].index = 3
+            roster[2].Position.X = 90
+            model.step(rules.shrinkFrames[#rules.shrinkFrames], 3)
+            local collision = room.GetGridCollision
+            room.GetGridCollision = function(_, i)
+                return i == 53 and GridCollisionClass.COLLISION_OBJECT
+                    or GridCollisionClass.COLLISION_NONE
+            end
+            step(1)
+            assert(step(2) & 2 ~= 0 and bot.task == "guard_circle")
+            local guard, obs = bot.plan.goal, read()
+            assert(nav.passable(obs.map, guard.x, guard.y, obs.actor.radius))
+            assert(not nav.passable(obs.map, 220, 180, obs.actor.radius))
+            bot.command("mode hold")
+            assert(step(3) == 0)
+            room.GetGridCollision = collision
+        end
+    )
     test(
         "royale explores without a leader and retreats through known doors after a shrink",
         function()
             local read, model, _, bot, source = royaleFixture()
             local oldDoor = room.GetDoor
-            local function open(index, x, kind)
-                return {
-                    TargetRoomIndex = index,
-                    TargetRoomType = kind or 1,
-                    Position = Vector(x, 160),
-                    IsOpen = function()
-                        return true
-                    end,
-                    IsLocked = function()
-                        return false
-                    end,
-                }
-            end
             local doors = { [0] = open(1, 0, RoomType.ROOM_TREASURE), [2] = open(3, 440) }
             room.GetDoor = function(_, slot)
                 return doors[slot]

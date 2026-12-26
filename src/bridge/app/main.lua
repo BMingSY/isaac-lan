@@ -238,6 +238,7 @@ local battle = _IsaacLanModules["compat/challenges/battle_royale"]({
         random = battleRandom,
         entities = Isaac.GetRoomEntities,
         resources = _IsaacLanModules["compat/challenges/battle_royale_resources"]({
+            locations = _IsaacLanModules["compat/challenges/battle_royale_locations"],
             native = native,
             rules = battleRules,
             enums = battleEnums,

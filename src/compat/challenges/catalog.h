@@ -73,7 +73,7 @@ inline constexpr std::array definitions{
     },
     Definition{
         1003,
-        5,
+        6,
         ids::player::isaac,
         0,
         true,

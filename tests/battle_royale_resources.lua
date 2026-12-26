@@ -1,5 +1,6 @@
 local root = assert(arg[1])
 local rules = dofile(root .. "/src/bridge/compat/challenges/battle_royale_rules.lua")
+local locations = dofile(root .. "/src/bridge/compat/challenges/battle_royale_locations.lua")
 local factory = dofile(root .. "/src/bridge/compat/challenges/battle_royale_resources.lua")
 local enums = {
     room = {
@@ -68,6 +69,7 @@ for seed = 1, 16 do
         return result
     end
     local populate = factory({
+        locations = locations,
         rules = rules,
         enums = enums,
         random = random,
@@ -97,6 +99,9 @@ for seed = 1, 16 do
     }
     populate(level, layout, candidates)
     local finalRoom = layout.zones[#rules.zoneSizes]
+    if layout.players == 2 then
+        assert(layout.spawns[1] + layout.spawns[2] == 168, "Adjacent corners drawn in a duel")
+    end
     for _, start in ipairs(layout.spawns) do
         assert(start ~= finalRoom, "Picked a spawn despite available alternatives")
     end
@@ -149,9 +154,12 @@ for seed = 1, 16 do
         end
         assert(found, "A spawn lacks a free route to a nearby treasure room")
     end
-    local before = changes
+    local before, order = changes, table.concat(layout.spawns, ",")
     populate(level, layout)
     assert(changes == before, "Repeated planning must not add more resources")
+    assert(
+        layout.zones[#rules.zoneSizes] == finalRoom and table.concat(layout.spawns, ",") == order
+    )
 end
 -- A corridor joins the two occupied starts. The two unused starts are
 -- behind the locked boss. Room 14 has two door slots from the same room.
@@ -196,6 +204,7 @@ local function corridor(candidates, players)
         finalBoss = 101,
     }
     local populate = factory({
+        locations = locations,
         rules = rules,
         enums = enums,
         random = random,
@@ -226,4 +235,37 @@ assert(corridorRooms[14].Data.Type == enums.room.ROOM_LIBRARY)
 assert(corridor({ 9, 0, 14 }, 2) == 14, "Should prefer a reachable non-spawn room")
 assert(corridor({ 9, 0 }, 3) == 0, "Count actual players on disconnected maps")
 assert(corridor({ 9 }, 2) == 9, "Sparse floor must still draw a final room")
+assert(corridor({ 1, 3 }, 2) == 3, "Ignored a four-door starting advantage")
+assert(corridor({ 2, 3 }, 2) == 2, "Balanced rooms should remain eligible for a random draw")
+
+-- A side branch points away from the center and has no way back. Do not
+-- replace the isolated spawn with this closer but one-way dead end.
+do
+    local edges = {
+        [0] = {},
+        [1] = {},
+        [2] = { 15 },
+        [15] = { 1, 2, 84 },
+        [84] = { 15, 85, 97 },
+        [85] = { 84, 86 },
+        [86] = { 85 },
+        [97] = { 84 },
+    }
+    local rooms = {}
+    for index in pairs(edges) do
+        rooms[index] = { Data = { Type = enums.room.ROOM_DEFAULT } }
+    end
+    local layout = { spawns = { 0, 15, 86, 97 }, players = 2 }
+    local routes = locations(layout, { 1, 2, 15, 84, 85, 86, 97 }, edges, rooms, {
+        rules = rules,
+        enums = enums,
+        random = function(low)
+            return low
+        end,
+    })
+    assert(layout.spawns[1] == 2 and layout.spawns[2] == 86, "Failed to separate actual seats")
+    assert(routes[2].distances[86] == 4 and not routes[0], "Kept obsolete supply paths")
+    local final = layout.zones[#rules.zoneSizes]
+    assert(routes[2].distances[final] and routes[86].distances[final])
+end
 print("PASS resource quotas, native rooms, safe routes, random circles and repeated planning")

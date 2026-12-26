@@ -10,45 +10,10 @@ return function(deps)
         local middle = width // 2
         return (index % width < middle and 0 or 1) + (index // width < middle and 0 or 2) + 1
     end
-    local function finalRooms(candidates, routes, reach, connections)
-        local first, multiple = {}, {}
-        for source in pairs(reach) do
-            for _, target in ipairs(connections[source]) do
-                if target >= 0 and source ~= target then
-                    if first[target] and first[target] ~= source then
-                        multiple[target] = true
-                    end
-                    first[target] = source
-                end
-            end
-        end
-        -- Prefer rooms reachable by all players, then non-spawn rooms and
-        -- distinct approaches. Keep the draw uniform within the winning tier.
-        local choices, away, open, best = {}, {}, {}, 0
-        for _, index in ipairs(candidates) do
-            local count = reach[index] or 0
-            if count > best then
-                choices, away, open, best = {}, {}, {}, count
-            end
-            if count == best then
-                choices[#choices + 1] = index
-                if not routes[index] then
-                    away[#away + 1] = index
-                    if multiple[index] then
-                        open[#open + 1] = index
-                    end
-                end
-            end
-        end
-        return #open > 0 and open or #away > 0 and away or choices
-    end
     return function(level, layout, candidates)
         local rooms, connections, protected, resourceTypes = {}, {}, {}, {}
         protected[rules.center], protected[layout.boss], protected[layout.finalBoss] =
             true, true, true
-        for _, index in ipairs(layout.spawns) do
-            protected[index] = true
-        end
         for _, definition in ipairs(rules.resources) do
             resourceTypes[enums.room[definition.room]] = true
         end
@@ -59,46 +24,10 @@ return function(deps)
                 connections[index] = assert(deps.native.room_connections(index))
             end
         end
-        local function paths(start)
-            local distances, parents, queue = { [start] = 0 }, {}, { start }
-            local head = 1
-            while head <= #queue do
-                local index = queue[head]
-                head = head + 1
-                for _, target in ipairs(connections[index] or {}) do
-                    local room = rooms[target]
-                    local kind = room and room.Data.Type
-                    if
-                        distances[target] == nil
-                        and (
-                            kind == enums.room.ROOM_DEFAULT
-                            or kind == enums.room.ROOM_TREASURE
-                            or kind == enums.room.ROOM_SHOP
-                        )
-                    then
-                        distances[target], parents[target] = distances[index] + 1, index
-                        queue[#queue + 1] = target
-                    end
-                end
-            end
-            return distances, parents
-        end
-        -- Use the actual door graph after reserving the encounter. Start
-        -- candidates beyond the occupied seats are not competing players.
-        local routes, reach = {}, {}
+        local routes = deps.locations(layout, candidates, connections, rooms, deps)
         local players = layout.players or #layout.spawns
-        for seat, start in ipairs(layout.spawns) do
-            local distances, parents = paths(start)
-            routes[start] = { distances = distances, parents = parents }
-            if seat <= players then
-                for index in pairs(distances) do
-                    reach[index] = (reach[index] or 0) + 1
-                end
-            end
-        end
-        if not layout.zones then
-            local pool = finalRooms(candidates, routes, reach, connections)
-            layout.zones = rules.plan(pool, deps.random)
+        for _, index in ipairs(layout.spawns) do
+            protected[index] = true
         end
         local final = layout.zones[#rules.zoneSizes]
         protected[final] = true

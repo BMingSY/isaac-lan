@@ -21,6 +21,7 @@ return function(nav, greed, items)
         self.progress = nil
         self.flow:reset()
         self.needsArrival = true
+        self.sighting = nil
     end
     function methods:observe(obs)
         if self.world ~= obs.world then
@@ -66,6 +67,12 @@ return function(nav, greed, items)
                     self.entry = door
                 end
             end
+        end
+        if obs.royale and obs.royale.survival then
+            node.revisitAt = obs.simulationTick + obs.royale.revisitTicks
+            self.sighting = obs.royale:sighting(obs, not changed and self.sighting, nav)
+        else
+            self.sighting = nil
         end
         node.clear, node.exit, node.shop = obs.clear, obs.exit, obs.shop
         node.resources = {}
@@ -204,6 +211,10 @@ return function(nav, greed, items)
                 score - gap * roomCost,
                 nav.distance(obs.actor, entry.first or edge)
         end
+        if obs.royale and obs.royale.survival then
+            -- Break ties toward the current center without passing over loot.
+            score = score + obs.royale:inward(edge.index) * roomCost / 8
+        end
         if not obs.greed and not edge.greedExit then
             local priority = branchPriority(mode, style, edge, obs.actor.keys)
             -- Prefer treasure at the same depth without abandoning a nearby
@@ -229,12 +240,25 @@ return function(nav, greed, items)
         local circle = obs.royale and obs.royale.survival and obs.royale
         local queue, seen = { { room = obs.room, distance = 0 } }, { [obs.room] = true }
         local best, bestScore, resourceBlocked, pending
+        local patrol, oldest
         local bestPriority, bestTravel = branch.regular, math.huge
         local cursor = 1
         while cursor <= #queue and cursor <= 512 do
             local entry = queue[cursor]
             cursor = cursor + 1
             local node = self.nodes[entry.room]
+            if
+                circle
+                and not circle.outside
+                and not exitOnly
+                and not destinationRoom
+                and not treasureOnly
+                and entry.first
+                and node.revisitAt <= obs.simulationTick
+                and (not oldest or node.revisitAt < oldest)
+            then
+                patrol, oldest = entry.first, node.revisitAt
+            end
             if node and node.exit and entry.first and exitOnly then
                 local score = 2000 - entry.distance * roomCost
                 if not bestScore or score > bestScore then
@@ -304,7 +328,11 @@ return function(nav, greed, items)
                                 then
                                     local priority, score, travel =
                                         rankFrontier(obs, self.mode, style, edge, entry, exitOnly)
-                                    if self.goal and self.goal.id == id then
+                                    if
+                                        self.goal
+                                        and self.goal.id == id
+                                        and self.goal.task ~= "pursue"
+                                    then
                                         score = score + roomCost
                                     end
                                     if
@@ -329,7 +357,7 @@ return function(nav, greed, items)
                 end
             end
         end
-        return best, resourceBlocked, pending
+        return best or patrol and goalForDoor(patrol), resourceBlocked, pending
     end
     function methods:obstacle(obs, goal, direct)
         for _, value in ipairs(obs.breakables or {}) do
@@ -548,6 +576,14 @@ return function(nav, greed, items)
                 end
                 return { x = button.x, y = button.y, id = button.id, task = "press_button" }
             elseif #(obs.buttons or {}) > 0 then
+                -- A failed plate may remain visible after a safe route opens.
+                -- Keep the initial attempt and respect closed/locked doors.
+                if obs.royale and obs.royale.survival then
+                    local route = self:routes(obs, style)
+                    if route and route.door.open and not route.door.locked then
+                        return route
+                    end
+                end
                 return nil, "button_not_activated"
             end
             self.buttonWait = nil
@@ -586,6 +622,37 @@ return function(nav, greed, items)
                 end
             end
         end
+        local sighting = self.sighting
+        if
+            sighting
+            and mode ~= "hold"
+            and not (pickup and pickup.heal and obs.actor.health <= items.criticalHealth)
+        then
+            if sighting.slot then
+                local door = self.nodes[obs.room].edges[sighting.slot]
+                if
+                    door
+                    and door.to == sighting.to
+                    and door.open
+                    and not door.locked
+                    and not door.skip
+                    and obs.royale:distance(door.index) == 0
+                then
+                    local goal = goalForDoor(door)
+                    if self:available(goal.id, obs.frame) then
+                        goal.task = "pursue"
+                        return goal
+                    end
+                end
+            elseif
+                nav.distance(obs.actor, sighting) > obs.map.step / 2
+                and self:available("sighting", obs.frame)
+                and nav.line(obs.map, obs.actor, sighting, obs.actor.radius)
+            then
+                return { id = "sighting", x = sighting.x, y = sighting.y, task = "pursue" }
+            end
+            self.sighting = nil
+        end
         if pickup and not self.advance then
             if obs.boss and pickup.collectible then
                 if
@@ -613,6 +680,9 @@ return function(nav, greed, items)
         end
         if mode == "hold" then
             return nil, "room_clear"
+        end
+        if obs.royale and obs.royale.final and not obs.royale.outside then
+            return obs.royale:guard(obs, nav, self)
         end
         -- Do not leave (or take the floor exit) before a nearby teammate
         -- gets a chance at a reserved item or the next native Boss reward.
