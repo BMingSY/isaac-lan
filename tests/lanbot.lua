@@ -1298,6 +1298,7 @@ EntityType = {
     ENTITY_PROJECTILE = 9,
     ENTITY_FIREPLACE = 33,
     ENTITY_STONEHEAD = 42,
+    ENTITY_CONSTANT_STONE_SHOOTER = 202,
     ENTITY_GAPING_MAW = 235,
     ENTITY_BROKEN_GAPING_MAW = 236,
     ENTITY_STONEY = 302,
@@ -4155,6 +4156,28 @@ test("invulnerable mechanisms do not distract from vulnerable targets", function
             assert(target.y == 300 and #view.dangers == 1)
             entities = { mechanism }
             assert(not combat.focus(observe.read(202, localInfo), memory))
+        end
+    end
+    localInfo.authority, room.IsClear, entities = 0, old, {}
+end)
+test("both seats route past a constant stone shooter before and after clearing", function()
+    local head = fakeEntity(EntityType.ENTITY_CONSTANT_STONE_SHOOTER)
+    head.Position, head.Size, head.CollisionDamage = Vector(200, 160), 20, 0
+    head.ToNPC = function()
+        return head
+    end
+    head.Variant, head.EntityCollisionClass = 10, 0
+    local old = room.IsClear
+    entities = { head }
+    for _, authority in ipairs({ 0, 1 }) do
+        localInfo.authority = authority
+        for _, clear in ipairs({ false, true }) do
+            room.IsClear = function()
+                return clear
+            end
+            local view = assert(observe.read(204, localInfo))
+            assert(not combat.target(view, "balanced"))
+            assert(not nav.passable(view.map, 200, 160, view.actor.radius))
         end
     end
     localInfo.authority, room.IsClear, entities = 0, old, {}

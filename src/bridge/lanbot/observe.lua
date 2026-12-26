@@ -736,9 +736,15 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 result.breakables[#result.breakables + 1] = value
                             end
                         end
-                    elseif npc and e.Type == EntityType.ENTITY_STONEHEAD and result.clear then
-                        -- Dormant heads still block walking. Replicas can list
-                        -- them as active even after the room is cleared.
+                    elseif
+                        npc
+                        and (
+                            e.Type == EntityType.ENTITY_CONSTANT_STONE_SHOOTER
+                            or e.Type == EntityType.ENTITY_STONEHEAD and result.clear
+                        )
+                    then
+                        -- Replica invulnerability flags can be missing. Keep the
+                        -- solid body here and observe its projectiles separately.
                         map.zones[#map.zones + 1] = value
                         if (e.CollisionDamage or 0) > 0 and not friendly(e) then
                             value.contact, value.chaseSpeed = true, 0
