@@ -103,12 +103,17 @@ sprite = performance.wrap("capture.sprite", sprite)
 applySprite = performance.wrap("apply.sprite", applySprite)
 entityCodec.apply = performance.wrap("apply.entity", entityCodec.apply)
 local roomPlacement = assert(modules["runtime/room_placement"])({
+    native = native,
+    entities = Isaac.GetRoomEntities,
+    entityTypes = EntityType,
+    gridTypes = GridEntityType,
     game = Game,
     player = Isaac.GetPlayer,
     vector = Vector,
     collision = GridCollisionClass,
     canPlace = crawlspace.gridPlacement,
 })
+state.placeNear = roomPlacement.near
 function _IsaacLanOrdinaryFloorDeparture()
     local game = Game()
     local room = game:GetRoom()

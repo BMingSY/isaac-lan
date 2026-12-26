@@ -28,7 +28,19 @@ local function enter(slot, index, kind, dimension)
     positions[tostring(slot)] = { index = index, dimension = dimension or 0 }
     kinds[slot] = kind or types.ROOM_DEFAULT
 end
+local roster = {}
 local native = {
+    api_actors = function()
+        roster = {}
+        local result = {}
+        for slot = 0, info.players - 1 do
+            for _, body in ipairs(actors[slot]) do
+                result[#result + 1] = { owner = slot + 1, index = #roster }
+                roster[#roster + 1] = body
+            end
+        end
+        return result
+    end,
     api_info = function()
         return info
     end,
@@ -83,14 +95,15 @@ local function game()
                     return kinds[scope]
                 end,
                 GetGridSize = function()
-                    return 10
+                    return 50
                 end,
                 GetGridPosition = function(_, index)
-                    return vector(40 + index * 40, 120)
+                    return vector(40 + index % 10 * 40, 40 + (index // 10) * 40)
                 end,
                 IsPositionInRoom = function(_, point, radius)
                     return point.X - radius >= 20 and point.X + radius <= 420
                 end,
+                GetGridEntityFromPos = function() end,
                 GetGridCollisionAtPos = function()
                     return 0
                 end,
@@ -99,13 +112,21 @@ local function game()
     }
 end
 local function player(index)
-    return actors[assert(scope)][index + 1]
+    return scope and actors[scope][index + 1] or roster[index + 1]
 end
 local placeNear = dofile(root .. "/src/bridge/runtime/room_placement.lua")({
     native = native,
     game = game,
     player = player,
     vector = vector,
+    canPlace = dofile(root .. "/src/bridge/compat/routes/crawlspace.lua")(
+        nil,
+        nil,
+        types.ROOM_DUNGEON
+    ).gridPlacement,
+    entities = function()
+        return {}
+    end,
     collision = { COLLISION_NONE = 0 },
 }).near
 local gather = dofile(root .. "/src/bridge/compat/rules/room_gather.lua")({
@@ -135,15 +156,16 @@ local rules = dofile(root .. "/src/bridge/runtime/room_rules.lua")({
     charge = unused,
     gather = gather,
 })
-local function setup(options)
+local function setup(options, count)
     allowed = true
     rules.reset()
     positions, kinds, queued, moves, cancelled, refused = {}, {}, {}, {}, {}, {}
     actors, placements = {}, {}
     unavailable = nil
-    info.active, info.authority, info.ready, info.connected = 1, 1, 1, 15
+    info.players = count or 4
+    info.active, info.authority, info.ready, info.connected = 1, 1, 1, (1 << info.players) - 1
     info.roomOptions = options == nil and gatherFlag or options
-    for slot = 0, 3 do
+    for slot = 0, info.players - 1 do
         enter(slot, 84)
         actors[slot] = {
             {
@@ -163,7 +185,7 @@ local function arrive(slot, kind)
     queued[slot] = nil
 end
 local function complete(kind)
-    for slot = 0, 3 do
+    for slot = 0, info.players - 1 do
         if queued[slot] then
             arrive(slot, kind)
         end
@@ -173,6 +195,48 @@ end
 local function starts(owner, index, kind, dimension)
     enter(owner, index, kind, dimension)
     rules.step()
+end
+
+local function checkSpacing(owner)
+    local leader, seen = actors[owner][1].Position, {}
+    for slot = 0, info.players - 1 do
+        for _, body in ipairs(actors[slot]) do
+            local point = body.Position
+            assert((point.X - leader.X) ^ 2 + (point.Y - leader.Y) ^ 2 <= 80 ^ 2, "Distant landing")
+            for _, prior in ipairs(seen) do
+                local other = prior.Position
+                assert(
+                    (point.X - other.X) ^ 2 + (point.Y - other.Y) ^ 2
+                        >= (body.Size + prior.Size) ^ 2,
+                    "Player overlap"
+                )
+            end
+            seen[#seen + 1] = body
+        end
+    end
+end
+for count = 2, 8 do
+    for owner = 0, count - 1 do
+        for _, staggered in ipairs({ false, true }) do
+            setup(allGatherFlag, count)
+            for slot = 0, count - 1 do
+                actors[slot][1].Position = vector(200, 120)
+            end
+            starts(owner, 85, types.ROOM_BOSS)
+            if staggered then
+                for slot = count - 1, 0, -1 do
+                    if slot ~= owner then
+                        arrive(slot, types.ROOM_BOSS)
+                        rules.step()
+                    end
+                end
+            else
+                complete(types.ROOM_BOSS)
+            end
+            assert(#placements == count - 1 and not next(queued))
+            checkSpacing(owner)
+        end
+    end
 end
 
 -- Every original special type, including off-map deals/errors and ultra secret.
@@ -372,9 +436,7 @@ for _, options in ipairs({ allGatherFlag }) do
             assert(#moves == 3, "Repeated state duplicated the gathering")
             complete(kind)
             assert(#placements == 3)
-            for slot = 0, 3 do
-                assert(actors[slot][1].Position.X == actors[owner][1].Position.X)
-            end
+            checkSpacing(owner)
             rules.step()
             assert(#moves == 3 and #placements == 3, "Forced arrivals started another gathering")
             starts((owner + 1) % 4, 84) -- Returning to an ordinary room also gathers.
@@ -389,10 +451,11 @@ setup(allGatherFlag)
 starts(2, 84, types.ROOM_DEFAULT, 1)
 assert(#moves == 3 and moves[1].dimension == 1, "Dimension-only entry was ignored")
 actors[2][1].Position = vector(360, 120) -- Read the leader at arrival, not at departure.
-actors[1][2] = { Position = vector(40, 120), Size = 20 }
+actors[1][2] = { Position = vector(40, 120), Size = 20, CanFly = true }
 complete()
-assert(actors[1][2].Position.X == 360 and actors[1][2].Velocity.X == 0)
-assert(actors[0][1].Position.X == 360, "Gather landed at a stale leader position")
+checkSpacing(2)
+assert(actors[1][2].Velocity.X == 0)
+assert(actors[2][1].Position.X == 360, "Gather moved the leader")
 
 -- A new departure during a partially completed batch replaces the old target.
 for _, owner in ipairs({ 0, 1 }) do

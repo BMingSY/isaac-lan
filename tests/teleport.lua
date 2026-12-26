@@ -61,6 +61,7 @@ function room:IsPositionInRoom(point, radius)
         and point.Y - radius >= 80
         and point.Y + radius <= 160
 end
+function room:GetGridEntityFromPos() end
 function room:GetGridCollisionAtPos(point)
     local index = math.floor((point.X - 80) / 40)
     return blockedTiles[index] and 1 or 0
@@ -123,6 +124,12 @@ for _, peer in ipairs({ host, guest }) do
             player = peer.env.Isaac.GetPlayer,
             vector = vector,
             collision = enums.GridCollisionClass,
+            entities = function()
+                return {}
+            end,
+            canPlace = function()
+                return true
+            end,
         }).near,
         output = function(...)
             return peer.chat.output(...)
@@ -166,6 +173,9 @@ local function reset()
             { ["0"] = { index = 84, dimension = 0 }, ["1"] = { index = 84, dimension = 0 } }
     end
     for i, actor in ipairs(runtime.actors) do
+        function actor:IsCoopGhost()
+            return false
+        end
         actor.Position, actor.Velocity, actor.Size, actor.hash =
             vector(140, 120), vector(5, 6), 10, i * 11
     end
@@ -328,11 +338,11 @@ moved(1, -1, 0)
 reset()
 runtime.actors[1].Position = vector(180, 120)
 blockedTiles[2] = true
-host.extraBody = { Position = vector(220, 120), Velocity = vector(1, 1), Size = 10 }
+host.extraBody = { Position = vector(220, 120), Velocity = vector(1, 1), Size = 10, CanFly = true }
 assert(command("/tp 1P"):find("已传送至 1P", 1, true))
 assert(runtime.actors[1].Position.X == 180, "Target player moved")
 assert(runtime.actors[2].Position.X == 140 and runtime.actors[2].Velocity.X == 0)
-assert(host.extraBody.Position.X == 140 and host.extraBody.Velocity.X == 0)
+assert(host.extraBody.Position.X == 220 and host.extraBody.Velocity.X == 0)
 assert(#moves == 0)
 host.extraBody = nil
 add(71)
@@ -340,9 +350,10 @@ for _, peer in ipairs({ host, guest }) do
     peer.positions["0"] = { index = 71, dimension = 0 }
 end
 command("/tp 1p")
+blockedTiles = {}
 runtime.actors[1].Position = vector(220, 120)
 moved(1, 71)
-assert(runtime.actors[2].Position.X == 220, "Landing used the stale target position")
+assert(runtime.actors[2].Position.X == 180, "Landing used the stale target position")
 -- Duplicate packets execute only once and later requests cannot replace active travel.
 reset()
 add(71)

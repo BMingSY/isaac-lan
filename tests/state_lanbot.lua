@@ -27,7 +27,9 @@ local bossEnd = weaponEnd + 240
 local boss, bossShots
 local stoneyStart = bossEnd + 10
 local stoneyEnd, passageEnd = stoneyStart + 110, stoneyStart + 320
-local guestActive, seenHead, stone
+local guestActive, seenHead, stone, guestStopped
+local followStart, followEnd = passageEnd + 20, passageEnd + 120
+local shopHeart, nearestShop
 local bridge = assert(_IsaacLanModules["api/public"])
 local trace = host and io and assert(io.open("./lan-test-digest-lanbot.csv", "w"))
 if trace then
@@ -135,7 +137,11 @@ function _IsaacLanFrame()
             end
         end)
     end
-    if s.verified >= passageEnd + 20 and not done then
+    if not host and guestActive and s.verified >= passageEnd and not guestStopped then
+        command("off")
+        guestStopped = true
+    end
+    if s.verified >= followEnd + 20 and not done then
         done = true
         command("off")
         if trace then
@@ -154,7 +160,7 @@ function _IsaacLanFrame()
             end
             file:close()
         end
-        local passed = not host or #results == 15 + #weaponTrials
+        local passed = not host or #results == 16 + #weaponTrials
         if host then
             for _, result in ipairs(results) do
                 passed = passed and result.passed
@@ -725,6 +731,41 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 ("health=%d x=%.1f"):format(health(guest), guest.Position.X)
             )
             clean()
+        elseif t == followStart then
+            local leader = Isaac.GetPlayer(native.rooms_heads()["1"])
+            local mid = room:GetCenterPos()
+            player.Position, player.Velocity = mid - Vector(120, 0), Vector.Zero
+            leader.Position, leader.Velocity = mid + Vector(120, 0), Vector.Zero
+            shopHeart = Isaac.Spawn(
+                EntityType.ENTITY_PICKUP,
+                PickupVariant.PICKUP_HEART,
+                HeartSubType.HEART_SOUL,
+                leader.Position,
+                Vector.Zero,
+                nil
+            ):ToPickup()
+            shopHeart.ShopItemId, shopHeart.AutoUpdatePrice, shopHeart.Price = 3, false, 15
+            nearestShop = math.huge
+            command("mode follow")
+            command("on")
+        elseif t > followStart and t <= followEnd then
+            if shopHeart:Exists() then
+                nearestShop = math.min(nearestShop, player.Position:Distance(shopHeart.Position))
+            end
+            if t == followEnd then
+                local leader = Isaac.GetPlayer(native.rooms_heads()["1"])
+                local gap = player.Position:Distance(leader.Position)
+                check(
+                    "follow-shop",
+                    shopHeart:Exists()
+                        and shopHeart.Price > 0
+                        and leader.Position:Distance(shopHeart.Position) < 40
+                        and gap < 125
+                        and nearestShop > 26,
+                    ("distance=%.1f nearest=%.1f"):format(gap, nearestShop)
+                )
+                clean()
+            end
         end
     end, collect, restore, present, beginFloor)
 end
