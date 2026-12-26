@@ -74,11 +74,23 @@ return function(root)
             b = { doors = {}, buttons = {}, pickups = {} },
             c = { doors = {}, buttons = {}, pickups = {} },
         }
-        if name == "graph" then
+        if name == "graph" or name == "boss-fork" then
             rooms.a.doors = { door(side, "b"), door((side + 1) % 4, "c") }
             rooms.b.doors = { door((side + 2) % 4, "a") }
             rooms.c.doors = { door((side + 3) % 4, "a") }
-            rooms.a.exit = { id = "exit:a", x = 240, y = 160, radius = 24, exit = true }
+            if name == "boss-fork" then
+                rooms.a.doors[1].boss, rooms.a.doors[2].treasure = true, true
+                rooms.b.exit = { id = "exit:b", x = 240, y = 160, radius = 24, exit = true }
+            else
+                rooms.a.exit = { id = "exit:a", x = 240, y = 160, radius = 24, exit = true }
+            end
+        elseif name == "stuck-pickup" then
+            rooms.a.pickups = {
+                { id = "stuck", x = p.x, y = p.y, stuck = true },
+                { id = "coin", x = 280, y = 160 },
+            }
+            rooms.a.doors = { door(side, "b") }
+            rooms.b.doors = { door((side + 2) % 4, "a") }
         elseif name == "arrival" then
             rooms.a.doors = { door(side, "b") }
             local d = rooms.a.doors[1]
@@ -196,7 +208,7 @@ return function(root)
             end
             if obs.exit and distance(p, obs.exit) < 24 then
                 exits = exits + 1
-                if scenario == "graph" then
+                if scenario == "graph" or scenario == "boss-fork" then
                     assert(visited.b and visited.c, "Floor advanced before exploring the branches")
                 end
                 rooms[obs.room].exit = nil
@@ -214,7 +226,7 @@ return function(root)
                 end
             end
             for i = #obs.pickups, 1, -1 do
-                if distance(p, obs.pickups[i]) < 16 then
+                if not obs.pickups[i].stuck and distance(p, obs.pickups[i]) < 16 then
                     table.remove(obs.pickups, i)
                     pickups = pickups + 1
                 end
