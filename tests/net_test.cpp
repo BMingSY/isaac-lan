@@ -9,6 +9,7 @@
 #include "net/compression.h"
 #include "net/peer.h"
 #include "net/wire_codec.h"
+#include "net/world_shards.h"
 #include "test_support.h"
 #include "support/combat_records.h"
 #include "support/account_datagrams.h"
@@ -4473,6 +4474,47 @@ void reliableReceive() {
         rejects([&] { receiver.floor(changed); }, "Mixed rewind metadata accepted");
     }
 }
+void smallEmission() {
+    using namespace std::chrono_literals;
+    // Only one MTU remains when the next view starts. Lose one data
+    // shard in the two-shard case and require immediate recovery.
+    constexpr auto pair = 2 * WorldShards::shardSize;
+    constexpr auto largest = WorldShards::smallViewShards * WorldShards::shardSize;
+    for (const std::size_t size : {pair, largest, largest + 1}) {
+        WorldTransfer sender;
+        const auto now = WorldTransfer::Clock::now();
+        require(sender.permitDatagram(datagram::mtu, false, now), "Failed to spend initial credit");
+        std::vector<std::uint8_t> data(size, 42);
+        WorldShards receiver;
+        std::optional<std::vector<std::uint8_t>> restored;
+        const auto burst = WorldShards::initialBurst(size);
+        std::size_t sent = 0;
+        bool waiting = false;
+        WorldShards::send(
+            1, data,
+            [&](auto packet) {
+                if (waiting)
+                    return;
+                if (!sender.permitDatagram(datagram::mtu, sent < burst, now)) {
+                    waiting = true;
+                    return;
+                }
+                ++sent;
+                if (size != pair || sent != 1)
+                    restored = receiver.receive(packet);
+            },
+            WorldShards::parityShards);
+        require(waiting, "The second repair bypassed the data charge");
+        if (size <= largest) {
+            require(sent == 3 && !sender.canCapture(0, false, now), "Unbounded small-view burst");
+            require(restored && *restored == data, "Small data shards waited for another tick");
+        } else
+            require(sent == 1 && !restored, "Large views escaped the per-packet budget");
+        require(sender.canCapture(0, false, now + 20ms), "Repaid data still blocked capture");
+        sender.resetSender();
+        require(sender.canCapture(0, false, now), "A generation fence retained data debt");
+    }
+}
 void worldLossProbe() {
     using namespace std::chrono_literals;
     StateCompression codec;
@@ -5079,6 +5121,7 @@ int main(int argc, char** argv) {
          {"world-detail", worldDetail},
          {"world-recovery-window", worldRecoveryWindow},
          {"world-loss-probe", worldLossProbe},
+         {"world-small-emission", smallEmission},
          {"sampled-compression", sampledCompression},
          {"capture-demand", captureDemand},
          {"wire-compression", wireCompression},

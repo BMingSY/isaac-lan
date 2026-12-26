@@ -198,6 +198,54 @@ static void loadSpike() {
             "Old interruption throttled an unrelated burst");
 }
 
+static void captureTiming() {
+    auto now = Clock::time_point{};
+    WorldPacing pacing;
+    pacing.delivery(0, 0, 80, now);
+    pacing.delivery(2400, 150, 86, now + 150ms);
+    pacing.delivery(2700, 500, 95, now + 500ms);
+    now += 510ms;
+    pacing.startView(3200, now);
+    constexpr auto firstPacket = datagram::mtu;
+    const auto probe = firstPacket * WorldPacing::publicationsPerSecond;
+    require(pacing.bytesPerSecond() == probe, "Quiet traffic throttled the first busy room");
+
+    // Short healthy windows on a recently disrupted link must not compound
+    // into a second burst. A sustained clear path must still resume probing.
+    auto steady = pacing;
+    std::uint64_t bytes = 2700;
+    for (unsigned i = 1; i <= 30; ++i) {
+        bytes += 5400;
+        steady.delivery(bytes, 500 + i * 150, 82, now + i * 150ms);
+        if (i == 10) {
+            require(steady.bytesPerSecond() > probe && steady.bytesPerSecond() <= probe * 1.1,
+                    "Early probing stalled or overshot sustained delivery");
+        }
+    }
+    require(steady.bytesPerSecond() > probe * 1.25,
+            "An old interruption kept limiting a healthy path");
+
+    // Charge a three-packet view immediately. A missing receipt cannot
+    // replenish credit or lead the producer by more than a service interval.
+    require(pacing.ready(firstPacket, now), "First fragment was not funded");
+    pacing.reserve(3 * firstPacket, now);
+    require(!pacing.canCapture(now + 60ms), "Requested a stale capture while repaying data");
+    require(pacing.canCapture(now + 62ms) && !pacing.ready(firstPacket, now + 62ms),
+            "Capture lead released the wire budget early");
+    require(pacing.consume(firstPacket, now + 67ms) && !pacing.canCapture(now + 67ms),
+            "The next packet missed its budget or escaped the charge");
+
+    for (int i = 0; i < 8; ++i) {
+        now += WorldPacing::adjustmentInterval;
+        pacing.congested(now);
+    }
+    const auto congested = pacing.bytesPerSecond();
+    pacing.delivery(3000, 2200, 110, now);
+    pacing.startView(3200, now);
+    require(congested < probe && pacing.bytesPerSecond() == congested,
+            "A load spike overrode proven congestion");
+}
+
 static void receiverDelivery() {
     WorldPacing pacing;
     auto now = Clock::time_point{};
@@ -238,6 +286,7 @@ int main(int argc, char** argv) {
                      {"receiver-delivery", receiverDelivery},
                      {"interrupted-delivery", interruptedDelivery},
                      {"load-spike", loadSpike},
+                     {"capture-timing", captureTiming},
                      {"feedback", feedback},
                      {"bottleneck", bottleneck},
                      {"path-changes", pathChanges}});

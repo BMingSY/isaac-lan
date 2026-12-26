@@ -51,12 +51,14 @@ class WorldPacing {
                           double(minimumBurstDatagrams * datagram::mtu),
                           double(maximumBurstDatagrams * datagram::mtu));
     }
+    double available(Clock::time_point now) const {
+        if (!updated)
+            return credit;
+        const auto elapsed = std::chrono::duration<double>(now - *updated).count();
+        return std::min(burst(), credit + std::max(0.0, elapsed) * rate);
+    }
     void advance(Clock::time_point now) {
-        if (updated)
-            credit = std::min(
-                burst(),
-                credit +
-                    std::max(0.0, std::chrono::duration<double>(now - *updated).count()) * rate);
+        credit = available(now);
         updated = now;
     }
     bool adjustable(Clock::time_point now) const {
@@ -79,7 +81,10 @@ class WorldPacing {
             bytes * publicationsPerSecond < observedRate * demandJump)
             return;
         limitedSpike = true;
-        rate = std::min(rate, std::max(minimumRate, observedRate * increaseFactor));
+        // An idle room can underestimate capacity. Leave room for one
+        // datagram per publication unless congestion already set a lower rate.
+        constexpr double probeFloor = datagram::mtu * publicationsPerSecond;
+        rate = std::min(rate, std::max(probeFloor, observedRate * increaseFactor));
         credit = std::min(credit, burst());
         detailAllowance = 0;
     }
@@ -135,11 +140,16 @@ class WorldPacing {
             rate = std::clamp(std::min(rate, std::max(rate * backoff, delivered * drainGain)),
                               minimumRate, maximumRate);
         } else if (!queued && saturated) {
-            // A compressed train of receipts can look faster than the
-            // path. Open the next paced window by one step at most.
-            constexpr double recoveryGain = 1 + (probeGain - 1) / 2;
-            const auto gain = recovering(now) && rate >= observedRate ? recoveryGain : probeGain;
-            rate = std::min(rate * gain, maximumRate);
+            // Quickly regain measured throughput. Beyond it, grow linearly
+            // during recovery so bunched receipts cannot compound the rate.
+            constexpr double recoverySlope = 2 * datagram::mtu; // bytes/s per busy second
+            constexpr auto maxProbeWindowMs = 2 * windowMs;
+            const auto probe = rate * (probeGain - 1);
+            const auto seconds = std::min(elapsed, maxProbeWindowMs) / 1000.0;
+            const auto increase = recovering(now) && rate >= observedRate
+                                      ? std::min(probe, recoverySlope * seconds)
+                                      : probe;
+            rate = std::min(rate + increase, maximumRate);
         }
         queueObserved = queued && substantial;
         // Empty rooms cannot demonstrate link capacity. Probe optional drawing data
@@ -164,6 +174,11 @@ class WorldPacing {
         const auto interval = (std::max(latency, 0) + queueAllowanceMs) / 1000.0;
         return std::max<std::size_t>(2 * datagram::mtu, static_cast<std::size_t>(rate * interval));
     }
+    bool canCapture(Clock::time_point now) const {
+        // Sample as the next send slot opens. A snapshot waiting on the
+        // previous view's debt is already old when its first shard leaves.
+        return available(now + serviceInterval) >= datagram::mtu;
+    }
     bool ready(std::size_t bytes, Clock::time_point now) {
         advance(now);
         return credit >= static_cast<double>(bytes);
@@ -175,8 +190,7 @@ class WorldPacing {
         return true;
     }
     void reserve(std::size_t bytes, Clock::time_point now) {
-        // Reliable bootstrap/recovery must be deliverable even without a state
-        // ACK, but its bytes also occupy the path before realtime can resume.
+        // Charge committed bytes in full before ordinary sends can resume.
         advance(now);
         credit -= bytes;
     }

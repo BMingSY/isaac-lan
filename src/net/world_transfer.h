@@ -216,8 +216,14 @@ class WorldTransfer {
             *probe = true;
         return true;
     }
-    bool permitDatagram(std::size_t bytes) {
-        return pacing.consume(bytes, Clock::now());
+    bool permitDatagram(std::size_t bytes, bool inInitialBurst,
+                        Clock::time_point now = Clock::now()) {
+        if (!inInitialBurst)
+            return pacing.consume(bytes, now);
+        // next() already admitted the first MTU. Charge the whole group
+        // now, then repay it before the next paced packet or publication.
+        pacing.reserve(bytes, now);
+        return true;
     }
     void observeLatency(int milliseconds) {
         networkLatency = milliseconds;
@@ -287,7 +293,7 @@ class WorldTransfer {
             return true;
         // Do not drain per-player events into a snapshot which will spend the
         // congestion interval sitting in pending. Sample when the send can run.
-        if (throttled(latency, now))
+        if (!pacing.canCapture(now) || throttled(latency, now))
             return false;
         if (!flight.empty() && expired(flight.front(), latency, now))
             return true;

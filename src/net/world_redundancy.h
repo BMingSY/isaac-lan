@@ -60,7 +60,7 @@ class WorldRedundancy {
     // at most once per feedback interval, within a bounded pacing cost.
     static constexpr auto feedbackInterval = std::chrono::milliseconds(500);
     std::size_t selectParity(std::size_t bytes, double rate, Clock::time_point now) {
-        if (bytes > WorldShards::smallViewShards * WorldShards::shardSize)
+        if (!WorldShards::smallView(bytes))
             return parity(now);
         constexpr double maxRepairSeconds = 0.04;
         if (bytes <= WorldShards::shardSize || !discarded || now - *discarded >= feedbackInterval ||

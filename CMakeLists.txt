@@ -748,6 +748,7 @@ if(BUILD_TESTING)
         world-detail
         world-recovery-window
         world-loss-probe
+        world-small-emission
         sampled-compression
         capture-demand
         delivery-backpressure

@@ -601,6 +601,9 @@ struct DatagramConnection {
         }
         const auto queued = pipe->queued.load();
         const auto dependencyQueued = dependencyComplete->load() ? 0 : dependencyBytes;
+        // Only a newly admitted view may advance a bounded group of
+        // packets. Unsent tails and large views keep per-packet pacing.
+        std::size_t initialBurst = 0;
         if (!closingAt && bulk.empty() && outgoingShards.empty() &&
             queued - std::min(queued, dependencyQueued) < bulkChunkSize &&
             // Without an application receipt every view is a full copy.
@@ -650,6 +653,7 @@ struct DatagramConnection {
                             peer->outgoingUnsequencedGroup + remaining - 1);
                     outgoingTick = world.trace.tick;
                     outgoingKind = Envelope::shard;
+                    initialBurst = WorldShards::initialBurst(state->bytes.size());
                     std::size_t emitted = 0, wire = 0;
                     WorldShards::send(
                         world.trace.tick, state->bytes,
@@ -695,11 +699,12 @@ struct DatagramConnection {
                                 part < WorldPacing::maximumBurstDatagrams;
              ++part) {
             auto& shard = outgoingShards.front();
-            if (!world.permitDatagram(datagramCost(shard.size())))
+            const bool repair = outgoingKind == Envelope::shard && WorldShards::isParity(shard);
+            const auto cost = datagramCost(shard.size());
+            if (!world.permitDatagram(cost, part < initialBurst))
                 break;
             send(shard, worldChannel, outgoingKind);
-            const bool repair = outgoingKind == Envelope::shard && WorldShards::isParity(shard);
-            world.transmitted(outgoingTick, Clock::now(), repair ? datagramCost(shard.size()) : 0);
+            world.transmitted(outgoingTick, Clock::now(), repair ? cost : 0);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
             outgoingShards.pop_front();
