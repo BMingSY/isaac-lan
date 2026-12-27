@@ -50,6 +50,12 @@ struct SessionView {
     bool firstFloor = false;
     std::optional<std::pair<std::uint8_t, std::uint8_t>> autosaveFloor;
     std::optional<lan::WorldState> authoritative, replicaPending;
+    // Same-machine diagnostics only. Never transmitted or used for simulation.
+    struct ViewTiming {
+        std::uint32_t tick;
+        std::chrono::steady_clock::time_point begin, end;
+    };
+    std::optional<ViewTiming> timing;
     std::optional<unsigned> pendingChallengeFinish;
     std::string lockstepInventory;
     void stop() {
@@ -63,6 +69,7 @@ struct SessionView {
     void clearSnapshots() {
         simulatedPeers = 0;
         repairing = false;
+        timing.reset();
         authoritative.reset();
         replicaPending.reset();
         floorEpoch = simulationSeed = 0;

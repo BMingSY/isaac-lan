@@ -1,11 +1,12 @@
 -- A local door preview covers the handoff without changing the room or its AI.
 return function(env)
-    local departure, arrival, fill
+    local departure, arrival, fill, lastReveal
     local function newUnlocks()
         return setmetatable({}, { __mode = "k" })
     end
     local unlocks, stairs = newUnlocks(), nil
     local fadeOut, fadeIn, timeout = 0.09, 0.08, 0.5
+    local chainedFade, chainWindow = 0.05, 2.5
     local waitingAlpha, movementAlpha = 0.35, 0.5
     local unlockTimeout = 0.25
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
@@ -18,7 +19,7 @@ return function(env)
             if not arrival.at then
                 return arrival.alpha
             end
-            return arrival.alpha * math.max(0, 1 - (t - arrival.at) / fadeIn)
+            return arrival.alpha * math.max(0, 1 - (t - arrival.at) / arrival.duration)
         end
         if not departure then
             return 0
@@ -45,6 +46,7 @@ return function(env)
                 and {
                     at = not blockMovement and now() or nil,
                     alpha = value,
+                    duration = fadeIn,
                     blockMovement = blockMovement,
                 }
             or nil
@@ -158,6 +160,16 @@ return function(env)
             -- Release input only after a sufficiently visible frame was drawn.
             if arrival and not arrival.at then
                 arrival.at = now()
+                -- A second door in quick succession still needs a covered
+                -- first draw. Shorten only the reveal after that draw.
+                if
+                    lastReveal
+                    and arrival.at >= lastReveal
+                    and arrival.at - lastReveal < chainWindow
+                then
+                    arrival.duration = chainedFade
+                end
+                lastReveal = arrival.at
             end
             local value = alpha()
             if value <= 0 then
@@ -177,7 +189,7 @@ return function(env)
             end
         end,
         reset = function()
-            departure, arrival, fill = nil, nil, nil
+            departure, arrival, fill, lastReveal = nil, nil, nil, nil
             unlocks, stairs = newUnlocks(), nil
         end,
     }

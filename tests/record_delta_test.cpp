@@ -22,6 +22,45 @@ template <class F> void rejects(F action) {
     }
     throw std::runtime_error("Invalid records accepted");
 }
+void sharedRows() {
+    records::RowCache cache;
+    auto base = burst(1), current = burst(3);
+    const auto check = [&] {
+        const auto patch = records::encode(current, base, &cache);
+        require(patch == records::encode(current, base));
+        require(records::expand(patch, base, current.size()) == current);
+    };
+    check();
+    // Private prefixes and their lengths can differ between two recipients.
+    current[11] = 2;
+    current.insert(current.begin() + 12, 1);
+    base[12] = 1;
+    check();
+    require(cache.reused() == 1);
+    base = burst(1, true);
+    check();
+    current = burst(3, true);
+    check();
+    current[7] = 4;
+    check();
+    base[7] = 2;
+    check();
+    require(cache.reused() == 1);
+    check();
+    require(cache.reused() == 2);
+    auto truncated = current;
+    truncated.pop_back();
+    rejects([&] { records::encode(truncated, base, &cache); });
+    for (int count = 1; count <= 9; ++count) {
+        std::vector<int> ids;
+        for (int i = 0; i < count; ++i)
+            ids.push_back(1 + 2 * i);
+        base = frame(ids, 1);
+        std::reverse(ids.begin(), ids.end());
+        current = frame(ids, 4);
+        check();
+    }
+}
 void motion() {
     const auto start = burst(0), irregular = burst(0, true), later = burst(16);
     const auto births = records::encode(start, {}), individual = records::encode(irregular, {});
@@ -76,6 +115,7 @@ void motion() {
 int main() {
     try {
         motion();
+        sharedRows();
         std::vector<int> ids(76);
         for (unsigned i = 0; i < ids.size(); ++i)
             ids[i] = i + 1;

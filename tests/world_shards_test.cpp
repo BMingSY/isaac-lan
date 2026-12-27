@@ -61,7 +61,7 @@ static void overhead() {
                 "Partial group padded its parity");
     }
     std::mt19937 random(800);
-    for (const auto size : {1800u, 1801u, 1919u, 2048u}) {
+    for (const auto size : {1200u, 1201u, 1536u, 1799u, 1800u, 1801u, 1919u, 2048u}) {
         std::vector<std::uint8_t> bytes(size);
         for (auto& byte : bytes)
             byte = random();
@@ -70,7 +70,9 @@ static void overhead() {
         WorldShards::send(
             7, bytes,
             [&](auto packet) {
-                require(2 * packet.size() > datagram::mtu, "One datagram can erase two pieces");
+                require(WorldShards::needsBoundary(packet.size()) ||
+                            2 * packet.size() > datagram::mtu,
+                        "One datagram can erase two pieces");
                 parts.emplace_back(packet.begin(), packet.end());
                 wire += packet.size();
             },
@@ -96,7 +98,7 @@ static void overhead() {
             rejects([&] { receiver.receive(packet); }, "Conflicting packet layouts combined");
         });
     }
-    for (unsigned size : {1024, 1536, 1799, 2049}) {
+    for (unsigned size : {1024, 1199, 2049}) {
         rejects(
             [&] { WorldShards::send(5, std::vector<std::uint8_t>(size), [](auto) {}, 1, true); },
             "Unsupported compact group size accepted");
@@ -207,7 +209,7 @@ static void adaptive() {
     require(!other.splitPair(smallSize, busy, now), "Unknown path used smaller repairs");
     other.observe({0, 0, 0}, now);
     other.observe({8, 4, 0}, now + 1s);
-    require(other.splitPair(smallSize, busy, now + 1s) && !other.splitPair(1536, busy, now + 1s) &&
+    require(other.splitPair(smallSize, busy, now + 1s) && other.splitPair(1536, busy, now + 1s) &&
                 !other.splitPair(smallSize, 256 * 1024, now + 1s) &&
                 !other.splitPair(smallSize, busy, now + 3s),
             "Compact layout ignored throughput, freshness or successful recovery");

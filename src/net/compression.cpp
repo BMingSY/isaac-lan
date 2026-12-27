@@ -77,29 +77,49 @@ std::vector<std::uint8_t> StateCompression::compress(std::span<const std::uint8_
     return result;
 }
 std::vector<std::uint8_t> StateCompression::compressWorld(std::span<const std::uint8_t> bytes,
-                                                          std::span<const std::uint8_t> baseline) {
-    auto ordinary = compress(bytes, baseline);
+                                                          std::span<const std::uint8_t> baseline,
+                                                          RecordPreference* preference,
+                                                          core::record_delta::RowCache* cache) {
+    std::vector<std::uint8_t> ordinary;
+    const auto fallback = [&]() {
+        if (preference)
+            *preference = {};
+        return ordinary.empty() ? compress(bytes, baseline) : std::move(ordinary);
+    };
+    if (bytes.size() > impl->limit || baseline.size() > impl->limit ||
+        !core::record_delta::framed(bytes) ||
+        (!baseline.empty() && !core::record_delta::framed(baseline)))
+        return fallback();
     // Predictable records can save bytes even when the ordinary frame already
     // fits a datagram. Skip tiny updates and unmarked dependency bundles.
     constexpr std::size_t minimumRecordCandidate = 256;
-    if (ordinary.size() < minimumRecordCandidate || !core::record_delta::framed(bytes) ||
-        (!baseline.empty() && !core::record_delta::framed(baseline)))
-        return ordinary;
+    if (!preference || !preference->prefer(bytes.size(), baseline.size())) {
+        ordinary = compress(bytes, baseline);
+        if (ordinary.size() < minimumRecordCandidate)
+            return fallback();
+    }
     std::vector<std::uint8_t> patch;
     try {
-        patch = core::record_delta::encode(bytes, baseline);
+        patch = core::record_delta::encode(bytes, baseline, cache);
     } catch (const std::runtime_error&) {
         // Opaque rows with a different key layout can still use the ordinary
         // encoding. A receiver that was sent a record patch validates it strictly.
-        return ordinary;
+        return fallback();
     }
     if (patch.empty() || patch.size() > impl->limit)
-        return ordinary;
+        return fallback();
     auto packed = compress(patch, baseline);
-    if (packed.size() + headerSize >= ordinary.size())
-        return ordinary;
-    packed.insert(packed.begin(), ordinary.begin(), ordinary.begin() + headerSize);
+    const auto length = packed.size() + headerSize;
+    if (ordinary.empty() && !preference->comparable(length))
+        ordinary = compress(bytes, baseline);
+    if (!ordinary.empty() && length >= ordinary.size())
+        return fallback();
+    if (preference)
+        preference->observe(length, ordinary.size());
+    packed.insert(packed.begin(), headerSize, 0);
     packed.front() = baseline.empty() ? Mode::records : Mode::recordsPrefix;
+    for (unsigned i = 0; i < 4; ++i)
+        packed[1 + i] = static_cast<std::uint8_t>(bytes.size() >> (24 - i * 8));
     return packed;
 }
 std::vector<std::uint8_t> StateCompression::expandWorld(std::span<const std::uint8_t> bytes,

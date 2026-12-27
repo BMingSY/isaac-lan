@@ -52,7 +52,15 @@ local function sample(s)
     t0 = t0 or now
     if lastTick ~= t then
         if scenario.mixed or scenario.split then
-            report(("BW_STATE tick=%d ms=%d"):format(t, now))
+            report(
+                ("BW_STATE tick=%d ms=%d begin_us=%d end_us=%d decoded_us=%d"):format(
+                    t,
+                    now,
+                    s.viewBeginUs or 0,
+                    s.viewEndUs or 0,
+                    s.viewDecodedUs or 0
+                )
+            )
         end
         if lastTime then
             maxGap = math.max(maxGap, now - lastTime)

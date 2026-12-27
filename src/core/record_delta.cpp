@@ -13,7 +13,7 @@ using state_codec::Tag;
 namespace motion = record_motion;
 constexpr std::array<std::uint8_t, 4> signature{'I', 'R', 'F', 2};
 constexpr unsigned tickBytes = 4;
-constexpr unsigned maxRows = 4096, transposeAt = 8;
+constexpr unsigned maxRows = 4096, transposeAt = 2, minimumLaunch = 8;
 constexpr unsigned turnTemplate = maxRows + 1, minimumTurnRows = 16;
 constexpr std::uint8_t zeroLane = 0, literalLane = 1, sparseLane = 2;
 
@@ -98,13 +98,11 @@ struct Row {
     Family family;
     Bytes header, bytes;
 };
-struct Frame {
+struct Layout {
     std::uint32_t tick = 0;
-    Bytes prefix;
-    std::vector<Row> rows;
-    std::unordered_map<std::uint64_t, unsigned> identities;
-    std::map<Family, unsigned> templates;
-    explicit Frame(Bytes data) {
+    unsigned count = 0;
+    Bytes prefix, records;
+    explicit Layout(Bytes data) {
         if (data.empty())
             return;
         require(framed(data) && data.size() <= state_codec::maxBytes);
@@ -112,10 +110,20 @@ struct Frame {
         tick = static_cast<std::uint32_t>(in.integer(tickBytes));
         in.take(in.integer(4));
         require(in.integer(1) == static_cast<unsigned>(Tag::array));
-        const auto count = in.integer(2);
+        count = static_cast<unsigned>(in.integer(2));
         require(count && count <= maxRows);
         prefix = data.first(data.size() - in.rest.size());
+        records = in.rest;
+    }
+};
+struct Frame : Layout {
+    std::vector<Row> rows;
+    std::unordered_map<std::uint64_t, unsigned> identities;
+    std::map<Family, unsigned> templates;
+    explicit Frame(const Layout& layout) : Layout(layout) {
+        Input in{records};
         rows.reserve(count);
+        identities.reserve(count);
         state_codec::Budget budget;
         budget.visit(0);
         for (unsigned i = 0; i < count; ++i) {
@@ -156,7 +164,7 @@ Buffer launchBatches(const Frame& value, const Frame& base, const std::vector<un
     auto birth = [&](unsigned i) {
         return motion::packed(row(i).bytes) && !base.identities.contains(row(i).id);
     };
-    for (unsigned first = 0; first + transposeAt <= order.size(); ++first) {
+    for (unsigned first = 0; first + minimumLaunch <= order.size(); ++first) {
         if (!birth(first) || !birth(first + 1))
             continue;
         auto a = motion::read(row(first).bytes), b = motion::read(row(first + 1).bytes);
@@ -172,7 +180,7 @@ Buffer launchBatches(const Frame& value, const Frame& base, const std::vector<un
             b = current;
             ++end;
         }
-        if (end - first < transposeAt)
+        if (end - first < minimumLaunch)
             continue;
         number(commands, first + 1);
         number(commands, end - first);
@@ -191,7 +199,7 @@ void restoreBatches(Input& in, const std::vector<motion::Mutable>& rows,
     unsigned next = 0;
     while (const unsigned command = in.number()) {
         const auto first = command - 1, count = in.number();
-        require(first >= next && first < rows.size() && count >= transposeAt &&
+        require(first >= next && first < rows.size() && count >= minimumLaunch &&
                 count <= rows.size() - first);
         next = first + count;
         for (unsigned i = first; i < next; ++i)
@@ -356,28 +364,50 @@ bool framed(Bytes value) {
     return value.size() >= signature.size() &&
            std::equal(signature.begin(), signature.end(), value.begin());
 }
-std::vector<std::uint8_t> encode(Bytes bytes, Bytes baseline) {
+std::vector<std::uint8_t> encode(Bytes bytes, Bytes baseline, RowCache* cache) {
     require(framed(bytes));
-    const Frame current(bytes), base(baseline);
+    const Layout layout(bytes), prior(baseline);
+    // Include the array header in the key, and match both ticks because the
+    // motion predictor uses their distance. Never trust a hash or a room ID.
+    const auto rows = bytes.subspan(layout.prefix.size() - sizeof(std::uint16_t));
+    const auto refs =
+        baseline.empty() ? Bytes{} : baseline.subspan(prior.prefix.size() - sizeof(std::uint16_t));
+    const bool eligible =
+        cache && !refs.empty() && rows.size() <= RowCache::limit && refs.size() <= RowCache::limit;
+    Buffer out;
+    number(out, checksum(bytes));
+    number(out, layout.prefix.size());
+    append(out, layout.prefix);
+    number(out, layout.count);
+    if (eligible && layout.tick == cache->tick && prior.tick == cache->baseTick &&
+        std::ranges::equal(rows, cache->current) && std::ranges::equal(refs, cache->prior)) {
+        ++cache->hits;
+        append(out, cache->patch);
+        return out.size() < state_codec::maxBytes ? std::move(out) : Buffer{};
+    }
+    const auto start = out.size();
+    const Frame current(layout), base(prior);
     std::map<Family, std::vector<unsigned>> groups;
     for (unsigned i = 0; i < current.rows.size(); ++i)
         groups[current.rows[i].family].push_back(i);
-    Buffer out;
-    number(out, checksum(bytes));
-    number(out, current.prefix.size());
-    append(out, current.prefix);
-    number(out, current.rows.size());
     for (const auto& [family, order] : groups) {
         encodeGroup(out, current, base, order);
         if (out.size() >= state_codec::maxBytes)
             return {};
+    }
+    if (eligible && out.size() - start <= RowCache::limit) {
+        cache->current.assign(rows.begin(), rows.end());
+        cache->prior.assign(refs.begin(), refs.end());
+        cache->patch.assign(out.begin() + start, out.end());
+        cache->tick = layout.tick;
+        cache->baseTick = prior.tick;
     }
     return out;
 }
 std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expectedSize) {
     require(!patch.empty() && patch.size() <= state_codec::maxBytes && expectedSize &&
             expectedSize <= state_codec::maxBytes);
-    const Frame base(baseline);
+    const Frame base{Layout(baseline)};
     Input in{patch};
     const auto expectedHash = in.number();
     const auto prefix = in.take(in.number());

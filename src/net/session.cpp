@@ -1442,6 +1442,21 @@ struct Session::Impl {
             encodingStage.reset();
         }
     }
+    void offerWorld(Peer& p) {
+        // A checkpoint, a floor fence or preceding control data must still
+        // enter the worker first, even during a staggered room capture.
+        if (!p.pending || encodingStage || p.sendingStage || p.preparingCheckpoint ||
+            (p.checkpoint && !p.loaded))
+            return;
+        p.flush();
+        if (!p.outgoing.empty())
+            return;
+        p.pending->epoch = integrationEpoch;
+        p.pipe->publication.publish(std::make_unique<WorldPublication>(
+            WorldPublication{p.pipe->generation.load(), std::move(*p.pending)}));
+        p.pending.reset();
+        io->signal();
+    }
     void sendPending() {
         if (!hosting)
             return;
@@ -1483,16 +1498,7 @@ struct Session::Impl {
                         continue;
                     p.sendingStage.reset();
                 }
-                if (p.pending && !encodingStage) {
-                    p.pending->epoch = integrationEpoch;
-                    p.flush();
-                    if (!p.outgoing.empty())
-                        continue;
-                    p.pipe->publication.publish(std::make_unique<WorldPublication>(
-                        WorldPublication{p.pipe->generation.load(), std::move(*p.pending)}));
-                    p.pending.reset();
-                    io->signal();
-                }
+                offerWorld(p);
             }
     }
     void receiveReturning() {
@@ -2669,6 +2675,10 @@ bool Session::publish(unsigned slot, WorldState state) {
     if (auto& p = impl->peers[slot]; p && p->ready) {
         state.queuedAt = Clock::now();
         p->pending = std::move(state);
+        // Overlap encoding with capture of the remaining recipients. The last
+        // one (and ordinary two-player games) uses the following poll as usual.
+        if (slot + 1 < impl->playerCount)
+            impl->offerWorld(*p);
     }
     return true;
 }

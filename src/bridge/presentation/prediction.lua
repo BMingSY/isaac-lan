@@ -12,10 +12,11 @@ local walkingAcceleration, reverseAcceleration = 0.6, 0.04
 local correctionTime, correctionSpeed = 0.06, 120
 local brakingStart, maxPendingTime = 0.35, 0.5
 local turnLookahead, maxTurnOffset = 1 / 30, 8
+local releaseLookahead, maxReleaseOffset = 1 / nativeRate, 2
 local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
 local releaseGrace, delayedInput = 1 / 30, 0.1
 local impulseSpeed = 2 * nativeRate
-local impactTime = 2 / nativeRate
+local impactTime, impactBlend = 2 / nativeRate, 3 / nativeRate
 local stoppedDistance, contactLead = 0.05, 1
 local contactAlignment = math.cos(math.rad(15))
 local function zero()
@@ -138,7 +139,7 @@ function methods:confirm(position, sequence, velocity, tick, lostHealth)
         self.previousDirection = zero()
         self.brakingAxis, self.turnDirection = nil, nil
         self.impactAxis = velocity * (1 / math.sqrt(velocity:LengthSquared()))
-        self.impactRemaining = impactTime
+        self.impactRemaining = impactTime + impactBlend
     end
     self.contactNormal = tick
             and self.confirmedTick
@@ -256,9 +257,17 @@ local function beginSteering(self, direction, locked)
         self.brakingAxis = axis * (1 / math.sqrt(axis:LengthSquared()))
         self.brakingTime = reversing and -reversalGrace
             or (self.pendingTime >= delayedInput and -releaseGrace or 0)
-        if reversing and self.pendingTime > turnLookahead then
+        if
+            not self.impactAxis
+            and (
+                (reversing and self.pendingTime > turnLookahead)
+                or (releasing and self.pendingTime >= delayedInput)
+            )
+        then
             self.turnDirection = self.brakingAxis * -1
             self.turnDistance = 0
+        else
+            self.turnDirection = nil
         end
     elseif self.brakingAxis and dot(direction, self.brakingAxis) > 0 then
         self.brakingAxis = nil
@@ -293,14 +302,14 @@ local function reconcile(self, direction, dt)
             self.brakingAxis = nil
         end
     end
-    -- During the first native tick after an acknowledged hit a late walking
-    -- correction can cancel the entire recoil. Defer only its opposing part,
-    -- never add velocity or move through a collision constraint.
+    -- Protect the first native tick of recoil, then ease the opposing
+    -- component back in without changing the authoritative velocity.
     local impact = self.impactAxis
     if impact then
         local opposing = dot(self.correction - correction, impact)
         if opposing > 0 and dot(self.velocity, impact) > 0 then
-            correction = correction + impact * opposing
+            local weight = math.max(0, math.min(1, (self.impactRemaining - dt) / impactBlend))
+            correction = correction + impact * (opposing * weight)
             self.correctionStep = math.sqrt((self.correction - correction):LengthSquared())
         end
         self.impactRemaining = self.impactRemaining - dt
@@ -327,6 +336,8 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     beginSteering(self, direction, locked)
     local turn = self.turnDirection
     local enteringSpeed = turn and dot(self.velocity, turn)
+    local releasing = turn and direction:LengthSquared() == 0
+    local start = releasing and self.position
     self.previousDirection = locked and zero() or direction
     if sequence > self.acknowledged then
         local elapsed = 0
@@ -381,15 +392,24 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     if
         turn
         and self.pendingTime < maxPendingTime
-        and dot(turn, direction) > 0
+        and (releasing or dot(turn, direction) > 0)
         and enteringSpeed < 0
     then
         local along = dot(self.velocity, turn)
         local gained = math.max(0, math.min(0, along) - enteringSpeed)
-        local lead = math.min(maxTurnOffset - self.turnDistance, gained * turnLookahead)
+        local limit = releasing and maxReleaseOffset or maxTurnOffset
+        local lead = math.min(
+            limit - self.turnDistance,
+            gained * (releasing and releaseLookahead or turnLookahead)
+        )
+        if releasing then
+            -- A wall may have absorbed the entire velocity change. Only
+            -- shorten visible coasting, never show motion away from contact.
+            lead = math.min(lead, math.max(0, dot(start - self.position, turn)))
+        end
         self.turnDistance = self.turnDistance + lead
         correction = correction + turn * lead
-        if along >= 0 or self.turnDistance >= maxTurnOffset then
+        if along >= 0 or self.turnDistance >= limit then
             self.turnDirection = nil
         end
     else

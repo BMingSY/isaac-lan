@@ -133,6 +133,18 @@ doors.begin()
 assert(math.abs(doors.alpha() - shade) < 0.001 and doors.filterInput(input) == input)
 doors.arrive()
 assert(doors.movementBlocked() and doors.filterInput(input) == filtered)
+doors.render()
+time = time + 30
+assert(doors.movementBlocked(), "A clock tick alone released a chained crossing")
+doors.render()
+assert(not doors.movementBlocked() and doors.alpha() < 0.5, "Second reveal held movement")
+doors.reset()
+doors.begin()
+doors.arrive()
+doors.render()
+time = time + 30
+doors.render()
+assert(doors.movementBlocked(), "New room sequence inherited a short reveal")
 doors.reset()
 print("PASS local door departure, confirmed arrival, cancellation, rejection and reset")
 

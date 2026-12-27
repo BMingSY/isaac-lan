@@ -443,7 +443,8 @@ struct DatagramConnection {
                sizeof(ENetProtocolHeader) + sizeof(enet_uint32) + udpHeader +
                (peer->address.family == ENET_ADDRESS_IPV6 ? ipv6Header : ipv4Header);
     }
-    bool service(StateCompression& codec, StateCompression& worldCodec) {
+    bool service(StateCompression& codec, StateCompression& worldCodec,
+                 core::record_delta::RowCache* cache) {
         if (pipe->closing.load() && !closingAt)
             closingAt = Clock::now();
         if (!compatible) {
@@ -611,7 +612,8 @@ struct DatagramConnection {
             // retry after the recovery interval if it crossed a generation fence.
             (world.hasBaseline() || (recoveryComplete->load() &&
                                      Clock::now() - recoveryAt >= WorldTransfer::lostStateAge))) {
-            if (auto state = world.next(worldCodec, pipe->minimumLatency.load())) {
+            if (auto state =
+                    world.next(worldCodec, pipe->minimumLatency.load(), Clock::now(), cache)) {
                 // One complete recovery view may be retried on its own channel.
                 // Large initial views must eventually establish a baseline even
                 // when no unreliable fragmented copy survives. Other channels
@@ -708,6 +710,9 @@ struct DatagramConnection {
             if (!world.permitDatagram(cost, part < initialBurst))
                 break;
             send(shard, worldChannel, outgoingKind);
+            if (outgoingKind == Envelope::shard && outgoingShards.size() > 1 &&
+                WorldShards::needsBoundary(shard.size()))
+                enet_host_flush(peer->host);
             world.transmitted(outgoingTick, Clock::now(), repair ? cost : 0);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
@@ -804,6 +809,7 @@ void NetworkIo::runDatagrams() {
             std::shared_ptr<DatagramHost> host;
             std::shared_ptr<ListenerPipe> listener;
             std::map<ENetPeer*, std::unique_ptr<DatagramConnection>> connections;
+            core::record_delta::RowCache rows{};
         };
         std::vector<Endpoint> endpoints;
         StateCompression worldCodec, messageCodec(maxLobbyMessageSize);
@@ -833,7 +839,8 @@ void NetworkIo::runDatagrams() {
                         connection.pipe->closing.store(true);
                     bool alive = false;
                     try {
-                        alive = connection.service(messageCodec, worldCodec);
+                        alive = connection.service(messageCodec, worldCodec,
+                                                   e.connections.size() > 1 ? &e.rows : nullptr);
                     } catch (const std::exception& error) {
                         connection.pipe->error = error.what();
                         connection.pipe->state.store(ConnectionPipe::failed,

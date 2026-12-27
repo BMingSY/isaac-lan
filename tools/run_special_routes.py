@@ -307,6 +307,9 @@ def main():
                         for line in text.splitlines()
                         if (
                             "SIDE " + name + " " in line
+                            or name == "door-prediction"
+                            and "LAN_DOORS " in line
+                            and ('"movement_ready"' in line or '"arrival_result"' in line)
                             or name
                             in (
                                 "home",

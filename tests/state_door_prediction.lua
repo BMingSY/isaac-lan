@@ -7,6 +7,7 @@ local home, away, direction, started = nil, nil, 0, false
 local lastRoom, arriving
 local arrivals, invisibleDistance, fastest = 0, 0, 0
 local priorPosition, priorTime
+local returnSetup, returnStart, returnStop = 108, 118, 163
 local movementProbe = string.rep("\xff", 34)
 local blockedMovement = string.rep("\0", 8)
 local inward = { Vector(1, 0), Vector(0, 1), Vector(-1, 0), Vector(0, -1) }
@@ -85,7 +86,7 @@ function _IsaacLanFrame()
     end
     local t = s.verified
 
-    local moving = (not host and (t >= 60 and t < 105 or t >= 210 and t < 255))
+    local moving = (not host and (t >= 60 and t < 105 or t >= returnStart and t < returnStop))
         or (host and t >= 390 and t < 435)
     if moving and not started then
         direction = mask(host and 0 or 1)
@@ -125,6 +126,9 @@ function _IsaacLanFrame()
                     if _IsaacLanState.filterInput(movementProbe):sub(1, 8) == blockedMovement then
                         invisibleDistance =
                             math.max(invisibleDistance, p.Position:Distance(arriving.position))
+                    elseif not arriving.unlocked then
+                        arriving.unlocked = true
+                        log("movement_ready", { arrival = arrivals, elapsedMs = age, tick = t })
                     end
                     if age <= 300 and priorTime and now > priorTime then
                         fastest = math.max(
@@ -168,6 +172,7 @@ function _IsaacLanFrame()
                 { arrivals = arrivals, invisibleDistance = invisibleDistance, fastest = fastest }
             )
             assert(arrivals == 2, "Missing new and resident destination coverage")
+            assert(arriving.unlocked, "Movement remained blocked in the destination")
             assert(invisibleDistance < 1, "Arrival moved before visibility: " .. invisibleDistance)
             if native.movement_prediction ~= false then
                 assert(
@@ -194,7 +199,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 p.Position = Vector(320, 280)
             end)
             place(1, away)
-        elseif t == 175 then
+        elseif t == returnSetup then
             assert(native.rooms_positions()["1"].index == away, "First door did not finish")
             place(1, home)
         elseif t == 325 then
@@ -214,5 +219,9 @@ end
 return {
     done = function()
         return finished
+    end,
+    cleanup = function()
+        native.test_gamepad(0)
+        _IsaacLanFrame, native.net_gate = base, gate
     end,
 }
