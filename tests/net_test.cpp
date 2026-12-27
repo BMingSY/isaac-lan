@@ -4568,11 +4568,12 @@ void reliableReceive() {
 }
 void smallEmission() {
     using namespace std::chrono_literals;
-    // Only one MTU remains when the next view starts. Lose one data
-    // shard in the two-shard case and require immediate recovery.
+    // Only one MTU remains when the next view starts. Up to four datagrams
+    // should cover a lost shard in a pair or triple, or four intact shards.
     constexpr auto pair = 2 * WorldShards::shardSize;
-    constexpr auto largest = WorldShards::smallViewShards * WorldShards::shardSize;
-    for (const std::size_t size : {pair, largest, largest + 1}) {
+    constexpr auto triple = 3 * WorldShards::shardSize;
+    constexpr auto four = 4 * WorldShards::shardSize;
+    for (const std::size_t size : {pair, pair + 1, triple, triple + 1, four, four + 1}) {
         WorldTransfer sender;
         const auto now = WorldTransfer::Clock::now();
         require(sender.permitDatagram(datagram::mtu, false, now), "Failed to spend initial credit");
@@ -4592,14 +4593,18 @@ void smallEmission() {
                     return;
                 }
                 ++sent;
-                if (size != pair || sent != 1)
+                if (size > triple || sent != 1)
                     restored = receiver.receive(packet);
             },
             WorldShards::parityShards);
-        require(waiting, "The second repair bypassed the data charge");
-        if (size <= largest) {
-            require(sent == 3 && !sender.canCapture(0, false, now), "Unbounded small-view burst");
-            require(restored && *restored == data, "Small data shards waited for another tick");
+        require(waiting, "A trailing repair bypassed the data charge");
+        if (size <= four) {
+            require(restored && *restored == data, "A decodable group waited for another tick");
+            require(sent == (size <= pair ? 3u : 4u) && !sender.canCapture(0, false, now),
+                    "Unbounded small-view burst");
+            if (size > pair)
+                require(!sender.canCapture(0, false, now + 10ms),
+                        "The fourth packet escaped the byte budget");
         } else
             require(sent == 1 && !restored, "Large views escaped the per-packet budget");
         require(sender.canCapture(0, false, now + 20ms), "Repaid data still blocked capture");
