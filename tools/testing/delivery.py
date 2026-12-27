@@ -116,6 +116,8 @@ def analyze_delivery(host_log, client_log, *, minimum_samples=100, relay=None, a
             raise ValueError("Missing relay stall timing evidence")
         resumes, errors = _resumes(sources[applied[0][0]], relay["resume_times"], anchor)
         result.update(_outside_stalls(applied, resumes, errors, relay["stall_ms"]))
+        fresh = _fresh_view_samples(sorted(sources.items()), applied, resumes, errors)
+        result["first_fresh_view_ms"] = distribution(fresh) if fresh else None
     return result
 
 
@@ -185,10 +187,8 @@ def bandwidth_readings(text):
     return values
 
 
-def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
+def _fresh_view_samples(host, guest, resumes, errors):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
-    host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
-    resumes, errors = _resumes(host[0][1], resume_times, anchor)
     samples = []
     for resumed in resumes:
         if resumed < max(host[0][1], guest[0][1]) or resumed + 500 > min(host[-1][1], guest[-1][1]):
@@ -198,6 +198,13 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
         if applied is None:
             raise ValueError("No fresh view after the relay resumed")
         samples.append(applied - resumed)
+    return samples
+
+
+def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
+    host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
+    resumes, errors = _resumes(host[0][1], resume_times, anchor)
+    samples = _fresh_view_samples(host, guest, resumes, errors)
     report = {
         "clock_uncertainty_ms": errors,
         "first_fresh_view_ms": distribution(samples),

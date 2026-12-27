@@ -291,6 +291,8 @@ def main():
                 options.write_text(text)
             report["native_options"] = native_options
         anchor = windows_clock() if "weak-network" in cases and args.relay_control else None
+        if anchor is not None:
+            report["clock_anchor"] = anchor
         with (output / "engine.log").open("w") as log:
             result = run_engine(command, cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
         for index, name in enumerate(cases, 1):

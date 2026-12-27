@@ -105,8 +105,24 @@ def test_weak_network_timer_resolution_and_blackout_windows():
     assert result["gaps_over_250ms"] == 2
     assert result["outside_stall_over_250ms"] == 1
     assert result["longest_outside_stall"] == {"from_tick": 63, "to_tick": 64}
+    assert result["first_fresh_view_ms"] is None  # No full observation window after resume.
     with pytest.raises(ValueError, match="stall timing"):
         analyze_delivery(host, client, minimum_samples=5, relay=relay)
+
+
+def test_weak_network_recovery_excludes_pre_stall_and_uncertain_ticks():
+    host = " ".join(
+        f"WEAK_NET VIEW tick={tick} ms={ms}"
+        for tick, ms in enumerate([1000, 1200, 1510, 1540, 1650, 2100], 60)
+    )
+    client = " ".join(
+        f"WEAK_NET APPLY tick={tick} ms={ms}"
+        for tick, ms in [(60, 1050), (61, 1510), (62, 1560), (64, 1710), (65, 2150)]
+    )
+    relay = {"stall_ms": 250, "resume_times": [7.5]}
+    result = analyze_delivery(host, client, minimum_samples=5, relay=relay, anchor=(0.001, 7, 1000))
+    assert result["first_fresh_view_ms"]["mean"] == 210
+    assert result["first_fresh_view_ms"]["samples"] == 1
 
 
 def test_delivery_phase_costs_use_sample_weights(tmp_path):
