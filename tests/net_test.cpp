@@ -4731,6 +4731,64 @@ void worldRecoveryWindow() {
             "Early recovery expired an ordered transfer");
     sender.resetSender();
     require(sender.canCapture(60), "Recovery debt crossed a floor boundary");
+
+    // One oversized realtime view occupies the whole flight window. A gap in
+    // transport receipts while it drains does not make its successor a burst.
+    constexpr auto large = WorldTransfer::maxInFlightBytes + datagram::mtu;
+    sender.epoch(1);
+    const auto confirm = [&](unsigned tick, auto when, std::size_t size, std::uint64_t total,
+                             bool recovery = false) {
+        offer(tick, when);
+        if (recovery)
+            sender.retainRecovery();
+        sender.accountWire(tick, size, recovery);
+        sender.transmitted(tick, when);
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(when - start);
+        require(sender.delivered(tick, total, elapsed.count(), when + 60ms) &&
+                    sender.acknowledge(1, tick, when + 60ms),
+                "Missing delivery evidence for the next realtime view");
+    };
+    confirm(1, start, 3000, 3000);
+    confirm(2, start + 150ms, 3000, 6000);
+    const auto quiet = sender;
+    confirm(3, start + 450ms, large, 6000 + large);
+    const auto prior = sender;
+    const auto rate = sender.bytesPerSecond();
+    offer(4, start + 550ms);
+    sender.accountWire(4, large + datagram::mtu);
+    require(sender.bytesPerSecond() == rate,
+            "A steady oversized view was throttled as a new post-outage demand spike");
+    sender = prior;
+    offer(4, start + 550ms);
+    sender.accountWire(4, 2 * large);
+    require(sender.bytesPerSecond() < rate, "Large baseline hid a real jump in demand");
+    sender = prior;
+    offer(4, start + 1s);
+    sender.accountWire(4, large);
+    require(sender.bytesPerSecond() < rate, "Stale baseline hid a new burst after a pause");
+    sender = quiet;
+    confirm(3, start + 450ms, large, 6000 + large, true);
+    offer(4, start + 800ms);
+    sender.accountWire(4, large);
+    require(sender.bytesPerSecond() < rate, "Reliable recovery counted as sustained realtime load");
+
+    // Lose a transport receipt. The application may still be acknowledging
+    // newer ticks, or it may just be repeating the last one before a blackout.
+    const auto afterGap = [&](unsigned ackTick, auto delay) {
+        sender = quiet;
+        offer(3, start + 300ms);
+        sender.accountWire(3, 3000);
+        sender.transmitted(3, start + 300ms);
+        require(sender.acknowledge(1, ackTick, start + delay) == (ackTick == 3),
+                "Unexpected application receipt acceptance");
+        confirm(4, start + 450ms, 3000, 12000);
+        offer(5, start + 550ms);
+        sender.accountWire(5, 3000);
+        return sender.bytesPerSecond();
+    };
+    require(afterGap(3, 360ms) == rate, "Advancing application ACKs looked like a blackout");
+    require(afterGap(2, 360ms) < rate, "A repeated application ACK hid a blackout");
+    require(afterGap(3, 480ms) < rate, "An ACK arriving after a blackout erased the gap");
 }
 void worldDetail() {
     WorldTransfer sender;

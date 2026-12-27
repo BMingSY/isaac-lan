@@ -66,6 +66,26 @@ class WorldTransfer {
         return baseline && !view.reliable && view.complete && transportReceipt &&
                view.tick > *transportReceipt;
     }
+    // A view filling the flight window blocks the next one until an ACK
+    // or expiry. Compare consecutive views against the recent applied size
+    // as well as throughput, since the sender cannot sustain 30 such views/s.
+    std::size_t priorLargeViewBytes(const Cached& view) const {
+        if (view.wireBytes < maxInFlightBytes || !baseline || baseline->reliable ||
+            baseline->wireBytes < maxInFlightBytes ||
+            view.started - baseline->started >= lostStateAge)
+            return 0;
+        return baseline->wireBytes;
+    }
+    void baselineAdvanced(Clock::time_point now) {
+        baselineAt = now;
+        if (!transportReceipt)
+            pacing.acknowledge(
+                baseline->wireBytes,
+                std::chrono::duration<double, std::milli>(now - baseline->dataSent).count(),
+                networkLatency, now);
+        else if (baseline->tick > *transportReceipt)
+            pacing.applied(now);
+    }
     // A lost realtime view needs no retransmission. Keep the longer timeout for
     // bootstrap, reliable recovery and views the network has already decoded.
     // Use the last shard's send time, since a slow emission can span several RTTs.
@@ -252,10 +272,12 @@ class WorldTransfer {
                 value.wireBytes = bytes;
                 value.reliable = reliable;
                 if (!reliable)
-                    pacing.startView(bytes, value.started);
+                    pacing.startView(bytes, value.started, priorLargeViewBytes(value));
             }
-        if (recovery && recovery->tick == tick)
+        if (recovery && recovery->tick == tick) {
             recovery->wireBytes = bytes;
+            recovery->reliable = reliable;
+        }
         if (reliable)
             pacing.reserve(bytes, Clock::now());
     }
@@ -338,7 +360,8 @@ class WorldTransfer {
         resumed.reset();
         return ms;
     }
-    bool acknowledge(std::uint32_t epoch, std::uint32_t tick) {
+    bool acknowledge(std::uint32_t epoch, std::uint32_t tick,
+                     Clock::time_point now = Clock::now()) {
         if (epoch < sendEpoch)
             return false;
         const auto found = std::find_if(flight.begin(), flight.end(), [tick](const auto& value) {
@@ -348,13 +371,7 @@ class WorldTransfer {
             (!baseline || tick > baseline->tick)) {
             baseline = std::move(recovery);
             recovery.reset();
-            baselineAt = Clock::now();
-            if (!transportReceipt)
-                pacing.acknowledge(
-                    baseline->wireBytes,
-                    std::chrono::duration<double, std::milli>(baselineAt - baseline->dataSent)
-                        .count(),
-                    networkLatency, baselineAt);
+            baselineAdvanced(now);
             while (!flight.empty() && flight.front().tick <= tick)
                 flight.pop_front();
             return true;
@@ -367,12 +384,7 @@ class WorldTransfer {
         if ((found == flight.end() || epoch != sendEpoch || (baseline && tick <= baseline->tick)))
             return false;
         baseline = *found;
-        baselineAt = Clock::now();
-        if (!transportReceipt)
-            pacing.acknowledge(
-                baseline->wireBytes,
-                std::chrono::duration<double, std::milli>(baselineAt - baseline->dataSent).count(),
-                networkLatency, baselineAt);
+        baselineAdvanced(now);
         flight.erase(flight.begin(), std::next(found));
         return true;
     }
