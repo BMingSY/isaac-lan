@@ -18,6 +18,7 @@ class PathLatency {
         int milliseconds;
     };
     std::deque<Sample> samples;
+    int earlyBy = 0;
 
   public:
     int observe(int milliseconds, Clock::time_point now) {
@@ -29,10 +30,21 @@ class PathLatency {
             else
                 samples.push_back({now, milliseconds});
         }
-        int result = -1;
-        for (const auto& sample : samples)
-            result = result < 0 ? sample.milliseconds : std::min(result, sample.milliseconds);
+        int result = -1, second = -1;
+        for (const auto& sample : samples) {
+            if (result < 0 || sample.milliseconds < result) {
+                second = result;
+                result = sample.milliseconds;
+            } else if (second < 0 || sample.milliseconds < second)
+                second = sample.milliseconds;
+        }
+        earlyBy = second >= 0 ? second - result : 0;
         return result;
+    }
+    // Only soft queue detection tolerates an unusually early bucket. The
+    // actual minimum still controls the flight window and loss probes.
+    int isolatedLead() const {
+        return earlyBy;
     }
 };
 } // namespace isaac::lan

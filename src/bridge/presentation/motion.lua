@@ -2,6 +2,9 @@ return function(fields)
     local Actor = fields.actor
     local Entity = fields.entity
     local MAX_EXTRAPOLATION = 0.1
+    local WORLD_RATE = 30
+    local STRAIGHT_LIMIT, STRAIGHT_DISTANCE = 5 / WORLD_RATE, 12
+    local STRAIGHT_SAMPLES, POSITION_TOLERANCE = 2, 0.25
     local TELEPORT_DISTANCE = 96
     local CORRECTION_TIME, BRAKING_CORRECTION_TIME = 1 / 30, 1 / 60
     local BRAKING_SPEED_RATIO = 0.85
@@ -31,13 +34,13 @@ return function(fields)
         local corrections, correctionTotal, correctionMax = 0, 0, 0
         local buckets = { 0, 0, 0, 0, 0 }
         local limits = { 1, 4, 16, 64, math.huge }
-        local function travelTime(age, damping)
-            local travel = math.min(math.max(0, age), MAX_EXTRAPOLATION)
+        local function travelTime(age, damping, horizon)
+            local travel = math.min(math.max(0, age), horizon)
             return damping > 0 and (1 - math.exp(-damping * travel)) / damping or travel
         end
         local function coordinates(track, now)
             local age = math.max(0, now - track.at)
-            local travel = travelTime(age, track.damping)
+            local travel = travelTime(age, track.damping, track.horizon)
             local elapsed = math.max(0, now - (track.received or track.at))
             local decay = math.exp(-elapsed / track.correctionTime)
             if track.correctionSpeed and track.correctionDistance > 0 then
@@ -85,7 +88,30 @@ return function(fields)
                     end
                 end
             end
-            local travel = travelTime(now - at, damping)
+            -- Only extend a remote trajectory after two measured displacements
+            -- agree with its velocity. Neither duplicates nor silence renew it.
+            local straight, horizon = 0, MAX_EXTRAPOLATION
+            if
+                prior
+                and not braking
+                and vx == prior.vx
+                and vy == prior.vy
+                and (vx ~= 0 or vy ~= 0)
+            then
+                local interval = (tick - prior.tick) / WORLD_RATE
+                local dx, dy = x - prior.x - vx * interval, y - prior.y - vy * interval
+                if interval <= STRAIGHT_LIMIT and dx * dx + dy * dy <= POSITION_TOLERANCE ^ 2 then
+                    straight = math.min(STRAIGHT_SAMPLES, (prior.straight or 0) + 1)
+                    if straight == STRAIGHT_SAMPLES and now - at + interval > MAX_EXTRAPOLATION then
+                        horizon = math.min(
+                            STRAIGHT_LIMIT,
+                            now - at + interval,
+                            MAX_EXTRAPOLATION + STRAIGHT_DISTANCE / math.sqrt(vx * vx + vy * vy)
+                        )
+                    end
+                end
+            end
+            local travel = travelTime(now - at, damping, horizon)
             local cx, cy = 0, 0
             local recovering = false
             if prior then
@@ -103,6 +129,7 @@ return function(fields)
                 if cx * cx + cy * cy >= TELEPORT_DISTANCE ^ 2 then
                     cx, cy = 0, 0
                     damping, braking = 0, false
+                    straight, horizon = 0, MAX_EXTRAPOLATION
                     recovering = false
                 end
             end
@@ -111,6 +138,7 @@ return function(fields)
             result.x, result.y, result.cx, result.cy = x, y, cx, cy
             result.vx, result.vy = vx, vy
             result.npc, result.damping = npc, damping
+            result.straight, result.horizon = straight, horizon
             result.correctionTime = braking and BRAKING_CORRECTION_TIME or CORRECTION_TIME
             result.correctionDistance = math.sqrt(cx * cx + cy * cy)
             result.correctionSpeed = recovering
@@ -176,6 +204,7 @@ return function(fields)
                     m.track.x, m.track.y = m.target.X, m.target.Y
                     m.track.vx, m.track.vy, m.track.cx, m.track.cy = 0, 0, 0, 0
                     m.track.stationary = true
+                    m.track.straight, m.track.horizon = 0, MAX_EXTRAPOLATION
                 end
                 return
             end

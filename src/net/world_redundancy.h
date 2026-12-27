@@ -18,6 +18,8 @@ class WorldRedundancy {
     WorldShards::Quality previous;
     std::optional<Clock::time_point> received;
     std::optional<Clock::time_point> impaired, discarded, lastBoost;
+    std::optional<Clock::time_point> lastIncomplete;
+    std::uint32_t completedSinceLoss = 0;
     Clock::time_point cleanAt{};
     std::uint32_t clean = 0;
 
@@ -40,8 +42,13 @@ class WorldRedundancy {
             cleanAt = now;
         else
             clean += value.completed - previous.completed;
-        if (value.discarded > previous.discarded)
-            discarded = now;
+        if (value.discarded > previous.discarded) {
+            discarded = lastIncomplete = now;
+            completedSinceLoss = 0;
+        } else if (!received || now - *received >= feedbackExpiry)
+            completedSinceLoss = 0;
+        else
+            completedSinceLoss += value.completed - previous.completed;
         previous = value;
         received = now;
     }
@@ -55,10 +62,19 @@ class WorldRedundancy {
             return spare / 2;
         return spare;
     }
+    static constexpr auto feedbackInterval = std::chrono::milliseconds(500);
+    // On a rate-limited link, three smaller data pieces still tolerate one
+    // erasure but need a smaller parity packet. Fall back after any discard.
+    bool splitPair(std::size_t bytes, double rate, Clock::time_point now) const {
+        constexpr unsigned minimumCompletions = 8;
+        constexpr double packetSeconds = 0.025;
+        return WorldShards::canSplit(bytes) && rate * packetSeconds < bytes && received &&
+               now - *received < feedbackExpiry && completedSinceLoss >= minimumCompletions &&
+               (!lastIncomplete || now - *lastIncomplete >= detailPause);
+    }
     // Reordering can report a successful repair even on a healthy path.
     // Spend an extra shard on small views only after incomplete delivery,
     // at most once per feedback interval, within a bounded pacing cost.
-    static constexpr auto feedbackInterval = std::chrono::milliseconds(500);
     std::size_t selectParity(std::size_t bytes, double rate, Clock::time_point now) {
         if (!WorldShards::smallView(bytes))
             return parity(now);

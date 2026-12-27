@@ -1,4 +1,5 @@
 #pragma once
+#include "net/datagram_protocol.h"
 #include "net/protocol.h"
 #include <map>
 
@@ -11,6 +12,8 @@ class WorldShards {
     static constexpr std::size_t maxSize = maxWorldSize + 128;
     static constexpr std::size_t maxBuffered = 4 * maxWorldSize, maxViews = 8;
     static constexpr std::size_t headerSize = 11, smallViewShards = 3;
+    static constexpr std::uint16_t compactGroup = 0x8000;
+    static_assert(maxSize / (shardSize * dataShards) < compactGroup);
     struct Quality {
         std::uint32_t completed = 0, repaired = 0, discarded = 0;
     } quality;
@@ -54,6 +57,7 @@ class WorldShards {
         std::array<std::array<std::uint8_t, shardSize>, parityShards> parity{};
     };
     struct View {
+        bool compact = false;
         std::size_t size = 0, remaining = 0;
         std::vector<std::uint8_t> bytes;
         std::vector<Group> groups;
@@ -66,12 +70,20 @@ class WorldShards {
     std::optional<std::uint32_t> completed;
 
   public:
+    static bool canSplit(std::size_t bytes) {
+        // ENet packs adjacent commands into one datagram when they fit. Even
+        // the shortest pair must exceed the MTU with their headers, otherwise
+        // a single datagram loss could erase two pieces of this group.
+        return bytes >= smallViewShards * ((datagram::mtu + 1) / 2) && bytes <= 2 * shardSize;
+    }
     static bool smallView(std::size_t bytes) {
         return bytes <= smallViewShards * shardSize;
     }
-    // The first three packets carry all data of a small view. For two
-    // data shards this also covers a single loss without a later send.
-    static std::size_t initialBurst(std::size_t bytes) {
+    // Send a compact group's smaller parity immediately. Combined wire
+    // cost is still lower than for the original pair plus its repair.
+    static std::size_t initialBurst(std::size_t bytes, bool compact = false) {
+        if (compact)
+            return smallViewShards + 1;
         return smallView(bytes) ? smallViewShards : 0;
     }
     static bool isParity(std::span<const std::uint8_t> packet) {
@@ -81,8 +93,9 @@ class WorldShards {
         const auto normal = smallView(bytes) ? 1 : parityShards;
         return std::clamp(requested.value_or(normal), std::size_t(1), parityShards);
     }
-    static std::size_t packetCount(std::size_t bytes, std::optional<std::size_t> limit = {}) {
-        const auto shards = (bytes + shardSize - 1) / shardSize;
+    static std::size_t packetCount(std::size_t bytes, std::optional<std::size_t> limit = {},
+                                   bool compact = false) {
+        const auto shards = compact ? smallViewShards : (bytes + shardSize - 1) / shardSize;
         const auto groups = (shards + dataShards - 1) / dataShards;
         const auto parity = redundancy(bytes, limit);
         return shards + groups * parity - (parity > 1 && shards % dataShards == 1 ? 1 : 0);
@@ -100,10 +113,10 @@ class WorldShards {
     }
     template <class Send>
     static void send(std::uint32_t id, std::span<const std::uint8_t> bytes, Send emit,
-                     std::optional<std::size_t> limit = {}) {
-        if (bytes.empty() || bytes.size() > maxSize)
+                     std::optional<std::size_t> limit = {}, bool compact = false) {
+        if (bytes.empty() || bytes.size() > maxSize || (compact && !canSplit(bytes.size())))
             throw std::runtime_error("Invalid sharded world size");
-        const auto shards = (bytes.size() + shardSize - 1) / shardSize;
+        const auto shards = compact ? smallViewShards : (bytes.size() + shardSize - 1) / shardSize;
         for (std::size_t first = 0; first < shards; first += dataShards) {
             const auto count = std::min(dataShards, shards - first);
             const auto width = groupWidth(bytes.size(), first, count);
@@ -113,7 +126,7 @@ class WorldShards {
                 Writer packet(Message::world, 1 + headerSize + payload.size());
                 packet.u32(id);
                 packet.u32(bytes.size());
-                packet.u16(first / dataShards);
+                packet.u16(compact ? compactGroup : first / dataShards);
                 packet.u8(index);
                 packet.bytes.insert(packet.bytes.end(), payload.begin(), payload.end());
                 emit(std::span(packet.bytes).subspan(1));
@@ -136,11 +149,13 @@ class WorldShards {
     std::optional<std::vector<std::uint8_t>> receive(std::span<const std::uint8_t> packet) {
         Reader reader(packet);
         const auto id = reader.u32(), size = reader.u32();
-        const auto groupIndex = reader.u16();
+        const auto groupTag = reader.u16();
+        const bool compact = groupTag == compactGroup;
+        const auto groupIndex = compact ? 0 : groupTag;
         const auto index = reader.u8();
-        if (!size || size > maxSize)
+        if (!size || size > maxSize || (compact && !canSplit(size)))
             throw std::runtime_error("Invalid sharded world length");
-        const auto shards = (size + shardSize - 1) / shardSize;
+        const auto shards = compact ? smallViewShards : (size + shardSize - 1) / shardSize;
         const auto first = groupIndex * dataShards;
         if (first >= shards)
             throw std::runtime_error("Invalid world shard group");
@@ -158,10 +173,11 @@ class WorldShards {
         auto found = pending.find(id);
         if (found == pending.end()) {
             View view;
+            view.compact = compact;
             view.size = size;
             view.remaining = (shards + dataShards - 1) / dataShards;
             view.groups.resize(view.remaining);
-            view.bytes.resize(shards * shardSize);
+            view.bytes.resize(shards * (compact ? width : shardSize));
             while (!pending.empty() &&
                    (pending.size() >= maxViews || buffered() + view.memory() > maxBuffered)) {
                 if (id < pending.begin()->first)
@@ -172,7 +188,7 @@ class WorldShards {
             found = pending.emplace(id, std::move(view)).first;
         }
         auto& view = found->second;
-        if (view.size != size)
+        if (view.size != size || view.compact != compact)
             throw std::runtime_error("Conflicting world shard length");
         auto& group = view.groups[groupIndex];
         if (group.complete || (group.present & (1u << index)))

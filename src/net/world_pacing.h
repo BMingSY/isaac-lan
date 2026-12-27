@@ -34,7 +34,9 @@ class WorldPacing {
     };
     std::optional<DeliveryWindow> deliveryWindow;
     static constexpr auto recoveryInterval = 2 * PathLatency::lifetime;
+    static constexpr auto interruption = std::chrono::milliseconds(250);
     std::optional<Clock::time_point> lastReceipt, interruptedAt;
+    Clock::time_point confirmedThrough{};
     double observedRate = 0;
     bool queueObserved = false, limitedSpike = false;
     int baseRtt = -1;
@@ -75,9 +77,10 @@ class WorldPacing {
     // Quiet traffic can leave the initial rate untested. On a recently
     // interrupted path, probe a sudden jump in demand from the throughput
     // already observed, rather than filling the queue at the initial rate.
-    void startView(std::size_t bytes, Clock::time_point now) {
+    void startView(std::size_t bytes, Clock::time_point now, std::size_t priorViewBytes = 0) {
         constexpr double demandJump = 2;
         if (!recovering(now) || limitedSpike || !observedRate ||
+            bytes < priorViewBytes * demandJump ||
             bytes * publicationsPerSecond < observedRate * demandJump)
             return;
         limitedSpike = true;
@@ -88,9 +91,14 @@ class WorldPacing {
         credit = std::min(credit, burst());
         detailAllowance = 0;
     }
+    // An advancing application ACK also proves delivery. It cannot supply a
+    // network RTT or throughput sample, or bridge a gap that already elapsed.
+    void applied(Clock::time_point now) {
+        if (lastReceipt && now > confirmedThrough && now - confirmedThrough < interruption)
+            confirmedThrough = now;
+    }
     void delivery(std::uint64_t bytes, std::uint64_t milliseconds, int rtt, Clock::time_point now) {
         constexpr std::uint64_t windowMs = 150;
-        constexpr auto interruption = std::chrono::milliseconds(250);
         constexpr double utilization = 0.72, probeGain = 1.08, drainGain = 0.95;
         constexpr double severeDecrease = 0.5;
         constexpr double detailSeconds = 0.008;
@@ -100,18 +108,22 @@ class WorldPacing {
         baseRtt = deliveryPath.observe(rtt, now);
         // A blackout is not a sample of how fast a busy link drains. Re-anchor
         // once, then measure even slow receipts if the queue stays backed up.
-        const bool interrupted = lastReceipt && now - *lastReceipt >= interruption;
+        const bool interrupted = lastReceipt && now - confirmedThrough >= interruption;
+        const bool consecutiveGaps = interrupted && interruptedAt == lastReceipt;
         if (lastReceipt && now - *lastReceipt >= PathLatency::lifetime)
             observedRate = 0;
         lastReceipt = now;
+        confirmedThrough = now;
         if (interrupted) {
             interruptedAt = now;
             limitedSpike = false;
         }
-        if (!deliveryWindow || (interrupted && !queueObserved)) {
+        if (!deliveryWindow || (interrupted && !queueObserved && !consecutiveGaps)) {
             deliveryWindow = DeliveryWindow{bytes, milliseconds, rtt};
             detailAllowance = 0;
-            queueObserved = interrupted;
+            // A blackout provides no evidence of queuing. Require a second
+            // independent busy window before cutting the post-resume rate.
+            queueObserved = false;
             return;
         }
         auto& window = *deliveryWindow;
@@ -120,7 +132,9 @@ class WorldPacing {
         if (elapsed < windowMs)
             return;
         const auto delivered = (bytes - window.bytes) * 1000.0 / elapsed;
-        const bool queued = window.minimumRtt > baseRtt + queueAllowanceMs;
+        constexpr int jitterAllowanceMs = 8;
+        const auto margin = std::min(jitterAllowanceMs, deliveryPath.isolatedLead());
+        const bool queued = window.minimumRtt > baseRtt + queueAllowanceMs + margin;
         const bool saturated = delivered >= utilization * rate;
         advance(now);
         // A few tiny updates on a newly delayed route are application-limited.
@@ -142,13 +156,14 @@ class WorldPacing {
         } else if (!queued && saturated) {
             // Quickly regain measured throughput. Beyond it, grow linearly
             // during recovery so bunched receipts cannot compound the rate.
-            constexpr double recoverySlope = 2 * datagram::mtu; // bytes/s per busy second
+            constexpr double recoverySlope = datagram::mtu; // bytes/s per busy second
             constexpr auto maxProbeWindowMs = 2 * windowMs;
             const auto probe = rate * (probeGain - 1);
             const auto seconds = std::min(elapsed, maxProbeWindowMs) / 1000.0;
-            const auto increase = recovering(now) && rate >= observedRate
-                                      ? std::min(probe, recoverySlope * seconds)
-                                      : probe;
+            // A slight lead in measured throughput is not evidence that
+            // the whole multiplicative step will fit.
+            const auto headroom = std::max(observedRate - rate, recoverySlope * seconds);
+            const auto increase = recovering(now) ? std::min(probe, headroom) : probe;
             rate = std::min(rate + increase, maximumRate);
         }
         queueObserved = queued && substantial;

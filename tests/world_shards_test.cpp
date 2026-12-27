@@ -2,6 +2,7 @@
 #include "net/world_redundancy.h"
 #include "test_support.h"
 #include <random>
+#include <ranges>
 
 using namespace isaac::lan;
 static void erasures() {
@@ -58,6 +59,47 @@ static void overhead() {
         // Only the longest data shard in each group contributes parity bytes.
         require(wire == size + parityBytes + count * WorldShards::headerSize,
                 "Partial group padded its parity");
+    }
+    std::mt19937 random(800);
+    for (const auto size : {1800u, 1801u, 1919u, 2048u}) {
+        std::vector<std::uint8_t> bytes(size);
+        for (auto& byte : bytes)
+            byte = random();
+        std::vector<std::vector<std::uint8_t>> parts;
+        std::size_t wire = 0;
+        WorldShards::send(
+            7, bytes,
+            [&](auto packet) {
+                require(2 * packet.size() > datagram::mtu, "One datagram can erase two pieces");
+                parts.emplace_back(packet.begin(), packet.end());
+                wire += packet.size();
+            },
+            1, true);
+        require(parts.size() == WorldShards::packetCount(size, 1, true) &&
+                    parts.size() == WorldShards::initialBurst(size, true) &&
+                    wire == size + (size + 2) / 3 + 4 * WorldShards::headerSize,
+                "Compact data or repair budget differs");
+        for (auto& erased : parts) {
+            WorldShards receiver;
+            std::optional<std::vector<std::uint8_t>> result;
+            for (const auto& part : std::views::reverse(parts)) {
+                if (&part == &erased)
+                    continue;
+                result = receiver.receive(part);
+                require(!receiver.receive(part), "Duplicate compact shard escaped");
+            }
+            require(result && *result == bytes, "A single erasure broke a compact group");
+        }
+        WorldShards receiver;
+        receiver.receive(parts.front());
+        WorldShards::send(7, bytes, [&](auto packet) {
+            rejects([&] { receiver.receive(packet); }, "Conflicting packet layouts combined");
+        });
+    }
+    for (unsigned size : {1024, 1536, 1799, 2049}) {
+        rejects(
+            [&] { WorldShards::send(5, std::vector<std::uint8_t>(size), [](auto) {}, 1, true); },
+            "Unsupported compact group size accepted");
     }
 }
 static void cleanup() {
@@ -132,6 +174,8 @@ static void adaptive() {
     // entire data pair. Keep the fallback cheap on a slow path.
     constexpr auto smallSize = 1839u;
     constexpr auto busy = 32 * 1024, slow = 16 * 1024;
+    require(!policy.splitPair(smallSize, busy, now + 7s),
+            "A partial view did not restore the two-piece layout");
     require(policy.selectParity(smallSize, slow, now + 7s) == 1,
             "An extra repair consumed a slow path's next publication");
     const auto count = policy.selectParity(smallSize, busy, now + 7s);
@@ -160,6 +204,14 @@ static void adaptive() {
     require(policy.selectParity(smallSize, busy, now + 10s) == 1,
             "Old evidence enabled extra overhead");
     WorldRedundancy other;
+    require(!other.splitPair(smallSize, busy, now), "Unknown path used smaller repairs");
+    other.observe({0, 0, 0}, now);
+    other.observe({8, 4, 0}, now + 1s);
+    require(other.splitPair(smallSize, busy, now + 1s) && !other.splitPair(1536, busy, now + 1s) &&
+                !other.splitPair(smallSize, 256 * 1024, now + 1s) &&
+                !other.splitPair(smallSize, busy, now + 3s),
+            "Compact layout ignored throughput, freshness or successful recovery");
+    other = {};
     require(other.detailBudget(501, now + 7s) == 501, "One peer throttled another");
     other.penalize(now + 7s);
     require(!other.detailBudget(501, now + 7s), "Backlog did not suspend detail");

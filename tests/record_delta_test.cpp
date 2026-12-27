@@ -46,6 +46,30 @@ void motion() {
     }
     const auto turned = burst(16, false, true);
     require(records::encode(turned, start).size() > move.size());
+    const auto rotated = burst(16, false, false, true);
+    const auto shared = records::encode(rotated, start);
+    require(shared.size() <= move.size() + 8);
+    require(records::expand(shared, start, rotated.size()) == rotated);
+    const auto outlier = burst(16, false, true, true);
+    const auto corrected = records::encode(outlier, start);
+    require(corrected.size() <= records::encode(turned, start).size() + 8);
+    require(records::expand(corrected, start, outlier.size()) == outlier);
+    // Template 4097 marks the two unsigned, biased Q16 components. An
+    // out-of-bounds coefficient and a missing reference must both fail.
+    const Buffer marker{0x81, 0x20, 0x80, 0x80, 8, 0x80, 0x80, 12, 1};
+    const auto pattern = std::ranges::search(shared, marker);
+    require(!pattern.empty());
+    const auto offset = pattern.begin() - shared.begin();
+    auto invalid = shared;
+    invalid[offset + 4] = 17;
+    rejects([&] { records::expand(invalid, start, rotated.size()); });
+    invalid = shared;
+    invalid[offset + marker.size() - 1] = 0;
+    rejects([&] { records::expand(invalid, start, rotated.size()); });
+    for (const auto& other : {burst(0, false, false, true), burst(31, false, true, true)}) {
+        const auto fallback = records::encode(other, start);
+        require(records::expand(fallback, start, other.size()) == other);
+    }
     rejects([&] { records::expand(move, irregular, later.size()); });
 }
 } // namespace

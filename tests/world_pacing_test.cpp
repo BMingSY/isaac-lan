@@ -157,6 +157,35 @@ static void interruptedDelivery() {
             "Persistent queue growth after a blackout was ignored");
 }
 
+static void noisyDelivery() {
+    WorldPacing pacing;
+    const auto start = Clock::time_point{};
+    const auto sample = [&](int time, int rtt) {
+        pacing.delivery(time * 25, time, rtt, start + std::chrono::milliseconds(time));
+    };
+    // The first sample is the only one with exceptionally low jitter.
+    // Repeated receipts in the same service bucket do not corroborate it.
+    sample(0, 64);
+    sample(5, 65);
+    for (int time = 75; time <= 600; time += 75)
+        sample(time, 95);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "A single early bucket made ordinary jitter look congested");
+    require(pacing.probeRtt(600ms, 45, start + 600ms) == 128ms,
+            "Jitter margin delayed the live path's loss probe");
+    sample(900, 115);
+    sample(1050, 115);
+    require(pacing.bytesPerSecond() == WorldPacing::initialRate,
+            "A blackout counted as queue confirmation");
+    sample(1200, 115);
+    const auto reduced = pacing.bytesPerSecond();
+    require(reduced < WorldPacing::initialRate, "Jitter margin hid persistent queuing");
+    sample(1350, 91);
+    sample(1650, 190);
+    sample(1950, 190);
+    require(pacing.bytesPerSecond() < reduced, "Repeated slow receipts reset the window forever");
+}
+
 static void loadSpike() {
     WorldPacing pacing;
     auto now = Clock::time_point{};
@@ -174,6 +203,13 @@ static void loadSpike() {
     require(pacing.bytesPerSecond() >= 32000 && pacing.bytesPerSecond() <= 48000,
             "A sudden large view flooded a recently interrupted path");
     const auto limited = pacing.bytesPerSecond();
+    auto train = pacing;
+    // The previous sample showed 32 kB/s. 64.4 kB/s for one short window
+    // moves the running estimate to 40.1 kB/s, just above this budget.
+    train.delivery(15260, 640, 91, now + 640ms);
+    require(train.bytesPerSecond() > limited &&
+                train.bytesPerSecond() <= limited + datagram::mtu * .15,
+            "One bunched receipt caused an unsupported multiplicative jump");
     pacing.delivery(14000, 670, 90, now + 670ms);
     pacing.startView(4000, now + 680ms);
     require(pacing.bytesPerSecond() > limited && pacing.bytesPerSecond() <= limited * 1.08,
@@ -285,6 +321,7 @@ int main(int argc, char** argv) {
                     {{"budget", budget},
                      {"receiver-delivery", receiverDelivery},
                      {"interrupted-delivery", interruptedDelivery},
+                     {"noisy-delivery", noisyDelivery},
                      {"load-spike", loadSpike},
                      {"capture-timing", captureTiming},
                      {"feedback", feedback},
