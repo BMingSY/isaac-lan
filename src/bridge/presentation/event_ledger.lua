@@ -61,11 +61,22 @@ return function()
         end
         return true
     end
-    local function sample(now)
+    local function sample(now, contactPending, grace)
         for id, value in pairs(pending) do
-            if now - value.at >= timeout then
-                pending[id], effects[id], hidden[value.source] = nil, nil, nil
-                counts.expired = counts.expired + 1
+            if now >= hidden[value.source] then
+                -- One bounded wait for a projectile about to hit in the
+                -- authority view. Never extend the effect's original clock.
+                local deadline = value.at + timeout + (grace or 0)
+                if
+                    contactPending
+                    and now < deadline
+                    and contactPending(value.source, value.target, now)
+                then
+                    hidden[value.source] = deadline
+                else
+                    pending[id], effects[id], hidden[value.source] = nil, nil, nil
+                    counts.expired = counts.expired + 1
+                end
             end
         end
         local targets = {}
