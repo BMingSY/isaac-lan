@@ -306,6 +306,8 @@ python tools/engine_test.py run special-routes -- \
 
 可通过 `ISAAC_LAN_WORKSHOP_MANIFEST` 指定 `steamapps/workshop/appworkshop_250900.acf`。新实验目录记录来源库的清单位置。旧目录在同盘常见 Steam 库中查找唯一匹配项；无法定位清单时保留原有运行期检查。预检无法识别尚无工坊 ID 的占位目录，也无法预测启动后才到达的更新。
 
+验证依赖 REPENTOGON 的 Mod 时，`--mod` 只负责加载 Mod 副本。主客机都要核对本次进程实际加载的模块和适配状态。《忏悔》搭配 REPENTOGON 1.0.12e 时，确认加载的是隔离游戏目录下的 `dsound.dll` 和 `zhlREPENTOGON.dll`，两端的 `probe.log` 都记录 `game_lua=5.4`。大地巡旅还要在两端的 `log.txt` 中确认 `isaac-mods.terra state=active`。出现 `requires_repentogon` 时先检查启动方式和模块路径，普通联机通过不能计为该组合通过。
+
 原生后端在启动及场景轮询时检查游戏日志；发现 Mod 自动更新或 Lua 重载就将本轮判为运行环境变化，保留日志并执行正常收尾，不自动重试。冻结脚本被重新加载后，先前的完成标记不能作为连续执行证据；该判定也不等于已解释同时发生的原生崩溃。
 
 换层 Lua 调用边界的 Windows 离线检查为 `native.stage-transition-binding`，覆盖栈与保存寄存器、原闭包目标、可空玩家参数、重复调用和卸载恢复。实机使用 [run_special_routes.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_special_routes.py) 组合 `--case attack-mirror --case floor-sources --case rewind --heap-check --record`，在同一对隔离进程检查镜面换层、主客机分房选路、回退，以及省略玩家、显式 `nil` 和指定玩家三种 Lua 调用形式。
