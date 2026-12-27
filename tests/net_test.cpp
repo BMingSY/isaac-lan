@@ -2535,6 +2535,36 @@ void compressionLimits() {
     require(ordinary.size() <= 1024 && predicted.size() < ordinary.size() &&
                 compression.expandWorld(predicted, initial) == moving,
             "Sub-datagram motion did not use its acknowledged baseline");
+    RecordPreference preferred, other;
+    isaac::core::record_delta::RowCache rows;
+    const auto dense = [](std::vector<std::uint8_t> frame) {
+        // Keep a large, identical private prefix to exercise the sampled path.
+        constexpr unsigned prefix = 65536;
+        frame[9] = 1;
+        frame[11] = 0;
+        frame.insert(frame.begin() + 12, prefix - 1, 0);
+        return frame;
+    };
+    const auto start = dense(initial), next = dense(moving);
+    const auto expected = compression.compressWorld(next, start);
+    bool skipped = false, resampled = false;
+    for (unsigned i = 0; i < 48; ++i) {
+        if (preferred.prefer(next.size(), start.size()))
+            skipped = true;
+        else if (skipped)
+            resampled = true;
+        const auto encoded = compression.compressWorld(next, start, &preferred, &rows);
+        require(encoded == expected && compression.expandWorld(encoded, start) == next,
+                "Sampled motion lost a byte or changed its envelope");
+    }
+    require(skipped && resampled && !other.prefer(next.size(), start.size()) && rows.reused(),
+            "Per-peer sampling did not warm up, resample or isolate a new peer");
+    auto invalidLayout = next;
+    invalidLayout.pop_back();
+    require(compression.compressWorld(invalidLayout, start, &preferred, &rows) ==
+                    compression.compress(invalidLayout, start) &&
+                !preferred.prefer(next.size(), start.size()),
+            "Malformed shape did not restore ordinary compression");
     Writer raw(Message::world);
     raw.bytes.clear();
     raw.u8(0);
@@ -4789,6 +4819,47 @@ void worldRecoveryWindow() {
     require(afterGap(3, 360ms) == rate, "Advancing application ACKs looked like a blackout");
     require(afterGap(2, 360ms) < rate, "A repeated application ACK hid a blackout");
     require(afterGap(3, 480ms) < rate, "An ACK arriving after a blackout erased the gap");
+
+    // A resumed view was decoded just before the game thread applies it.
+    // Wait one publication for that ACK, without allowing repeated network
+    // receipts to postpone recovery when the game really cannot use the base.
+    sender.resetSender();
+    std::mt19937 random(105);
+    WorldState sample;
+    sample.epoch = 1;
+    sample.bytes.resize(4096);
+    for (auto& byte : sample.bytes)
+        byte = random();
+    auto emit = [&](unsigned tick, auto elapsed) {
+        sample.tick = tick;
+        sample.bytes.back() = static_cast<std::uint8_t>(tick);
+        sender.publish(sample);
+        require(sender.next(codec, 60, start + elapsed).has_value(), "Missing post-gap view");
+        sender.accountWire(tick, 900);
+        sender.transmitted(tick, start + elapsed);
+    };
+    emit(1, 0ms);
+    require(sender.delivered(1, 900, 60, start + 60ms) && sender.acknowledge(1, 1, start + 65ms),
+            "Could not establish the pre-gap baseline");
+    emit(2, 465ms);
+    emit(3, 498ms);
+    require(sender.delivered(2, 1800, 570, start + 570ms) &&
+                !sender.canCapture(60, false, start + 580ms),
+            "Decoded view immediately competed with a reliable full copy");
+    const auto waiting = sender;
+    require(sender.acknowledge(1, 2, start + 582ms) && sender.canCapture(60, false, start + 583ms),
+            "Game ACK did not reopen capture immediately");
+    emit(4, 583ms);
+    require(sender.trace.delta && sender.trace.base == 2, "Missed the freshly applied prefix");
+    sender = waiting;
+    require(sender.delivered(3, 2700, 600, start + 600ms) &&
+                sender.canCapture(60, false, start + 605ms),
+            "Repeated decode receipts postponed reliable recovery");
+    emit(4, 605ms);
+    require(!sender.trace.delta, "Expired application baseline failed to recover");
+    sender = waiting;
+    sender.resetSender();
+    require(sender.canCapture(60, false, start + 581ms), "Recovery delay leaked into a new floor");
 }
 void worldDetail() {
     WorldTransfer sender;
@@ -5023,6 +5094,28 @@ void sampledCompression() {
             "Reset sender referenced an expired baseline");
 }
 void captureDemand() {
+    {
+        Group room(3);
+        room.ready();
+        const auto tick = room.step(0).tick;
+        until([&] {
+            room.poll();
+            return room.peers[0]->captureRequested(1) && room.peers[0]->captureRequested(2);
+        });
+        WorldState first;
+        first.tick = tick;
+        first.connected = room.peers[0]->connectedMask();
+        first.bytes = {3, 1, 4};
+        require(room.peers[0]->publish(1, first), "Early publication rejected");
+        // Do not poll the host while the second recipient is being captured.
+        until([&] {
+            room.peers[1]->poll();
+            const auto state = room.peers[1]->takeState();
+            return state && state->tick == tick && state->bytes == first.bytes;
+        });
+        room.peers[2]->poll();
+        require(!room.peers[2]->takeState(), "First recipient's view reached the next peer");
+    }
     Group group(2);
     group.ready();
     group.step(0);

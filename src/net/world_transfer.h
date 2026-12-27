@@ -51,10 +51,11 @@ class WorldTransfer {
     bool sendingDelta = false, receivingDelta = false, sendingStable = false,
          receivingStable = false;
     Clock::time_point fullAt{}, baselineAt{}, sentAt{};
-    std::optional<Clock::time_point> lastInput, resumed;
+    std::optional<Clock::time_point> lastInput, resumed, decodedAfterGap;
     WorldPacing pacing;
     int networkLatency = -1;
     unsigned sinceComparison = 0;
+    RecordPreference preference;
     std::optional<std::uint32_t> transportReceipt;
 
     static constexpr auto receiptSlack = std::chrono::milliseconds(34);
@@ -78,6 +79,7 @@ class WorldTransfer {
     }
     void baselineAdvanced(Clock::time_point now) {
         baselineAt = now;
+        decodedAfterGap.reset();
         if (!transportReceipt)
             pacing.acknowledge(
                 baseline->wireBytes,
@@ -113,6 +115,12 @@ class WorldTransfer {
         return now - anchor < congestedInterval && now - last.transmitted >= receiptSlack;
     }
     bool throttled(int latency, Clock::time_point now) const {
+        // After a blackout the decode receipt can beat the application ACK
+        // by a single frame. Avoid starting a large reliable recovery in that
+        // gap. Only the first such receipt buys time for this baseline.
+        if (decodedAfterGap && now - *decodedAfterGap < receiptSlack &&
+            now - baselineAt >= lostStateAge && now - fullAt >= lostStateAge)
+            return true;
         if (flight.empty())
             return false;
         constexpr auto receiptFloor = std::chrono::milliseconds(200);
@@ -149,8 +157,10 @@ class WorldTransfer {
         sentAt = {};
         lastInput.reset();
         resumed.reset();
+        decodedAfterGap.reset();
         pacing = {};
         sinceComparison = 0;
+        preference = {};
         transportReceipt.reset();
     }
     void resetReceiver() {
@@ -356,6 +366,9 @@ class WorldTransfer {
         if (!transportReceipt)
             pacing.acknowledge(view->wireBytes, ms, networkLatency, now);
         pacing.delivery(bytes, milliseconds, static_cast<int>(ms), now);
+        if (baseline && tick > baseline->tick && !decodedAfterGap &&
+            now - baselineAt >= lostStateAge - receiptSlack)
+            decodedAfterGap = now;
         transportReceipt = tick;
         resumed.reset();
         return ms;
@@ -396,7 +409,8 @@ class WorldTransfer {
             recovery = flight.back();
     }
     std::optional<Writer> next(StateCompression& codec, int minimumLatency,
-                               Clock::time_point now = Clock::now()) {
+                               Clock::time_point now = Clock::now(),
+                               core::record_delta::RowCache* cache = nullptr) {
         if (!sending && pending) {
             // Reduce publication frequency when receipts fall behind. Keep
             // parity groups intact instead of throttling individual datagrams.
@@ -440,10 +454,10 @@ class WorldTransfer {
             sendingBase = 0;
             prefixMs = 0;
             const bool keyframe =
-                began - fullAt >= lostStateAge && (!baseline || began - baselineAt >= lostStateAge);
+                now - fullAt >= lostStateAge && (!baseline || now - baselineAt >= lostStateAge);
             if (baseline && !keyframe) {
                 const auto prefixBegan = Clock::now();
-                auto delta = codec.compressWorld(*raw, *baseline->bytes);
+                auto delta = codec.compressWorld(*raw, *baseline->bytes, &preference, cache);
                 prefixMs =
                     std::chrono::duration<double, std::milli>(Clock::now() - prefixBegan).count();
                 full = std::move(delta);
@@ -469,8 +483,10 @@ class WorldTransfer {
             } else {
                 ++sinceComparison;
             }
-            if (!sendingDelta)
-                fullAt = began;
+            if (!sendingDelta) {
+                preference = {};
+                fullAt = now;
+            }
             totals.raw += raw->size();
             trace = {sending->tick, sendingBase, raw->size(), full.size(), fullSize, sendingDelta};
             totals.full += fullSize;

@@ -11,6 +11,20 @@ using Bytes = std::span<const std::uint8_t>;
 // header. IRF2 also provides the tick and an optional fixed-point motion
 // prefix. The remaining tuple fields are opaque to the compressor.
 bool framed(Bytes value);
-std::vector<std::uint8_t> encode(Bytes value, Bytes baseline);
+// One endpoint's last entity delta. Keep only the two entity arrays and their
+// patch. The per-recipient prefix, checksum and delivery history stay separate.
+class RowCache {
+    friend std::vector<std::uint8_t> encode(Bytes, Bytes, RowCache*);
+    static constexpr std::size_t limit = 256 * 1024;
+    std::uint32_t tick = 0, baseTick = 0;
+    std::vector<std::uint8_t> current, prior, patch;
+    std::size_t hits = 0;
+
+  public:
+    std::size_t reused() const {
+        return hits;
+    }
+};
+std::vector<std::uint8_t> encode(Bytes value, Bytes baseline, RowCache* cache = nullptr);
 std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expectedSize);
 } // namespace isaac::core::record_delta

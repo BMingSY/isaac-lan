@@ -71,10 +71,14 @@ class WorldShards {
 
   public:
     static bool canSplit(std::size_t bytes) {
-        // ENet packs adjacent commands into one datagram when they fit. Even
-        // the shortest pair must exceed the MTU with their headers, otherwise
-        // a single datagram loss could erase two pieces of this group.
-        return bytes >= smallViewShards * ((datagram::mtu + 1) / 2) && bytes <= 2 * shardSize;
+        // Leave enough savings on the repair to pay for an extra datagram.
+        constexpr auto minimumSize = datagram::mtu;
+        return bytes >= minimumSize && bytes <= 2 * shardSize;
+    }
+    static bool needsBoundary(std::size_t bytes) {
+        // Smaller pieces may be combined by ENet. Flush between adjacent
+        // commands so one datagram loss never erases two pieces of a group.
+        return bytes <= datagram::mtu / 2 + 1;
     }
     static bool smallView(std::size_t bytes) {
         return bytes <= smallViewShards * shardSize;
