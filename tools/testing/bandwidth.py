@@ -48,6 +48,13 @@ def verify_limits(samples, stages):
             raise ValueError(f"Unconfirmed relay limits: {expected}")
 
 
+def verify_link(profile, samples):
+    if max((s["connections"] for s in samples), default=0) != 1 or not any(
+        s["connections"] == 1 and profile.items() <= s.items() for s in samples
+    ):
+        raise ValueError("Missing evidence of a single impaired guest per link")
+
+
 def traffic(path, boundaries):
     """Read the recording once. Its timestamps share the monitor's monotonic clock."""
     windows = []

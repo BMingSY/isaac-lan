@@ -270,6 +270,33 @@ poll()
 replay.view.kind = kinds.personal
 poll()
 assert(#replay.skips == 2, "Replay confirmation escaped its historical floor event")
+-- A loading guest can receive a destination view after a missed floor
+-- change. Confirm only that guest's old dream without emitting a vote.
+setup(2)
+local returning = nodes[1]
+returning.view.kind, returning.view.id = kinds.floor, 1
+returning.view.floorReady, returning.holdScene = false, true
+poll()
+returning.status.rejoinReadyEpoch = 2
+poll()
+assert(#returning.skips == 0)
+returning.status.rejoinReadyEpoch, returning.blockSkip = 1, true
+poll()
+assert(#returning.skips == 0)
+returning.blockSkip = false
+poll()
+assert(#returning.skips == 1 and #sent == 0 and #nodes[0].skips == 0)
+returning.view.kind = kinds.boss
+poll()
+returning.view.kind = kinds.personal
+poll()
+assert(#returning.skips == 1)
+setup(2)
+watch(kinds.floor, 1, 3)
+poll()
+nodes[1].status.rejoinReadyEpoch = 1
+poll()
+assert(#nodes[1].skips == 0, "Live floor audience bypassed consent")
 -- Native personal scenes use the same button without sending a team vote.
 setup(2)
 nodes[1].view.kind, nodes[1].view.id = kinds.personal, 1

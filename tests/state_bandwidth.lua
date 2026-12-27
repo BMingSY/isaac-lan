@@ -38,6 +38,37 @@ local function phase(t)
     end
     return #stages + 1, "end"
 end
+local followers = {
+    CollectibleType.COLLECTIBLE_BROTHER_BOBBY,
+    CollectibleType.COLLECTIBLE_SISTER_MAGGY,
+    CollectibleType.COLLECTIBLE_LITTLE_STEVEN,
+}
+local function addFollowers(player)
+    for _, item in ipairs(followers) do
+        player:AddCollectible(item, 0, false)
+    end
+end
+-- Keep the normal pressure run unchanged. The loaded run exercises larger
+-- inventories and native shooting familiars in the same room as the party.
+local passives = {
+    CollectibleType.COLLECTIBLE_SAD_ONION,
+    CollectibleType.COLLECTIBLE_PENTAGRAM,
+    CollectibleType.COLLECTIBLE_STEVEN,
+    CollectibleType.COLLECTIBLE_WIRE_COAT_HANGER,
+}
+local copies, loadTick, verifiedLoad = 8, 30, false
+local function verifyLoad()
+    local heads = native.rooms_heads()
+    for slot = 0, count - 1 do
+        local player = Isaac.GetPlayer(heads[tostring(slot)])
+        for _, item in ipairs(passives) do
+            assert(player:GetCollectibleNum(item) == copies, "Benchmark inventory differs")
+        end
+    end
+    assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR) >= count * #followers)
+    verifiedLoad = true
+    report("BW_LOAD verified")
+end
 local initialRoom
 local function sample(s)
     local t = s.verified
@@ -45,6 +76,9 @@ local function sample(s)
         return
     end
     tick = t
+    if scenario.loaded and not verifiedLoad and t >= loadTick + settleTicks then
+        verifyLoad()
+    end
     local room = Game():GetLevel():GetCurrentRoomIndex()
     initialRoom = initialRoom or room
     assert(scenario.split or t >= ending or room == initialRoom, "Player left the benchmark room")
@@ -244,13 +278,7 @@ local function splitParty(t)
                 assert(not player:IsDead() and not player:IsCoopGhost())
                 player:SetMinDamageCooldown(cooldown)
                 if not populated then
-                    for _, item in ipairs({
-                        CollectibleType.COLLECTIBLE_BROTHER_BOBBY,
-                        CollectibleType.COLLECTIBLE_SISTER_MAGGY,
-                        CollectibleType.COLLECTIBLE_LITTLE_STEVEN,
-                    }) do
-                        player:AddCollectible(item, 0, false)
-                    end
+                    addFollowers(player)
                 end
             end
             if t < ending then
@@ -297,6 +325,14 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             local player = Isaac.GetPlayer(heads[tostring(slot)])
             assert(not player:IsDead() and not player:IsCoopGhost())
             player:SetMinDamageCooldown(cooldown)
+            if scenario.loaded and t == loadTick then
+                for _, item in ipairs(passives) do
+                    for _ = 1, copies do
+                        player:AddCollectible(item, 0, false)
+                    end
+                end
+                addFollowers(player)
+            end
         end
         local _, kind = phase(t)
         if kind == "stress" then

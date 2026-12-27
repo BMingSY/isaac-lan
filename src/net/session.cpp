@@ -2698,6 +2698,10 @@ std::size_t Session::detailBudget(unsigned slot) const {
     return std::min(maxWorldDetail,
                     impl->peers[slot]->pipe->detailBudget.load(std::memory_order_relaxed));
 }
+bool Session::hasPendingState(std::uint32_t epoch) const {
+    return impl->state == Phase::running && impl->localReady && impl->receivedState &&
+           impl->receivedState->epoch == epoch;
+}
 std::optional<WorldState> Session::takeState() {
     if (impl->hosting || !impl->localReady || !impl->receivedState)
         return {};

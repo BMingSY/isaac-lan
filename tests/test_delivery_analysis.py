@@ -66,6 +66,12 @@ def test_mixed_recovery_ignores_backlog_and_uses_windows_clock_wrap():
     guest = trace([(60, 1050), (61, 1120), (63, 1290), (80, 2070)])
     result = mixed_delivery(host, guest, [7.1], (0, 7, 1000))
     assert result["first_fresh_view_ms"]["mean"] == 190
+    assert result["second_fresh_view_ms"]["mean"] == 970
+    assert result["follow_up_gap_ms"]["mean"] == 780
+    late = mixed_delivery(host, guest, [7.4], (0, 7, 1000))
+    assert late["first_fresh_view_ms"]["samples"] == 1
+    assert late["second_fresh_view_ms"] is None
+    assert late["follow_up_gap_ms"] is None and late["follow_up_over_100ms"] == 0
     assert "outside_stall_gap_ms" not in result
     with pytest.raises(ValueError):
         mixed_delivery(host, guest, [], (0, 7, 1000))
@@ -123,6 +129,9 @@ def test_weak_network_recovery_excludes_pre_stall_and_uncertain_ticks():
     result = analyze_delivery(host, client, minimum_samples=5, relay=relay, anchor=(0.001, 7, 1000))
     assert result["first_fresh_view_ms"]["mean"] == 210
     assert result["first_fresh_view_ms"]["samples"] == 1
+    assert result["second_fresh_view_ms"]["mean"] == 650
+    assert result["follow_up_gap_ms"]["mean"] == 440
+    assert result["follow_up_over_100ms"] == 1
 
 
 def test_delivery_phase_costs_use_sample_weights(tmp_path):

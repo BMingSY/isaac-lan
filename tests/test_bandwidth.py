@@ -11,9 +11,22 @@ from testing.bandwidth import (
     profile,
     traffic,
     verify_limits,
+    verify_link,
     verify_split,
 )
 from testing.lockstep import check_lockstep
+
+
+def test_impaired_link_needs_a_connected_sample_under_the_requested_profile():
+    weak = {"loss_percent": 5, "stall_ms": 250}
+    verify_link(weak, [{"connections": 1, **weak}])
+    for samples in (
+        [],
+        [{"connections": 0, **weak}, {"connections": 1}],
+        [{"connections": 1, **weak}, {"connections": 2, **weak}],
+    ):
+        with pytest.raises(ValueError):
+            verify_link(weak, samples)
 
 
 def test_direction_and_rate_units():

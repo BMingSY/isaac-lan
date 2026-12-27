@@ -2,7 +2,9 @@ local testInput = assert(_IsaacLanTestInput)
 -- One pair covers fresh ownership, manual reconnect, failed restore, retry,
 -- automatic recovery, restart, ending and leaving. Processes stay throughout.
 local native, config = assert(_IsaacLan), assert(_IsaacLanTest)
-local inventoryCopies = (_IsaacLanRecoveryFixture or {}).copies or 0
+local fixture = _IsaacLanRecoveryFixture or {}
+local inventoryCopies = fixture.copies or 0
+local rejectLaunch = not fixture.roomFailure or fixture.rejectLaunch
 local inventoryItems = {
     CollectibleType.COLLECTIBLE_SAD_ONION,
     CollectibleType.COLLECTIBLE_PENTAGRAM,
@@ -24,7 +26,7 @@ local RESTART_BUTTONS, CONFIRM_BUTTON, FIRST_CINEMATIC = 0x3c0, 0x1000, 2
 local inputReady, deviceWait = native.input_ready, host and 0 or 45
 local engineStart = native.net_engine_start
 native.net_engine_start = function(...)
-    if not host and manual and starts == 1 and not prelaunchFailed then
+    if rejectLaunch and not host and manual and starts == 1 and not prelaunchFailed then
         prelaunchFailed = true
         error("isolated disconnect fixture: prelaunch rejection")
     end
@@ -40,6 +42,27 @@ native.input_ready = function()
 end
 local function report(text)
     Isaac.DebugString("LAN_NETWORK " .. text)
+end
+-- Exercise the real bounded repair path. Reject only a familiar write in
+-- three consecutive views and let every subsequent restore run normally.
+local failedViews, roomFailedAt, retriedRoom = 0, nil, false
+if not host and fixture.roomFailure then
+    local write = native.entity_fields_apply
+    local entity = _IsaacLanModules["sync/fields"].entity
+    native.entity_fields_apply = function(sprite, plan, value)
+        if
+            manual
+            and starts == 1
+            and failedViews < 3
+            and type(value) == "table"
+            and value[entity.type] == EntityType.ENTITY_FAMILIAR
+        then
+            failedViews = failedViews + 1
+            report("RECOVERY_ROOM_FAILURE " .. failedViews)
+            error("Entity is no longer active", 0)
+        end
+        return write(sprite, plan, value)
+    end
 end
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_GAME_STARTED, function()
     starts = starts + 1
@@ -70,6 +93,7 @@ function _IsaacLanFrame()
         report("MENU_READY")
     end
     local status = frame()
+    assert(starts == 0 or status.phase ~= Phase.idle or left, "Unexpected early leave")
     local now = native.api_info().nowMs
     if not host then
         if status.phase ~= lastPhase then
@@ -139,7 +163,17 @@ function _IsaacLanFrame()
             report("PASS client recovery lifecycle")
         end
     elseif status.phase == Phase.failed then
-        if starts == 1 then
+        if starts == 1 and fixture.roomFailure and not prelaunchFailed then
+            assert(failedViews == 3 and status.error == "Room synchronization failed", status.error)
+            if not status.prepared and status.recovering then
+                roomFailedAt = roomFailedAt or renders
+                if renders - roomFailedAt >= 180 and not retriedRoom then
+                    retriedRoom = true
+                    report("RECOVERY_ROOM_RETRY")
+                    menu(13)
+                end
+            end
+        elseif starts == 1 then
             assert(prelaunchFailed and status.recovering, status.error)
             prelaunchAt = prelaunchAt or renders
             if renders - prelaunchAt > 45 and not prelaunchRetried then
@@ -167,14 +201,18 @@ function _IsaacLanFrame()
         liveAt = liveAt or status.verified
         if starts == 1 and status.verified - liveAt > 100 and not manual then
             manual = true
-            _IsaacLanCommand("reconnect")
+            if not fixture.roomFailure then
+                _IsaacLanCommand("reconnect")
+            end
         end
     elseif starts == 5 and status.phase == Phase.lobby then
         assert(not status.prepared and not status.recovering)
         sawLobby = true
         lobbyAt = lobbyAt or renders
         if renders - lobbyAt > 30 and not left then
-            assert(sawRecovery and sawFailure and prelaunchRetried and retried and dropped)
+            assert(sawRecovery and sawFailure and retried and dropped)
+            assert(not fixture.roomFailure or retriedRoom)
+            assert(not rejectLaunch or prelaunchRetried)
             left = true
             _IsaacLanCommand("leave")
         end
@@ -261,7 +299,7 @@ native.net_gate = function(capture, apply, collect, restore, present, stage)
                 dropped = true
                 error("isolated disconnect fixture: connection loss")
             end
-            local applied = restore(bytes, t, ...)
+            local applied, invalidated = restore(bytes, t, ...)
             if applied ~= false then
                 -- Loading can render recursively with only the room's actors
                 -- exposed. Check the complete roster after restoration returns.
@@ -292,7 +330,7 @@ native.net_gate = function(capture, apply, collect, restore, present, stage)
                     )
                 end
             end
-            return applied
+            return applied, invalidated
         end,
         present,
         stage

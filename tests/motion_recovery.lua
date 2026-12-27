@@ -94,3 +94,66 @@ for step = 0, 3 do
 end
 close(motion.sample(track, 21).X, 180 + 60 + 12)
 print(string.format("PASS bounded gap recovery: maximum step %.3f; normal step 2", maximum))
+
+-- At 150 ms one-way latency a constant projectile used to stop before
+-- reaching the player on screen, even after repeated matching samples.
+do
+    local ping = 300
+    local delayed = dofile(root .. "/src/bridge/presentation/motion.lua")(
+        dofile(root .. "/src/bridge/sync/fields.lua")
+    )({}, {}, {
+        vector = Vector,
+        timeline = dofile(root .. "/src/bridge/presentation/timeline.lua")(),
+        status = function()
+            return { slot = 1, ping1 = ping }
+        end,
+    })
+    local function projectile(old, tick, x, speed)
+        local at = tick / 30
+        delayed.observe(at * 1000, at + ping / 2000)
+        return delayed.track(
+            old,
+            Vector(x, 0),
+            Vector(speed / 30, 0),
+            at + ping / 2000,
+            tick,
+            30,
+            false,
+            true
+        )
+    end
+    local function whenStalled(track)
+        local isolated = {}
+        for key, value in pairs(track) do
+            isolated[key] = value
+        end
+        return delayed.sample(isolated, 4).X
+    end
+    local shot
+    for tick = 30, 60, 2 do
+        shot = projectile(shot, tick, (tick - 30) * 8, 240)
+        if tick < 34 then
+            close(shot.horizon, 0.1)
+        end
+    end
+    local before = delayed.sample(shot, 2.18).X
+    assert(math.abs(before - 283.2) < 0.25, "Verified projectile lagged behind contact")
+    close(delayed.sample(shot, 2.19).X - before, 2.4)
+    assert(projectile(shot, 60, 0, 0) == shot)
+    close(whenStalled(shot), 292)
+    shot = projectile(shot, 62, 256, -240)
+    close(shot.horizon, 0.1)
+    close(delayed.sample(shot, 62 / 30 + ping / 2000).X, before + 2.4)
+    close(whenStalled(shot), 232)
+    delayed.reset()
+    local fast
+    for tick = 30, 60, 2 do
+        fast = projectile(fast, tick, (tick - 30) * 20, 600)
+    end
+    close(whenStalled(fast), 688)
+    local lastShown = delayed.sample(fast, 2.19).X
+    local turned = projectile(fast, 62, 640, 0)
+    close(turned.horizon, 0.1)
+    close(delayed.sample(turned, 62 / 30 + ping / 2000).X, lastShown)
+    close(delayed.sample(turned, 4).X, 640)
+end

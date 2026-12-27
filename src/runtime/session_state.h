@@ -16,7 +16,8 @@ struct RestartState {
             *this = {};
     }
 };
-// Only a failed transport handshake can extend an automatic LAN return.
+// Only a transport loss can extend an automatic LAN return, including
+// during the load before the replica commits its first view.
 // Never spend this budget on an incompatible lobby or a failed game restore.
 struct LanRejoin {
     using Clock = std::chrono::steady_clock;
@@ -33,6 +34,14 @@ struct LanRejoin {
         if (lost && !due && retries < std::size(backoff))
             due = now + backoff[retries++];
     }
+    void onExit(Clock::time_point now, bool start, bool interrupted) {
+        if (start)
+            begin(now, true);
+        else if (interrupted)
+            retry(now, true);
+        else
+            *this = {};
+    }
 };
 struct LaunchState {
     bool requested = false, resume = false, promptsPending = false;
@@ -40,6 +49,7 @@ struct LaunchState {
 // View caches end at close; personal-save protection outlives MC_PRE_GAME_EXIT.
 struct SessionView {
     bool gated = false, pendingHalf = false, repairing = false;
+    bool committedSinceRender = false;
     bool playingEnding = false, playingCinematic = false, cinematicReady = false;
     unsigned simulatedPeers = 0;
     unsigned recipients(unsigned actors, unsigned ready) const {
@@ -60,6 +70,7 @@ struct SessionView {
     std::string lockstepInventory;
     void stop() {
         gated = pendingHalf = repairing = playingEnding = playingCinematic = cinematicReady = false;
+        committedSinceRender = false;
         simulatedPeers = 0;
         pendingChallengeFinish.reset();
         lockstepInventory.clear();
@@ -69,6 +80,7 @@ struct SessionView {
     void clearSnapshots() {
         simulatedPeers = 0;
         repairing = false;
+        committedSinceRender = false;
         timing.reset();
         authoritative.reset();
         replicaPending.reset();

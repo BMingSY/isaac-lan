@@ -25,7 +25,7 @@ class WorldTransfer {
         Clock::time_point started = Clock::now();
         std::uint32_t revision = 0;
         Clock::time_point transmitted = started, dataSent = started;
-        bool probe = false;
+        bool probe = false, afterInterruption = false;
     };
     struct Totals {
         std::uint64_t snapshots = 0, deltas = 0, raw = 0, wire = 0, full = 0, compared = 0;
@@ -114,6 +114,23 @@ class WorldTransfer {
                                 : *resumed;
         return now - anchor < congestedInterval && now - last.transmitted >= receiptSlack;
     }
+    // The first view after a bidirectional gap can sit behind pre-gap
+    // receipts for a whole RTT. Allow one more regular-sized publication
+    // while input is still flowing. Both consume pacing credit and stay
+    // in the cache until actually acknowledged or expired.
+    bool followUpDue(Clock::time_point now) const {
+        if (flight.empty())
+            return false;
+        const auto& first = flight.back();
+        constexpr auto interval = std::chrono::milliseconds(30);
+        // Count the same single trailing repair as in roomForWorldBytes.
+        // Its bytes were already charged by permitDatagram.
+        constexpr auto smallViewBytes = 2 * datagram::mtu;
+        return first.afterInterruption && awaitingDelivery(first) && lastInput &&
+               *lastInput > first.transmitted && now - first.transmitted >= interval &&
+               now - first.transmitted < congestedInterval &&
+               first.wireBytes <= smallViewBytes + first.tailRepairBytes;
+    }
     bool throttled(int latency, Clock::time_point now) const {
         // After a blackout the decode receipt can beat the application ACK
         // by a single frame. Avoid starting a large reliable recovery in that
@@ -126,7 +143,7 @@ class WorldTransfer {
         constexpr auto receiptFloor = std::chrono::milliseconds(200);
         const auto wait = std::max(receiptFloor, 2 * std::chrono::milliseconds(latency));
         return now - flight.front().started > wait && now - sentAt < congestedInterval &&
-               !resumeDue(now);
+               !resumeDue(now) && !followUpDue(now);
     }
 
   public:
@@ -255,7 +272,7 @@ class WorldTransfer {
         if (lastInput && *lastInput > last && now - *lastInput < congestedInterval)
             rtt = pacing.probeRtt(rtt, latency, now);
         const auto delay = std::max(congestedInterval, rtt + receiptSlack);
-        if ((hasProbe || now - last < delay) && !resumeDue(now))
+        if ((hasProbe || now - last < delay) && !resumeDue(now) && !followUpDue(now))
             return false;
         if (probe)
             *probe = true;
@@ -427,6 +444,7 @@ class WorldTransfer {
                 !roomForWorldBytes(minimumLatency, now, &probing) ||
                 cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
                 return {};
+            const bool afterInterruption = resumed && now - *resumed < congestedInterval;
             resumed.reset();
             sending = std::move(pending);
             queueMs =
@@ -511,6 +529,7 @@ class WorldTransfer {
             flight.back().started = flight.back().transmitted = flight.back().dataSent = now;
             flight.back().revision = sending->revision;
             flight.back().probe = probing;
+            flight.back().afterInterruption = afterInterruption;
             compressMs = std::chrono::duration<double, std::milli>(Clock::now() - began).count();
         }
         if (!sending)

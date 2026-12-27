@@ -416,6 +416,7 @@ local replica = component("sync/replica")({
         return GetPtrHash(entity)
     end,
     playerType = EntityType.ENTITY_PLAYER,
+    projectileType = EntityType.ENTITY_PROJECTILE,
     game = function()
         return Game()
     end,

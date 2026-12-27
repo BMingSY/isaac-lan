@@ -128,15 +128,19 @@ return function(deps)
                     end
                 end
             end
-            -- A historical floor dream belongs to this replay only. Use the
-            -- native confirmation path and let the scene finish its own load.
-            -- Boss intros affect the recorded simulation and keep their timing.
-            if
-                not host
-                and status.lockstep
+            -- Only catch up historical dreams locally. A reconnecting
+            -- replica must have received a live view from this floor and
+            -- must not be a member of the current vote.
+            local replay = status.lockstep
                 and status.replaying
                 and status.replayChangingFloor
                 and status.replayTick < status.replayTarget
+            local rejoining = not status.lockstep
+                and status.rejoinReadyEpoch == view.epoch
+                and (not events[localKey] or (events[localKey].members & bit) == 0)
+            if
+                not host
+                and (replay or rejoining)
                 and view.kind == Kind.floor
                 and view.id == view.epoch
             then
@@ -144,7 +148,8 @@ return function(deps)
                 if replayDream ~= localKey and deps.skip(view.kind, view.id, view.epoch) then
                     replayDream = localKey
                     if deps.log then
-                        deps.log("animation_skip=REPLAY_FLOOR epoch=" .. view.epoch)
+                        local reason = replay and "REPLAY_FLOOR" or "REJOIN_FLOOR"
+                        deps.log("animation_skip=" .. reason .. " epoch=" .. view.epoch)
                     end
                 end
                 return

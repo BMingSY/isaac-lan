@@ -681,6 +681,7 @@ bool applyReplicaView(bool betweenUpdates) {
         view.authoritative = std::move(packet);
         view.replicaPending.reset();
         session->applied(currentTick);
+        view.committedSinceRender = true;
         guestRecovery = false;
         return true;
     }
@@ -1379,6 +1380,14 @@ int poll(lua_State* L) {
         lua.pushBoolean(L, rooms::changingFloor());
         lua.setField(L, -2, "replayChangingFloor");
     }
+    // A Stage event alone does not mean that the other players have
+    // finished watching. A live view from the destination proves that the
+    // host has resumed simulation. Leave it queued for normal restoration.
+    if (session && session->settings().firstTick && replica() && !session->verifiedTick() &&
+        rooms::changingFloor() &&
+        (session->hasPendingState(view.floorEpoch) ||
+         (view.replicaPending && view.replicaPending->epoch == view.floorEpoch)))
+        integer("rejoinReadyEpoch", view.floorEpoch);
     const auto mods = session ? session->modStatus() : lan::ModStatus{};
     integer("modDifferentSlots", mods.different);
     integer("modUncheckedSlots", mods.unchecked);
@@ -2125,9 +2134,11 @@ int close(lua_State* L) {
                       (guestExit || (waiting && session->lockstep()) ||
                        (session && menu == frontend::LobbyMenu::steam))))
         frontend::returnToLobby(menu);
-    lanRejoin = {};
-    if (retry && !steamRetry)
-        lanRejoin.begin(InputClock::now(), true);
+    // A reconnect can lose the link after the handshake but before the
+    // first committed view. Keep the remaining backoff, never start over.
+    const bool interrupted = keep && guestExit && guestRecovery && !session->route() &&
+                             !session->lockstep() && session->transportLost();
+    lanRejoin.onExit(InputClock::now(), retry && !steamRetry, interrupted);
     // MC_PRE_GAME_EXIT runs before native Exit finishes saving/restoring its
     // co-op state. Keep the local baseline and serializer guard alive through
     // that tail; clearing them here lets shared progress be written afterward.
@@ -2629,6 +2640,7 @@ std::uint32_t worldEpoch() {
     return view.floorEpoch;
 }
 void present() {
+    const bool committed = std::exchange(view.committedSinceRender, false);
     if (!replica() || view.repairing || !state || presentRef < 0 ||
         session->phase() != lan::Phase::running || !rooms::stateReady())
         return;
@@ -2640,7 +2652,16 @@ void present() {
         return;
     session->poll();
     pollRestart();
-    if (restartState.exiting)
+    if (restartState.exiting || session->phase() != lan::Phase::running)
+        return;
+    // A packet may have arrived during the native update. Use the existing
+    // half-step preflight before drawing, only if the update had no view.
+    // A deferred transfer must still wait for a full update.
+    if (!committed && !view.replicaPending && applyReplicaView(true)) {
+        view.committedSinceRender = false;
+        integrationCallback("_IsaacLanViewCommitted");
+    }
+    if (view.repairing || restartState.exiting || session->phase() != lan::Phase::running)
         return;
     const int top = lua.getTop(state);
     lua.rawGetI(state, registry, presentRef);
