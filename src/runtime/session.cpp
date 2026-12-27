@@ -511,6 +511,8 @@ void publishState() {
     // first view after setConnected has restored the actor and room.
     // A stand-in keeps its actor connected. A newly ready peer may only
     // inherit a view after a frame from its own input stream has run.
+    if (diagnostics::enabled())
+        view.timing = SessionView::ViewTiming{currentTick, InputClock::now(), {}};
     const auto recipients = view.recipients(rooms::connected(), session->connectedMask());
     for (unsigned slot = 1; slot < session->players(); ++slot) {
         if (!(recipients & (1u << slot)) || !session->captureRequested(slot))
@@ -547,6 +549,8 @@ void publishState() {
         if (detail && detailSize <= lan::maxWorldDetail)
             packet.detail.assign(detail, detail + detailSize);
         session->publish(slot, std::move(packet));
+        if (view.timing)
+            view.timing->end = InputClock::now();
         lua.setTop(state, top);
     }
     session->poll();
@@ -672,6 +676,8 @@ bool applyReplicaView(bool betweenUpdates) {
         if (packet->paused != (pause_menu::state(executableImage).page != 0))
             rooms::withView([&] { pause_menu::synchronize(executableImage, packet->paused); },
                             true);
+        if (diagnostics::enabled())
+            view.timing = SessionView::ViewTiming{currentTick, began, InputClock::now()};
         view.authoritative = std::move(packet);
         view.replicaPending.reset();
         session->applied(currentTick);
@@ -1416,6 +1422,18 @@ int poll(lua_State* L) {
     lua.setField(L, -2, "transport");
     integer("tick", nextTick);
     integer("verified", session && session->verifiedTick() ? *session->verifiedTick() : -1ll);
+    if (diagnostics::enabled() && view.timing && session &&
+        session->verifiedTick() == view.timing->tick) {
+        auto micros = [](InputClock::time_point mark) {
+            return std::chrono::duration_cast<std::chrono::microseconds>(mark.time_since_epoch())
+                .count();
+        };
+        integer("viewBeginUs", micros(view.timing->begin));
+        integer("viewEndUs", micros(view.timing->end));
+        if (!session->isHost() && view.authoritative &&
+            view.authoritative->tick == view.timing->tick)
+            integer("viewDecodedUs", micros(view.authoritative->queuedAt));
+    }
     integer("scene", backend::scene());
     lua.pushString(L, session && !reconnecting ? session->error().c_str() : "");
     lua.setField(L, -2, "error");

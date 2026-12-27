@@ -76,6 +76,22 @@ def test_stage_arrival_ages_match_ticks_including_first_busy_view():
     assert busy["arrival_age_ms"]["max"] == 400
 
 
+def test_same_machine_pipeline_joins_applied_ticks_without_counting_missing_marks():
+    def point(tick, at, begin, end, decoded=0):
+        return f"BW_STATE tick={tick} ms={at} begin_us={begin} end_us={end} decoded_us={decoded}"
+
+    host = "\n".join((point(60, 80, 80001, 81111), point(61, 111, 111001, 113000)))
+    guest = "\n".join((point(60, 96, 90001, 92004, 85002), point(61, 127, 117000, 120000)))
+    [result] = arrival_ages(host, guest, [{"finish": 62}])
+    assert result["arrival_age_ms"]["mean"] == 16
+    chain = result["pipeline"]
+    assert chain["unmatched_ticks"] == 1
+    assert chain["capture_to_decode_ms"]["mean"] == 5.001
+    assert chain["apply_wait_ms"]["mean"] == 4.999
+    assert chain["apply_ms"]["mean"] == 2.003
+    assert chain["capture_to_apply_ms"]["mean"] == 12.003
+
+
 def test_client_update_count_is_distinct_from_simulation_progress():
     def sample(ms, tick, updates, shots):
         return (

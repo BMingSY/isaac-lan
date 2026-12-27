@@ -85,10 +85,48 @@ def traffic(path, boundaries):
     return result
 
 
+def _marks(text):
+    # Same-machine monotonic timestamps only. Existing millisecond readings
+    # continue to drive the relay blackout and update-gap measurements.
+    return {
+        int(tick): (int(begin), int(end), int(decoded))
+        for tick, begin, end, decoded in re.findall(
+            r"BW_STATE tick=(\d+) ms=\d+ begin_us=(\d+) end_us=(\d+) decoded_us=(\d+)", text
+        )
+    }
+
+
+def _pipeline(host, guest, start, end):
+    samples = []
+    missing = 0
+    for tick, (apply, applied, decoded) in guest.items():
+        if not start <= tick < end:
+            continue
+        capture, _, _ = host.get(tick, (0, 0, 0))
+        if not 0 < capture <= decoded <= apply <= applied:
+            missing += 1
+            continue
+        samples.append((decoded - capture, apply - decoded, applied - apply, applied - capture))
+    if not guest:
+        return {}
+    names = ("capture_to_decode_ms", "apply_wait_ms", "apply_ms", "capture_to_apply_ms")
+    return {
+        "pipeline": {
+            "unmatched_ticks": missing,
+            **{
+                name: distribution(row[i] / 1000 for row in samples)
+                for i, name in enumerate(names)
+                if samples
+            },
+        }
+    }
+
+
 def arrival_ages(host_log, guest_log, stages):
     """Measure the age of each verified tick, including the start of a load spike."""
     host = dict(bandwidth_readings(host_log))
     guest = bandwidth_readings(guest_log)
+    capture, applied = _marks(host_log), _marks(guest_log)
     start = 0
     for stage in stages:
         end = stage["finish"]
@@ -100,7 +138,11 @@ def arrival_ages(host_log, guest_log, stages):
                     unmatched += 1
                 else:
                     ages.append(at - host[tick])
-        yield {"arrival_age_ms": distribution(ages), "unmatched_ticks": unmatched}
+        yield {
+            "arrival_age_ms": distribution(ages),
+            "unmatched_ticks": unmatched,
+            **_pipeline(capture, applied, start, end),
+        }
         start = end
 
 
