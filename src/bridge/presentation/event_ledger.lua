@@ -3,7 +3,8 @@
 return function()
     local pending, effects, seen, hidden, history = {}, {}, 0, {}, {}
     local timeout, retention = 0.35, 3
-    local counts = { predicted = 0, confirmed = 0, rejected = 0, expired = 0, played = 0 }
+    local counts =
+        { predicted = 0, confirmed = 0, rejected = 0, missed = 0, expired = 0, played = 0 }
     local function key(source, target)
         return source .. ":" .. target
     end
@@ -90,6 +91,15 @@ return function()
     return {
         predict = predict,
         confirm = confirm,
+        miss = function(source, target)
+            local id = key(source, target)
+            if pending[id] then
+                -- The live tear can still hit something later. A later
+                -- authority event is a new contact with its own clock.
+                pending[id], effects[id], hidden[source], history[id] = nil, nil, nil, nil
+                counts.missed = counts.missed + 1
+            end
+        end,
         sample = sample,
         observe = function(serial)
             seen = math.max(seen, serial)

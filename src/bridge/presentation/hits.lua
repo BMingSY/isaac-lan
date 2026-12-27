@@ -3,6 +3,19 @@
 return function(fields)
     local A, E, R, L = fields.actor, fields.entity, fields.room, fields.location
     local STALE_AFTER = 0.25
+    local function passedContact(contact, position, velocity, target)
+        if not target or not velocity then
+            return false
+        end
+        -- Both positions come from the same authority view. Only retract a
+        -- speculative flash once the tear has flown beyond its contact point
+        -- and the target has moved clear of the tear's line of travel.
+        local vx, vy = velocity[1], velocity[2]
+        local x, y = position[1], position[2]
+        local across = (target[1] - x) * vy - (target[2] - y) * vx
+        return (x - contact.x) * vx + (y - contact.y) * vy > 0
+            and across * across > contact.radius * contact.radius * (vx * vx + vy * vy)
+    end
     return function(deps)
         local ledger = deps.ledger()
         local shots, targets, scope, epoch, received = {}, {}, nil, nil, nil
@@ -57,16 +70,21 @@ return function(fields)
                     owners[actor[A.entity][E.id]] = true
                 end
             end
-            local nextShots, nextTargets = {}, {}
+            local nextShots, nextTargets, checking = {}, {}, false
             for _, v in ipairs(value.room[R.entities]) do
                 local id, e = v[E.id], ref(v[E.id])
                 if e then
                     if v[E.combat] == fields.combat.target then
                         nextTargets[id] = targets[id] or {}
+                        nextTargets[id].position = v[E.position]
                     elseif v[E.combat] == fields.combat.projectile and owners[v[E.spawner]] then
                         local shot = shots[id]
                             or { last = deps.vector(table.unpack(v[E.position])) }
                         shot.visible, shot.hidden = e.Visible, nil
+                        if shot.contact then
+                            shot.position, shot.velocity = v[E.position], v[E.velocity]
+                            checking = true
+                        end
                         nextShots[id] = shot
                     end
                 end
@@ -84,10 +102,32 @@ return function(fields)
                     ledger.confirm(event, now, (tick - event.tick) / 30)
                     local shot = shots[event.source]
                     if shot then
-                        shot.used = true
+                        shot.used, shot.contact = true, nil
                     end
                 else
                     ledger.observe(event.serial)
+                end
+            end
+            if checking then
+                for id, shot in pairs(shots) do
+                    local contact = shot.contact
+                    local target = contact and targets[contact.target]
+                    if
+                        target
+                        and passedContact(contact, shot.position, shot.velocity, target.position)
+                    then
+                        -- Knockback can move the enemy before the damage
+                        -- event is collected. Require the tear to survive
+                        -- another authority view, with no matching event.
+                        if contact.clearAt and tick > contact.clearAt then
+                            ledger.miss(id, contact.target)
+                            shot.contact = nil
+                        else
+                            contact.clearAt = tick
+                        end
+                    elseif contact then
+                        contact.clearAt = nil
+                    end
                 end
             end
             for name, count in pairs(ledger.counts) do
@@ -140,7 +180,7 @@ return function(fields)
                     local position = e.Position
                     local tear = query and e:ToTear()
                     if tear and tear.Height < -5 and e.Visible then
-                        local hit, first, order = nil, math.huge, math.huge
+                        local hit, first, order, reach = nil, math.huge, math.huge, nil
                         local radius = e.Size
                         query(
                             position.X,
@@ -158,6 +198,7 @@ return function(fields)
                                 )
                                 if t and (t < first or (t == first and target.order < order)) then
                                     hit, first, order = target.id, t, target.order
+                                    reach = radius + target.radius
                                 end
                             end
                         )
@@ -169,7 +210,14 @@ return function(fields)
                                     math.floor((math.floor(e.CollisionDamage + 0.5) + 2) / 3)
                                 )
                             )
-                            ledger.predict(id, hit, now, frames / 30)
+                            if ledger.predict(id, hit, now, frames / 30) then
+                                shot.contact = {
+                                    target = hit,
+                                    x = shot.last.X + first * (position.X - shot.last.X),
+                                    y = shot.last.Y + first * (position.Y - shot.last.Y),
+                                    radius = reach,
+                                }
+                            end
                             shot.used = true
                         end
                     end

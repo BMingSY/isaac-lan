@@ -162,6 +162,7 @@ assert(eligibility(near) == C.none, "Friendly flies accepted speculative player 
 near.friendly = false
 assert(eligibility(near) == C.target, "A hostile enemy lost ordinary hit feedback")
 local objects, active, open = { [2] = projectile, [3] = near, [4] = far }, {}, true
+local feedback = {}
 local function ref(id)
     return objects[id]
 end
@@ -181,7 +182,11 @@ local hits = dofile(root .. "/src/bridge/presentation/hits.lua")(fields)({
             return true
         end,
     },
-    metrics = { counter = function() end },
+    metrics = {
+        counter = function(name, count)
+            feedback[name] = count
+        end,
+    },
     room = function()
         return {
             CheckLine = function()
@@ -277,5 +282,51 @@ hits.confirm(value, 36, 36, ref)
 projectile.Position = vector(30, 0)
 hits.present(nil, ref, 36.01, nil, nil, { pause = 0 })
 assert(not active[3] and active[4] and not projectile.Visible, "Friendly fly blocked a hostile hit")
+hits.suspend(ref)
+
+-- A moving target left the tear's path between prediction and authority.
+-- Never infer the miss from an extrapolated position or a target alone.
+near.friendly = false
+local live = value.room[R.entities][1]
+local moved = { [E.id] = 3, [E.combat] = C.target, [E.position] = { 0, 20 } }
+value.room[R.entities] = { live, moved }
+live[E.velocity] = { 10, 0 }
+projectile.Position, projectile.Visible = vector(-30, 0), true
+hits.confirm(value, 40, 40, ref)
+projectile.Position = vector(15, 0)
+hits.present(nil, ref, 40.01, nil, nil, { pause = 0 })
+assert(not projectile.Visible and active[3])
+local function updateShot(tick, x, y)
+    live[E.position], moved[E.position] = { x, 0 }, { 0, y }
+    projectile.Visible = true
+    local now = 40 + (tick - 40) / 30
+    hits.confirm(value, tick, now, ref)
+    hits.present(nil, ref, now, nil, nil, { pause = 0 })
+end
+updateShot(41, -15, 20)
+assert(not projectile.Visible, "Cancelled before passing the predicted contact")
+updateShot(42, 5, 10)
+assert(not projectile.Visible, "Cancelled while still grazing the target")
+updateShot(43, 15, 20)
+updateShot(43, 15, 20)
+assert(not projectile.Visible, "Repeated view was taken as evidence of a miss")
+updateShot(44, 25, 20)
+assert(projectile.Visible and not active[3], "Missed shot remained hidden until timeout")
+updateShot(45, 35, 20)
+assert(feedback["hit.missed"] == 1 and feedback["hit.expired"] == 0)
+hits.suspend(ref)
+
+-- The knockback position can arrive one view ahead of the actual damage.
+local confirmed, played = feedback["hit.confirmed"], feedback["hit.played"]
+live[E.position], projectile.Position = { -30, 0 }, vector(-30, 0)
+hits.confirm(value, 46, 40.2, ref)
+projectile.Position = vector(15, 0)
+hits.present(nil, ref, 40.21, nil, nil, { pause = 0 })
+assert(not projectile.Visible and active[3])
+updateShot(47, 15, 20)
+value.combat = string.pack(">I4I4I4I4i4i4I4I4BB", 1, 2, 47, 1, 0, 85, 2, 3, 1, 3)
+updateShot(48, 25, 20)
+assert(feedback["hit.missed"] == 1 and feedback["hit.confirmed"] == confirmed + 1)
+assert(feedback["hit.played"] == played, "Knockback replayed a confirmed hit")
 hits.suspend(ref)
 print("PASS actual projectile policy, nearest contact, blocked line, pause and room cleanup")

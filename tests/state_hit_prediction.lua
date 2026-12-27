@@ -242,7 +242,10 @@ function _IsaacLanFrame()
                 "Prediction timed out instead of matching a result"
             )
             assert(
-                hitCounts["hit.predicted"] == hitCounts["hit.confirmed"] + hitCounts["hit.rejected"],
+                hitCounts["hit.predicted"]
+                    == hitCounts["hit.confirmed"]
+                        + hitCounts["hit.rejected"]
+                        + hitCounts["hit.missed"],
                 "Unresolved predicted contact"
             )
         end

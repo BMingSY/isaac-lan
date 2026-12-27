@@ -186,11 +186,37 @@ do
     local first = model:step(stop, 1, speed, dt)
     assert(first.X < origin.X - 1.99, "Late walking correction hid a confirmed hit")
     assert(model:step(stop, 2, speed, dt).X < first.X)
-    model:step(stop, 3, speed, dt)
+    local second = model.display
+    assert(model:step(stop, 3, speed, dt).X < second.X, "Correction reversed an active recoil")
     assert(model.correctionStep > 0, "Impact deferred later correction")
     model:reset(origin, 0)
     model:confirm(ahead, 0, Vector(-120, 0), 1, false)
     close(model:step(stop, 1, speed, dt), origin)
+end
+-- A release on a delayed link can preview deceleration, without changing
+-- pending input history or generating a reverse step against a wall.
+for _, hz in ipairs({ 30, 60, 120 }) do
+    local step = 1 / hz
+    local model = prediction.new(origin)
+    for sequence = 1, hz / 5 do
+        model:step(right, sequence, speed, step)
+    end
+    local before = model.display
+    local visible = model:step(stop, hz, speed, step)
+    assert(visible.X >= before.X and visible.X < model.position.X)
+    assert(model.position.X - visible.X <= 2)
+    close(model.pending[#model.pending].position, model.position)
+    model:reset(origin, 0)
+    for sequence = 1, hz / 5 do
+        model:step(right, sequence, speed, step)
+    end
+    before = model.display
+    close(
+        model:step(stop, hz, speed, step, false, function(from)
+            return from, true
+        end),
+        before
+    )
 end
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
