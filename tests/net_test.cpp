@@ -4614,6 +4614,31 @@ void worldLossProbe() {
             "Probe displaced the old receipt or the application baseline");
     sender.transmitted(725, sent + 204ms, 310);
     require(!sender.canCapture(70, false, sent + 267ms), "Another probe bypassed the path budget");
+    // A lost probe can straddle the resumption of client input. An applied
+    // receipt for the older view then leaves only this probe in flight.
+    auto split = sender;
+    split.accountWire(725, 5400);
+    split.observeInput(sent - 30ms);
+    require(split.acknowledge(1, 719), "Late application receipt not accepted");
+    auto quiet = split;
+    split.observeInput(sent + 214ms);
+    for (auto* route : {&split, &quiet})
+        route->transmitted(725, sent + 257ms, 910);
+    require(!split.canCapture(70, false, sent + 285ms),
+            "Input recovery bypassed the last shard's grace period");
+    require(!quiet.canCapture(70, false, sent + 318ms) && split.canCapture(70, false, sent + 318ms),
+            "A probe finishing across an input blackout waited for full expiry");
+    WorldState replacement;
+    replacement.tick = replacement.revision = 733;
+    replacement.epoch = 1;
+    replacement.bytes = {4, 5, 6};
+    split.publish(std::move(replacement));
+    require(split.next(codec, 70, sent + 318ms).has_value(), "Recovered probe could not send");
+    split.accountWire(733, 2500);
+    split.transmitted(733, sent + 318ms);
+    split.observeInput(sent + 360ms);
+    require(!split.canCapture(70, false, sent + 368ms) && split.acknowledgedRevision() == 719,
+            "One input restoration released repeated probes or replaced the baseline");
     require(sender.queueMs == 12 && sender.delivered(725, 33460, 2200, sent + 270ms) == 105 &&
                 !sender.delivered(725, 33460, 2200, sent + 271ms),
             "Bad queue or receipt sample");

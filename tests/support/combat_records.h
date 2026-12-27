@@ -37,7 +37,7 @@ inline Buffer frame(const std::vector<int>& ids, unsigned tick, bool floatSeed =
 }
 // Independent IRF2 producer. The velocities cover all four quadrants and
 // positions advance by Q10 / Q6 = 16 units per tick of the reference gap.
-inline Buffer burst(unsigned tick, bool irregular = false, bool turn = false) {
+inline Buffer burst(unsigned tick, bool irregular = false, bool turn = false, bool rotate = false) {
     constexpr int count = 64;
     isaac::state_codec::Writer rows;
     rows.array(count);
@@ -51,7 +51,7 @@ inline Buffer burst(unsigned tick, bool irregular = false, bool turn = false) {
         std::string pair;
         for (auto value : {320 * 64 + static_cast<int>(tick) * vx / 16,
                            240 * 64 + static_cast<int>(tick) * vy / 16 + (turn && i == 2 ? 251 : 0),
-                           turn && i == 2 ? -vx : vx, vy}) {
+                           turn && i == 2 ? -vx : (rotate ? -vy : vx), rotate ? vx : vy}) {
             for (int shift = 24; shift >= 0; shift -= 8)
                 pair.push_back(static_cast<char>(static_cast<std::uint32_t>(value) >> shift));
         }

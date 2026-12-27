@@ -14,6 +14,7 @@ namespace motion = record_motion;
 constexpr std::array<std::uint8_t, 4> signature{'I', 'R', 'F', 2};
 constexpr unsigned tickBytes = 4;
 constexpr unsigned maxRows = 4096, transposeAt = 8;
+constexpr unsigned turnTemplate = maxRows + 1, minimumTurnRows = 16;
 constexpr std::uint8_t zeroLane = 0, literalLane = 1, sparseLane = 2;
 
 void require(bool valid) {
@@ -205,6 +206,56 @@ void restoreBatches(Input& in, const std::vector<motion::Mutable>& rows,
         }
     }
 }
+std::optional<motion::Turn> sharedTurn(const Frame& value, const Frame& base,
+                                       const std::vector<unsigned>& order) {
+    using motion::Turn;
+    const auto elapsed = value.tick - base.tick;
+    if (order.size() < minimumTurnRows || !elapsed || elapsed > motion::maxTicks ||
+        !motion::packed(value.rows[order.front()].bytes))
+        return {};
+    // A single reverse-moving row can spoil the mean. Start with a median
+    // from a few moving records and refine it on the agreeing majority.
+    constexpr std::size_t samples = 7;
+    constexpr motion::Word tolerance = 2;
+    std::array<motion::Word, samples> cosines, sines;
+    Turn candidate{}, sum{};
+    unsigned moving = 0, accurate = 0;
+    for (unsigned i : order) {
+        const auto& current = value.rows[i];
+        const auto found = base.identities.find(current.id);
+        if (found == base.identities.end())
+            continue;
+        const auto& prior = base.rows[found->second];
+        if (current.family != prior.family || !motion::packed(current.bytes) ||
+            !motion::packed(prior.bytes))
+            continue;
+        const auto a = motion::read(prior.bytes).velocity;
+        const auto b = motion::read(current.bytes).velocity;
+        if (std::max(std::abs(a.x - b.x), std::abs(a.y - b.y)) <= tolerance)
+            continue;
+        const auto turn = Turn::from(a, b);
+        if (!turn)
+            continue;
+        if (moving < samples) {
+            cosines[moving] = turn->cosine;
+            sines[moving] = turn->sine;
+            if (++moving < samples)
+                continue;
+            std::sort(cosines.begin(), cosines.end());
+            std::sort(sines.begin(), sines.end());
+            candidate = {cosines[samples / 2], sines[samples / 2]};
+        }
+        const auto error = candidate.rotate(a) - b;
+        if (std::max(std::abs(error.x), std::abs(error.y)) <= tolerance) {
+            sum.cosine += turn->cosine;
+            sum.sine += turn->sine;
+            ++accurate;
+        }
+    }
+    if (accurate * 4 < (order.size() - samples + 1) * 3)
+        return {};
+    return Turn{motion::rounded(sum.cosine, accurate), motion::rounded(sum.sine, accurate)};
+}
 void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
                  const std::vector<unsigned>& order) {
     const auto& first = value.rows[order.front()];
@@ -213,6 +264,12 @@ void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
     number(out, width);
     auto proto = first.bytes;
     const auto found = base.templates.find(first.family);
+    const auto turn = sharedTurn(value, base, order);
+    if (turn) {
+        number(out, turnTemplate);
+        number(out, turn->cosine + motion::Turn::limit);
+        number(out, turn->sine + motion::Turn::limit);
+    }
     number(out, found == base.templates.end() ? 0 : found->second + 1);
     if (found == base.templates.end())
         append(out, proto);
@@ -250,7 +307,7 @@ void encodeGroup(Buffer& out, const Frame& value, const Frame& base,
             changes[i * width + j] = static_cast<std::uint8_t>(row.bytes[j] - ref[j]);
         if (retained)
             motion::advance<false>(std::span(changes).subspan(i * width, width), ref,
-                                   value.tick - base.tick);
+                                   value.tick - base.tick, turn ? &*turn : nullptr);
     }
     if (count < transposeAt) {
         append(out, changes);
@@ -332,8 +389,20 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
     std::size_t remaining = expectedSize - prefix.size();
     unsigned produced = 0;
     while (produced < count) {
-        const unsigned group = in.number(), width = in.number(), prototype = in.number();
+        const unsigned group = in.number(), width = in.number();
+        auto prototype = in.number();
         require(group && group <= count - produced && width <= remaining / group);
+        std::optional<motion::Turn> turn;
+        if (prototype == turnTemplate) {
+            const auto x = in.number(), y = in.number();
+            constexpr auto limit = motion::Turn::limit;
+            require(x <= 2 * limit && y <= 2 * limit);
+            turn = motion::Turn{x - limit, y - limit};
+            prototype = in.number();
+            require(prototype && group >= minimumTurnRows &&
+                    width > motion::header + motion::payload && tick != base.tick &&
+                    tick - base.tick <= motion::maxTicks);
+        }
         remaining -= group * width;
         const auto common = prototype ? reference(base, prototype, width) : in.take(width);
         std::vector<std::span<std::uint8_t>> batch;
@@ -370,7 +439,7 @@ std::vector<std::uint8_t> expand(Bytes patch, Bytes baseline, std::size_t expect
             batch.push_back(std::span(row).last(width));
             created[i] = !match;
             if (match)
-                motion::advance<true>(batch.back(), ref, tick - base.tick);
+                motion::advance<true>(batch.back(), ref, tick - base.tick, turn ? &*turn : nullptr);
         }
         if (group < transposeAt) {
             for (auto row : batch) {

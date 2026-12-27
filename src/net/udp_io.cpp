@@ -638,7 +638,11 @@ struct DatagramConnection {
                         ? redundancy.selectParity(state->bytes.size(), world.bytesPerSecond(),
                                                   Clock::now())
                         : WorldShards::redundancy(state->bytes.size());
-                const auto shardCount = WorldShards::packetCount(state->bytes.size(), parity);
+                const bool compact =
+                    parity == 1 &&
+                    redundancy.splitPair(state->bytes.size(), world.bytesPerSecond(), Clock::now());
+                const auto shardCount =
+                    WorldShards::packetCount(state->bytes.size(), parity, compact);
                 if (!recovery && state->bytes.size() > fragmentLimit &&
                     shardCount <= ENET_PEER_UNSEQUENCED_WINDOW_SIZE) {
                     // ENet discards the previous 1024-sequence window as soon
@@ -653,7 +657,7 @@ struct DatagramConnection {
                             peer->outgoingUnsequencedGroup + remaining - 1);
                     outgoingTick = world.trace.tick;
                     outgoingKind = Envelope::shard;
-                    initialBurst = WorldShards::initialBurst(state->bytes.size());
+                    initialBurst = WorldShards::initialBurst(state->bytes.size(), compact);
                     std::size_t emitted = 0, wire = 0;
                     WorldShards::send(
                         world.trace.tick, state->bytes,
@@ -663,7 +667,7 @@ struct DatagramConnection {
                             outgoingShards.emplace_back(shard.begin(), shard.end());
                             outgoingShardBytes += shard.size();
                         },
-                        parity);
+                        parity, compact);
                     redundancyWire += emitted - state->bytes.size();
                     world.accountWire(world.trace.tick, wire);
                     emission.begin(outgoingShardBytes, Clock::now());

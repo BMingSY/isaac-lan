@@ -81,8 +81,16 @@ class WorldTransfer {
     // receipt timer. Allow one paced view, even if the previous probe was
     // lost in the same outage. Do not replace a just-transmitted view.
     bool resumeDue(Clock::time_point now) const {
-        return resumed && now - *resumed < congestedInterval && !flight.empty() &&
-               awaitingDelivery(flight.back()) && now - flight.back().transmitted >= receiptSlack;
+        if (!resumed || flight.empty() || !awaitingDelivery(flight.back()))
+            return false;
+        const auto& last = flight.back();
+        // A paced probe may still be sending its tail when input resumes.
+        // Leave time for one publication after the final shard, but do not
+        // extend this exception to an unrelated long transfer.
+        const auto anchor = last.probe && last.transmitted - *resumed < congestedInterval
+                                ? std::max(*resumed, last.transmitted)
+                                : *resumed;
+        return now - anchor < congestedInterval && now - last.transmitted >= receiptSlack;
     }
     bool throttled(int latency, Clock::time_point now) const {
         if (flight.empty())
@@ -96,9 +104,15 @@ class WorldTransfer {
   public:
     void observeInput(Clock::time_point now) {
         constexpr auto interruption = std::chrono::milliseconds(150);
-        if (lastInput && now - *lastInput >= interruption && !flight.empty() &&
-            awaitingDelivery(flight.front()) && now - flight.front().transmitted >= interruption)
-            resumed = now;
+        if (lastInput && now - *lastInput >= interruption && !flight.empty()) {
+            const auto& oldest = flight.front();
+            const auto& latest = flight.back();
+            // A late application ACK can retire the older view just before
+            // input returns. A probe begun in that gap can itself be lost.
+            if ((awaitingDelivery(oldest) && now - oldest.transmitted >= interruption) ||
+                (latest.probe && latest.started >= *lastInput && awaitingDelivery(latest)))
+                resumed = now;
+        }
         lastInput = now;
     }
     void resetSender() {

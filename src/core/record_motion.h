@@ -56,23 +56,12 @@ template <bool restoring> inline void predict(Mutable bytes, Bytes reference, Mo
         }
     }
 }
-template <bool restoring>
-inline void advance(Mutable bytes, Bytes reference, std::uint32_t elapsed) {
-    // Receipts older than this are cheaper to handle as ordinary references.
-    constexpr unsigned maxTicks = 30;
-    if (!elapsed || elapsed > maxTicks || !packed(reference))
-        return;
-    auto motion = read(reference);
-    motion.position.x += rounded(motion.velocity.x * elapsed, velocityRatio);
-    motion.position.y += rounded(motion.velocity.y * elapsed, velocityRatio);
-    predict<restoring>(bytes, reference, motion);
-}
-
 // A run of new records shares one launch pattern. The first two samples
 // determine its rotation; rotating the position difference also handles
 // launches that have travelled before the first delivered view.
 struct Turn {
     static constexpr Word unit = 1 << 16;
+    static constexpr Word limit = 2 * unit;
     Word cosine, sine;
     static std::optional<Turn> from(Vector a, Vector b) {
         // Bound both products before scaling and reject unstable tiny vectors.
@@ -95,6 +84,21 @@ struct Turn {
         return {b.position + rotate(b.position - a.position), rotate(b.velocity)};
     }
 };
+// Fit one change of direction and speed to a group of retained records.
+// Only the velocity prediction changes. The current position and velocity
+// still round-trip exactly, including outliers and abrupt changes of course.
+constexpr unsigned maxTicks = 30;
+template <bool restoring>
+inline void advance(Mutable bytes, Bytes reference, std::uint32_t elapsed, const Turn* turn) {
+    if (!elapsed || elapsed > maxTicks || !packed(reference))
+        return;
+    auto motion = read(reference);
+    motion.position.x += rounded(motion.velocity.x * elapsed, velocityRatio);
+    motion.position.y += rounded(motion.velocity.y * elapsed, velocityRatio);
+    if (turn)
+        motion.velocity = turn->rotate(motion.velocity);
+    predict<restoring>(bytes, reference, motion);
+}
 inline bool close(Motion a, Motion b) {
     // A prediction only selects an encoding. All residuals are still sent.
     constexpr Word maxResidual = 4;
