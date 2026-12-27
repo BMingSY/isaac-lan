@@ -7,6 +7,7 @@ return function(nav, greed, items)
     local breakTimeout, breakRetry, breakProgress = 60 * 4, 60 * 8, 8
     local routeProgressTimeout, routeRetry = 60 * 3, 60 * 5
     local quickReturnFrames = 60 * 2
+    local hiddenWait, shiftDuration, shiftTiles = 60 * 5, 60, 2
     local methods = {}
     methods.__index = methods
     function planner.new()
@@ -23,6 +24,7 @@ return function(nav, greed, items)
         self.breaking, self.breakAttempt = nil, nil
         self.progress = nil
         self.flow:reset()
+        self.ambush = nil
         self.needsArrival = true
         self.sighting, self.gatherSince, self.trail = nil, nil, nil
     end
@@ -65,6 +67,11 @@ return function(nav, greed, items)
         end
         rememberLeader(self, obs)
         local changed = self.room ~= obs.room
+        if obs.clear or not obs.hiddenAmbush then
+            self.ambush = nil
+        elseif changed or not self.ambush then
+            self.ambush = { at = obs.frame + hiddenWait }
+        end
         -- Wait normally for humans. A separated follower cannot indefinitely
         -- hold a cleared exit or a Greed start plate after everyone else arrived.
         if changed or not obs.waitingForBots or not obs.clear or not (obs.exit or obs.greed) then
@@ -657,6 +664,41 @@ return function(nav, greed, items)
             approachRadius = not spot and followStop or nil,
         }
     end
+    -- An invisible enemy can wait for a new emergence position. Change
+    -- our position briefly without walking toward its hidden coordinates.
+    local function reposition(obs, wait)
+        if obs.frame < wait.at then
+            return wait.goal and obs.frame < wait.untilFrame and wait.goal or nil
+        end
+        local p, map = obs.actor, obs.map
+        wait.goal, wait.at = nil, obs.frame + hiddenWait
+        local center = {
+            x = map.x + (map.width - 1) * map.step / 2,
+            y = map.y + (map.height - 1) * map.step / 2,
+        }
+        local best
+        for direction = 0, 7 do
+            local angle = direction * math.pi / 4
+            local goal = {
+                x = p.x + map.step * shiftTiles * math.cos(angle),
+                y = p.y + map.step * shiftTiles * math.sin(angle),
+                id = "reposition:" .. direction,
+                task = "reposition",
+            }
+            local score = nav.distance(center, goal)
+            if
+                (not best or score < best)
+                and nav.passable(map, goal.x, goal.y, p.radius)
+                and nav.line(map, p, goal, p.radius)
+            then
+                best, wait.goal = score, goal
+            end
+        end
+        if wait.goal then
+            wait.untilFrame = obs.frame + shiftDuration
+        end
+        return wait.goal
+    end
     function methods:choose(obs, mode, style)
         self.mode = mode
         if mode == "follow" then
@@ -704,6 +746,16 @@ return function(nav, greed, items)
             self.buttonWait = nil
         end
         if not obs.clear then
+            if
+                self.ambush
+                and (mode == "run" or mode == "explore")
+                and not (obs.royale or obs.greed or obs.boss)
+            then
+                local goal = reposition(obs, self.ambush)
+                if goal then
+                    return goal
+                end
+            end
             return nil, "room_not_clear"
         end
         local retreat, waiting = retreatFromClosedExit(obs)

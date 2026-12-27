@@ -1429,6 +1429,7 @@ EntityType = {
     ENTITY_GAPING_MAW = 235,
     ENTITY_BROKEN_GAPING_MAW = 236,
     ENTITY_STONEY = 302,
+    ENTITY_WIZOOB = 219,
     ENTITY_EFFECT = 1000,
 }
 PlayerType = { PLAYER_AZAZEL = 7 }
@@ -3837,6 +3838,30 @@ test("crowd clears the arrival doorway before starting an orbit", function()
     bot.step(3)
     assert(bot.task == "kite" and bot.kite)
 end)
+test("two contacts flanking an entrance cannot send the bot back through the door", function()
+    local bot, source, obs = fixture()
+    obs.clear, obs.actor.x, obs.actor.y = false, 80, 160
+    obs.doors = { door(0, "0:2", { x = 40, y = 160, dx = -1 }) }
+    for i, y in ipairs({ 80, 240 }) do
+        obs.enemies[i] = {
+            id = "guard:" .. i,
+            x = 120,
+            y = y,
+            vx = 0,
+            vy = 0,
+            radius = 16,
+            contact = true,
+            attackable = true,
+            chaseSpeed = obs.actor.speed * 0.6,
+        }
+    end
+    obs.dangers = obs.enemies
+    bot.command("mode run")
+    bot.command("on")
+    bot.step(1)
+    bot.step(2)
+    assert(bot.task == "leave_door" and source.mask & 1 == 0, "Retreated through entry")
+end)
 test("arrival turns down a narrow aisle when rocks seal the forward tile", function()
     local bot, source, obs = fixture()
     obs.actor.x, obs.actor.y = 38, 160
@@ -4264,6 +4289,66 @@ test("clear room and native ending ignore positive-health replica boss statues",
     assert(not obs.exit and obs.enemies[1].attackable, "An unfinished fight must remain active")
     room.IsClear, entities = original, {}
 end)
+test(
+    "hidden Wizoobs allow a safe shift after waiting, never a shot at an invisible target",
+    function()
+        local ghost = fakeEntity(20)
+        ghost.Type, ghost.Visible = EntityType.ENTITY_WIZOOB, false
+        local old = room.IsClear
+        room.IsClear = function()
+            return false
+        end
+        entities = { ghost }
+        for _, authority in ipairs({ 0, 1 }) do
+            localInfo.authority = authority
+            ghost.Visible = false
+            ghost.IsVulnerableEnemy = function()
+                return ghost.Visible
+            end
+            local hidden = observe.read(201, localInfo)
+            assert(hidden.hiddenAmbush and not hidden.enemies[1].attackable)
+            ghost.Visible = true
+            local shown = observe.read(202, localInfo)
+            assert(not shown.hiddenAmbush and shown.enemies[1].attackable)
+        end
+        localInfo.authority, room.IsClear, entities = 0, old, {}
+        local bot, source, obs = fixture()
+        obs.clear, obs.hiddenAmbush = false, true
+        bot.command("mode run")
+        bot.command("on")
+        bot.step(1)
+        bot.step(100)
+        assert(source.mask == 0)
+        bot.step(330)
+        assert(bot.task == "reposition" and source.mask & 15 ~= 0)
+        obs.hiddenAmbush = nil
+        bot.step(331)
+        assert(bot.task == "wait" and source.mask == 0)
+        obs.hiddenAmbush = true
+        bot.step(332)
+        obs.room = "0:3"
+        bot.step(650)
+        bot.step(651)
+        assert(source.mask == 0, "A previous room started a premature move")
+        obs.map.zones = {}
+        for i = 0, 7 do
+            local a = math.pi / 4 * i
+            obs.map.zones[i + 1] = {
+                id = "shop:" .. i,
+                x = obs.actor.x + 40 * math.cos(a),
+                y = obs.actor.y + 40 * math.sin(a),
+                radius = 16,
+                purchase = true,
+            }
+        end
+        bot.step(1000)
+        assert(source.mask == 0, "Waiting must not authorize a purchase")
+        obs.map.zones = {}
+        bot.command("mode hold")
+        bot.step(1400)
+        assert(source.mask == 0)
+    end
+)
 test("invulnerable mechanisms do not distract from vulnerable targets", function()
     local mechanism, enemy = fakeEntity(20), fakeEntity(20)
     local old = room.IsClear

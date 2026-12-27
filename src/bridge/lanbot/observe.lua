@@ -711,6 +711,9 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                 nextSpeeds[value.id] = peak
                 value.chaseSpeed = math.min(p.speed * 1.5, math.max(p.speed * 0.6, peak))
                 result.enemies[#result.enemies + 1] = value
+                if value.hiddenAmbush then
+                    result.hiddenAmbush = true
+                end
                 -- Harmless bodies are not damage hazards. Their emitted
                 -- projectiles remain independent dangers below.
                 if value.contact then
@@ -774,7 +777,11 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         local targetable = (e:GetEntityFlags() & EntityFlag.FLAG_NO_TARGET) == 0
                         -- Replica collision flags cannot identify invulnerable
                         -- mechanisms. Track their bodies but never lock aim on them.
+                        if e.Type == EntityType.ENTITY_WIZOOB and e.Visible == false then
+                            value.hiddenAmbush = true
+                        end
                         value.attackable = targetable
+                            and not value.hiddenAmbush
                             and e.Type ~= EntityType.ENTITY_STONEY
                             and e.Type ~= EntityType.ENTITY_GAPING_MAW
                             and e.Type ~= EntityType.ENTITY_BROKEN_GAPING_MAW

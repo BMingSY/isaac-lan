@@ -583,6 +583,11 @@ return function(nav, hazards, items, createPvp)
             end
         end
         local function trajectory(state, direction, steps)
+            -- An arrival can still cross the doorway before the room locks.
+            -- Keep lateral dodges, but do not flee into the room just left.
+            if entering and door and direction[1] * door.dx + direction[2] * door.dy > 0 then
+                return nil
+            end
             local x, y, vx, vy = state.x, state.y, state.vx, state.vy
             local score, arrived = state.score, state.arrived
             local progressX, progressY = state.progressX, state.progressY
