@@ -779,17 +779,24 @@ void supplyInputs(lan::Frame& frame) {
         lua.pushInteger(state, frame.connected);
         lua.pushInteger(state, frame.players);
         lua.pushInteger(state, frame.assisted);
-        if (!lua.pcall(state, 4, 2, 0, 0, nullptr)) {
+        if (!lua.pcall(state, 4, 3, 0, 0, nullptr)) {
             size_t length = 0;
-            const auto buttons = lua.toString(state, -2, &length);
+            const auto buttons = lua.toString(state, -3, &length);
             if (absent && buttons && length + 1 == frame.players) {
-                frame.assisted |= absent & lua.toInteger(state, -1, nullptr);
+                // Only permanent lobby bots may spend a bomb. A disconnected
+                // human never acquires this permission from the Lua callback.
+                const auto bombs = absent & frame.assisted & lua.toInteger(state, -1, nullptr);
+                frame.assisted |= absent & lua.toInteger(state, -2, nullptr);
                 const auto at = rooms::captureLocations();
                 for (unsigned slot = 1; slot < frame.players; ++slot) {
                     if (!(frame.assisted & (1u << slot)))
                         continue;
                     auto& input = standIns[slot];
-                    input.set(true, static_cast<std::uint8_t>(buttons[slot - 1]), frame.tick);
+                    auto actions =
+                        static_cast<std::uint16_t>(static_cast<unsigned char>(buttons[slot - 1]));
+                    if (bombs & (1u << slot))
+                        actions |= isaac::input::AutomationInput::bomb;
+                    input.set(true, actions, frame.tick);
                     frame.inputs[slot] = input.compose({}, frame.tick, true);
                     if (slot < at.size())
                         frame.inputRooms[slot] = lan::InputRoom{

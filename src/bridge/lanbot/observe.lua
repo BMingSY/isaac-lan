@@ -9,6 +9,18 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
     local outward = { { -1, 0 }, { 0, -1 }, { 1, 0 }, { 0, 1 } }
     local maxDangers, threatHorizon = 64, 1 / 3
     local meleeReach, baseTearSpeed = 72, 300
+    local unsafeBombItems = {
+        CollectibleType.COLLECTIBLE_ROCKET_IN_A_JAR,
+        CollectibleType.COLLECTIBLE_BOMBER_BOY,
+        CollectibleType.COLLECTIBLE_SCATTER_BOMBS,
+        CollectibleType.COLLECTIBLE_BRIMSTONE_BOMBS,
+        CollectibleType.COLLECTIBLE_REMOTE_DETONATOR,
+        CollectibleType.COLLECTIBLE_MR_MEGA,
+        CollectibleType.COLLECTIBLE_BOBS_CURSE,
+        CollectibleType.COLLECTIBLE_NANCY_BOMBS,
+        CollectibleType.COLLECTIBLE_FAST_BOMBS,
+        CollectibleType.COLLECTIBLE_HOT_BOMBS,
+    }
     local chargeWeapons = {
         WeaponType.WEAPON_BRIMSTONE,
         WeaponType.WEAPON_KNIFE,
@@ -139,7 +151,10 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
         return player:CanPickRedHearts()
     end
     local function reserveHeart(p, peers, pickup, subtype)
-        if p.health > items.criticalHealth or not pickup.recovery then
+        if
+            p.health > items.criticalHealth and not (p.protectRed and pickup.shield)
+            or not pickup.recovery
+        then
             return true
         end
         local distance = nav.distance(p, pickup)
@@ -304,11 +319,15 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
             end
             p.speed = math.max(0.1, player.MoveSpeed) * 264.705882
             p.keys, p.items = player:GetNumKeys(), player:GetCollectibleCount()
-            p.coins = player:GetNumCoins()
-            p.needsHeal = player:CanPickRedHearts()
-                and player:GetHearts() < player:GetEffectiveMaxHearts()
-            p.redDeficit = math.max(0, player:GetEffectiveMaxHearts() - player:GetHearts())
-            p.health = player:GetHearts() + player:GetSoulHearts()
+            p.coins, p.bombs = player:GetNumCoins(), player:GetNumBombs()
+            local red, shield = player:GetHearts(), player:GetSoulHearts()
+            p.redDeficit = math.max(0, player:GetEffectiveMaxHearts() - red)
+            p.needsHeal = p.redDeficit > 0 and player:CanPickRedHearts()
+            p.health, p.shield = red + shield, shield
+            p.protectRed = red > 0
+                and shield < items.fullHit
+                and not match
+                and not game:IsGreedMode()
             p.owner = info.slot + 1
             p.damage = player.Damage
             p.range = math.max(60, math.min(600, player.TearRange))
@@ -828,6 +847,7 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         -- Vanilla exposes SetExplosionCountdown but no read
                         -- property. Treat live bombs as ready to explode.
                         value.at, value.radius = 0, 85 * (e:ToBomb().RadiusMultiplier or 1)
+                        result.liveBomb = true
                         result.dangers[#result.dangers + 1] = value
                     elseif e.Type == EntityType.ENTITY_SLOT then
                         -- Machines have entity collision rather than grid
@@ -912,6 +932,24 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                             reserveItem(value, pickup, meta)
                         end
                         value.key = variant == PickupVariant.PICKUP_KEY
+                        local coin = variant == PickupVariant.PICKUP_COIN
+                        local sticky = coin and pickup.SubType == CoinSubType.COIN_STICKYNICKEL
+                        local locked = variant == PickupVariant.PICKUP_LOCKEDCHEST
+                        local stone = variant == PickupVariant.PICKUP_BOMBCHEST
+                        local chest = locked or stone or variant == PickupVariant.PICKUP_CHEST
+                        value.bomb = variant == PickupVariant.PICKUP_BOMB
+                            and (
+                                pickup.SubType == BombSubType.BOMB_NORMAL
+                                or pickup.SubType == BombSubType.BOMB_DOUBLEPACK
+                                or pickup.SubType == BombSubType.BOMB_GOLDEN
+                            )
+                        value.nickel = coin and pickup.SubType == CoinSubType.COIN_NICKEL
+                        value.shield = variant == PickupVariant.PICKUP_HEART
+                            and (
+                                pickup.SubType == HeartSubType.HEART_SOUL
+                                or pickup.SubType == HeartSubType.HEART_HALF_SOUL
+                                or pickup.SubType == HeartSubType.HEART_BLACK
+                            )
                         value.recovery = variant == PickupVariant.PICKUP_HEART
                             and pickup.SubType ~= HeartSubType.HEART_GOLDEN
                             and pickup.SubType ~= HeartSubType.HEART_ETERNAL
@@ -926,10 +964,45 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                         end
                         local useful = value.heal
                             or value.collectible and not activeSwap and pickup.SubType ~= 0 and player:CanPickupItem()
-                            or variant == PickupVariant.PICKUP_COIN and player:GetNumCoins() < 99
+                            or coin and not sticky and p.coins < items.coinLimit
                             or variant == PickupVariant.PICKUP_KEY and p.keys < 99
-                            or variant == PickupVariant.PICKUP_BOMB
-                                and player:GetNumBombs() < 99
+                            or value.bomb and p.bombs < 99
+                        -- Resource actions require an explicit plan, even when a
+                        -- locked chest or shop item sits on a normal walking path.
+                        if result.clear and not match and pickup.Wait <= 0 then
+                            local kind
+                            if pickup.Price == 0 then
+                                if sticky and p.coins < items.coinLimit then
+                                    kind = "nickel"
+                                elseif chest and pickup.SubType ~= 0 then
+                                    kind = locked and "locked" or stone and "stone" or "chest"
+                                end
+                            elseif
+                                result.shop
+                                and pickup.Price > 0
+                                and not (result.greed and value.reserved and value.recipient)
+                                and not activeSwap
+                                and (
+                                    value.key
+                                    or value.bomb
+                                    or value.recovery and value.heal
+                                    or value.itemScore and player:CanPickupItem()
+                                )
+                            then
+                                kind = "shop"
+                            end
+                            if kind then
+                                value.kind, value.price = kind, pickup.Price
+                                result.trades = result.trades or {}
+                                result.trades[#result.trades + 1] = value
+                                if locked then
+                                    p.freeKey = player:HasGoldenKey()
+                                        or player:HasTrinket(TrinketType.TRINKET_PAPER_CLIP)
+                                elseif sticky or stone then
+                                    result.blastTarget = true
+                                end
+                            end
+                        end
                         if
                             result.greed
                             and result.shop
@@ -950,7 +1023,12 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 or value.collectible
                                     and items.affordable(value.itemScore, pickup.Price, p)
                             )
-                        if pickup.Price ~= 0 or activeSwap or value.reserved then
+                        if
+                            pickup.Price ~= 0
+                            or activeSwap
+                            or value.reserved
+                            or locked and pickup.SubType ~= 0
+                        then
                             -- Walking across an ignored item still purchases
                             -- or swaps it natively. Open only the chosen paid
                             -- resource's zone, while protecting other pickups.
@@ -971,6 +1049,45 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                             value.paid, value.price = pickup.Price > 0, pickup.Price
                             result.pickups[#result.pickups + 1] = value
                         end
+                    end
+                end
+            end
+            if result.blastTarget then
+                p.freeBomb = player:HasGoldenBomb()
+                p.canBomb = #localPlayers == 1
+                    and (p.freeBomb or p.bombs > 0)
+                    and player:GetNumGigaBombs() == 0
+                    and not player:HasTrinket(TrinketType.TRINKET_SHORT_FUSE)
+                if p.canBomb then
+                    for _, kind in pairs(unsafeBombItems) do
+                        if player:HasCollectible(kind) then
+                            p.canBomb = false
+                            break
+                        end
+                    end
+                end
+                if p.canBomb then
+                    result.bystanders = {}
+                    for _, actor in ipairs(actors) do
+                        if actor.owner ~= p.owner then
+                            local at = locations[tostring(actor.owner - 1)]
+                            if
+                                not at
+                                or at.dimension == position.dimension
+                                    and at.index == position.index
+                                    and (info.connected & (1 << (actor.owner - 1))) == 0
+                            then
+                                p.canBomb = false
+                            end
+                        end
+                    end
+                    -- Global actor indices can change meaning inside a local
+                    -- room view. Reuse the bodies resolved before entering it.
+                    for index = #localPlayers + 1, #roomPlayers do
+                        local actor = roomPlayers[index]
+                        local ally = entity(actor)
+                        ally.vx, ally.vy = actor.Velocity.X * 60, actor.Velocity.Y * 60
+                        result.bystanders[#result.bystanders + 1] = ally
                     end
                 end
             end

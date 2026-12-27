@@ -1,5 +1,6 @@
 return function(env, modules)
     local nav = modules["lanbot/navigation"]
+    local resources = modules["lanbot/resources"](nav, modules["lanbot/items"])
     local combat = modules["lanbot/combat"](
         nav,
         modules["lanbot/hazards"](nav),
@@ -230,7 +231,7 @@ return function(env, modules)
         then
             obs.controlDelay = nav.controlDelay(obs.pingMs, true)
         end
-        local goal = bot.plan:arrival(obs)
+        local goal = resources.escape(bot.plan, obs) or bot.plan:arrival(obs)
         if
             not goal
             and obs.royale
@@ -269,9 +270,13 @@ return function(env, modules)
             bot.task, bot.reason = breaking and "clear_obstacle" or "attack", nil
         else
             goal, reason = bot.plan:choose(obs, bot.mode, bot.style)
+            local trade = resources.choose(bot.plan, obs, bot.mode, goal)
+            if trade then
+                goal, reason = trade, nil
+            end
             bot.task, bot.reason = goal and goal.task or "wait", reason
         end
-        if goal and goal.task and not breaking then
+        if goal and goal.task and not breaking and not goal.bomb and not bot.plan.blast then
             breaking = bot.plan:obstacle(obs, goal, true)
             if breaking then
                 target, bot.kite = breaking, nil
@@ -292,7 +297,7 @@ return function(env, modules)
             obs.map.allowedPickup = goal.id
         end
         local waypoint, blocked = bot.plan:waypoint(obs, goal)
-        if not waypoint and not breaking and not interrupt then
+        if not waypoint and not breaking and not interrupt and not bot.plan.blast then
             breaking = bot.plan:obstacle(obs, goal or target)
             if breaking then
                 target, bot.kite = breaking, nil
@@ -307,6 +312,13 @@ return function(env, modules)
             bot.reason = blocked
         end
         local previous = (goal or interrupt) and bot.previous or 0
+        -- Don't score the final firing lane from the far side of a wall.
+        -- A narrow detour still checks the full hazard trajectory.
+        local detour = target
+            and waypoint
+            and waypoint ~= goal
+            and bot.task == "attack"
+            and not obs.shotLine(obs.actor, target)
         local move, _, candidates, launch = combat.move(
             obs,
             waypoint,
@@ -315,7 +327,8 @@ return function(env, modules)
             waypoint and goal and goal.door,
             goal and goal.entering,
             bot.task == "attack" and target or nil,
-            goal and goal.task == "press_button"
+            goal and goal.task == "press_button",
+            detour
         )
         bot.stats.candidates = candidates
         bot.previous = move
@@ -344,7 +357,7 @@ return function(env, modules)
             end
         end
         local shoot = combat.shoot(obs, target, bot, launch)
-        env.input(true, move | shoot)
+        env.input(true, move | shoot, goal and goal.bomb)
         bot.stats.frames = bot.stats.frames + 1
         bot.stats.maxMs = math.max(bot.stats.maxMs, env.clock() - start)
     end

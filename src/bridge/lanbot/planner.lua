@@ -8,6 +8,8 @@ return function(nav, greed, items)
     local routeProgressTimeout, routeRetry = 60 * 3, 60 * 5
     local quickReturnFrames = 60 * 2
     local hiddenWait, shiftDuration, shiftTiles = 60 * 5, 60, 2
+    local trapTimeout, trappedDoorRetry = 60 * 20, 60 * 15
+    local shieldPriority = 150
     local methods = {}
     methods.__index = methods
     function planner.new()
@@ -25,6 +27,7 @@ return function(nav, greed, items)
         self.progress = nil
         self.flow:reset()
         self.ambush = nil
+        self.settle, self.blast, self.reward, self.yielding = nil, nil, nil, nil
         self.needsArrival = true
         self.sighting, self.gatherSince, self.trail = nil, nil, nil
     end
@@ -67,6 +70,9 @@ return function(nav, greed, items)
         end
         rememberLeader(self, obs)
         local changed = self.room ~= obs.room
+        if changed then
+            self.settle, self.blast, self.reward, self.yielding = nil, nil, nil, nil
+        end
         if obs.clear or not obs.hiddenAmbush then
             self.ambush = nil
         elseif changed or not self.ambush then
@@ -782,6 +788,7 @@ return function(nav, greed, items)
                     and (self.bossClaims[obs.room] or 0) >= 1
                 )
                 local value = nav.distance(obs.actor, item)
+                    - (obs.actor.protectRed and item.shield and shieldPriority or 0)
                     - (item.heal and 400 or item.collectible and 200 or 0)
                     - (item.itemScore or 0)
                 if allowed and (not score or value < score) then
@@ -1062,7 +1069,12 @@ return function(nav, greed, items)
             elseif spatial then
                 self.waitingTrap = self.waitingTrap or obs.frame
                 self.stuckAt = obs.frame
-                if obs.frame - self.waitingTrap > 1200 then
+                if obs.frame - self.waitingTrap > trapTimeout then
+                    if door and not goal.entering then
+                        self:block(goal.routeId or goal.id, obs.frame + trappedDoorRetry)
+                        self.goal, self.path, self.waitingTrap = nil, nil, nil
+                        return nil, "route_blocked"
+                    end
                     return nil, "needs_manual"
                 end
                 return nav.approachTimed(obs.map, p, spatial, p.radius, door), "wait_for_trap"

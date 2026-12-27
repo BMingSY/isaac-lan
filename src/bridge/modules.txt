@@ -125,6 +125,7 @@ lanbot/terrain
 lanbot/pvp
 lanbot/combat
 lanbot/items
+lanbot/resources
 lanbot/greed
 lanbot/royale
 lanbot/planner

@@ -1202,6 +1202,21 @@ void automationInput() {
     bot.clear();
     require(bot.compose(manual, 4, true).values == manual.values,
             "Session reset retained bot input");
+    constexpr auto bomb = isaac::input::AutomationInput::bomb;
+    bot.set(true, bomb | 2, 6);
+    require(bot.compose({}, 6, false).triggered == (bomb | 2),
+            "Bot bomb must survive presentation sampling");
+    bot.set(true, 2, 7);
+    require(bot.compose({}, 7, true).triggered == (bomb | 2) && !bot.compose({}, 7, true).triggered,
+            "A short bomb tap must reach the host exactly once");
+    bot.set(true, 0xffffu, 8);
+    captured = bot.compose({}, 8, true);
+    require(captured.values[8] == 65535 && !captured.values[9] &&
+                !(captured.triggered & ~isaac::input::AutomationInput::allowed),
+            "Automation must not synthesize other item or menu actions");
+    bot.set(true, 0, 9);
+    bot.set(true, bomb, 10);
+    require(!bot.compose({}, 15, true).triggered, "Stale bomb crossed a control boundary");
 }
 void integers() {
     Writer w(Message::input);

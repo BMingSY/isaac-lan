@@ -26,6 +26,7 @@ return function(nav, hazards, items, createPvp)
     local lanePenalty, movementPenalty = 140, 45
     local distanceWeight, maxRangePenalty = 2, 320
     local crossingRangeWeight, maxLaneDelay = 0.5, 0.25
+    local normalHorizon, driftWeight = nav.controlDelay(math.huge), 2
     local duelFlightTime = 0.2
     local bossRangeFraction, landingClearance = 0.9, 1.75
     local landingDelay, landingSpeedFraction = 0.25, 0.5
@@ -230,7 +231,7 @@ return function(nav, hazards, items, createPvp)
         if obs.frame < (memory.escapeUntil or 0) then
             return { task = "evade" }
         end
-        if p.health <= items.criticalHealth and (not obs.clear or obs.squad) then
+        if (p.health <= items.criticalHealth or p.protectRed) and (not obs.clear or obs.squad) then
             local battle = obs.royale and obs.royale.survival and not obs.royale.outside
             local function safe(point)
                 local time = horizon + nav.distance(p, point) / p.speed
@@ -241,7 +242,12 @@ return function(nav, hazards, items, createPvp)
             end
             local best, distance = nil, items.recoveryRange
             for _, item in ipairs(obs.pickups) do
-                if item.heal and not item.paid and not item.reserved then
+                if
+                    item.heal
+                    and not item.paid
+                    and not item.reserved
+                    and (p.health <= items.criticalHealth or item.shield)
+                then
                     local d = nav.distance(p, item)
                     if d < distance and safe(item) then
                         best, distance = item, d
@@ -309,10 +315,28 @@ return function(nav, hazards, items, createPvp)
             distance = math.min(distance, close)
         end
         local exposed = target.rival and pvp.crossfire(obs)
+        -- When the target can cross a whole lane before our input arrives,
+        -- prefer firing along its motion. Cap the penalty at one grid cell
+        -- of drift and don't pursue a faster target or an incoming charge.
+        local driftX, driftY = 0, 0
+        if
+            p.tearSpeed
+            and not target.boss
+            and not target.rival
+            and (obs.controlDelay or 0) > normalHorizon
+        then
+            local vx, vy = target.vx or 0, target.vy or 0
+            local speed = math.sqrt(vx * vx + vy * vy)
+            if speed > 0 and speed < p.speed then
+                local time = math.min(obs.controlDelay, obs.map.step / speed)
+                driftX, driftY = vx * time, vy * time
+            end
+        end
         local best, score
         -- Try all four firing lanes and shorter lanes near walls. A preferred
         -- range outside the room must not prevent approaching a corner enemy.
         for i, direction in ipairs({ { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 } }) do
+            local drift = math.abs(direction[1] * driftY - direction[2] * driftX)
             for j, scale in ipairs({ 1, 0.65, 0.4 }) do
                 local range = math.max(p.radius + target.radius + 18, distance * scale)
                 local goal = {
@@ -321,6 +345,7 @@ return function(nav, hazards, items, createPvp)
                     id = "aim:" .. target.id .. ":" .. i .. ":" .. j,
                 }
                 local value = nav.distance(p, goal)
+                    + drift * driftWeight
                     + (distance - range) * 0.7
                     + lanePenalty * crowding(obs, goal)
                     + hazards.risk(obs, goal, goal, 0, 0.35, settings)
@@ -471,7 +496,7 @@ return function(nav, hazards, items, createPvp)
         local x, y = boss.x + vx * horizon, boss.y + vy * horizon
         return nav.segmentDistance(p.x, p.y, boss.x, boss.y, x, y) < p.radius + boss.radius + margin
     end
-    function combat.move(obs, goal, style, previous, door, entering, target, pressing)
+    function combat.move(obs, goal, style, previous, door, entering, target, pressing, detour)
         local p, settings = obs.actor, combat.styles[style]
         local best, bestScore, evaluated = 0, math.huge, 0
         local gx, gy = goal and goal.x - p.x or 0, goal and goal.y - p.y or 0
@@ -482,7 +507,7 @@ return function(nav, hazards, items, createPvp)
             end
         end
         local contact = contacts > 0
-        local surrounded = contacts >= crowdSize and not obs.clear and not door
+        local surrounded = contacts >= crowdSize and not obs.clear and not door and not detour
         -- A harmless, untargetable boss can resume contact at its current
         -- position. While idle, move off its footprint and line up a shot.
         local restingBoss, nearest
@@ -582,10 +607,30 @@ return function(nav, hazards, items, createPvp)
                 preserveLane = combat.aimed(obs, target)
             end
         end
+        -- The game can start a door transfer before the actor reaches
+        -- the wall cell. A delayed dodge must also leave braking space.
+        local avoid
+        if not door and (not obs.clear or #obs.dangers > 0) then
+            for _, exit in ipairs(obs.doors or {}) do
+                local depth = (exit.x - startX) * exit.dx + (exit.y - startY) * exit.dy
+                local side = math.abs((exit.x - startX) * exit.dy - (exit.y - startY) * exit.dx)
+                if
+                    depth >= 0
+                    and depth < obs.map.step + p.radius + p.speed * coastLimit
+                    and side < obs.map.step + p.radius
+                then
+                    avoid = exit
+                    break
+                end
+            end
+        end
         local function trajectory(state, direction, steps)
             -- An arrival can still cross the doorway before the room locks.
             -- Keep lateral dodges, but do not flee into the room just left.
             if entering and door and direction[1] * door.dx + direction[2] * door.dy > 0 then
+                return nil
+            end
+            if avoid and direction[1] * avoid.dx + direction[2] * avoid.dy > 0 then
                 return nil
             end
             local x, y, vx, vy = state.x, state.y, state.vx, state.vy
@@ -770,7 +815,7 @@ return function(nav, hazards, items, createPvp)
                 score = score + nav.distance(progress, goal) * distanceWeight
                 -- Under fire, prefer dodges which leave the target in range.
                 -- The capped cost is far below even one imminent collision.
-                if projectilePressure and target then
+                if projectilePressure and target and not detour then
                     local range = nav.distance(state, target)
                     -- With commands still in flight leave space to turn before
                     -- the next volley. Don't impose this on urgent escapes.
@@ -826,7 +871,12 @@ return function(nav, hazards, items, createPvp)
             end
             evaluated = evaluated + 1
         end
-        if (obs.clear or pressing) and goal and best == 0 and nav.distance(p, goal) > 8 then
+        if
+            (obs.clear or pressing or detour)
+            and goal
+            and best == 0
+            and nav.distance(p, goal) > 8
+        then
             -- A fast actor in a narrow aisle can have a safe short step but
             -- no safe sustained direction. Verify that step AND its full coast
             -- with released input, then reconsider on the next render frame.
