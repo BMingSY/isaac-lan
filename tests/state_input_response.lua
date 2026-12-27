@@ -26,7 +26,7 @@ local phases = { right, 0, left, 0, down, 0, up, 0, right, left, 0 }
 local held, changedAt, edge = 0, 0, 0
 local sent, preview, previewSequence = Vector(0, 0), Vector(0, 0), 0
 local beforeVelocity, afterVelocity = Vector(0, 0), Vector(0, 0)
-local correctionStep = 0
+local correctionStep, correctionDt = 0, 0
 local fastApplies, fullApplies = 0, 0
 local correctionSpeedMax = 0
 local makePrediction = _IsaacLanPrediction.new
@@ -43,7 +43,7 @@ _IsaacLanPrediction.new = function(position)
             correctionSpeedMax = math.max(correctionSpeedMax, correction / dt)
         end
         afterVelocity = Vector(self.velocity.X, self.velocity.Y)
-        correctionStep = self.correctionStep or 0
+        correctionStep, correctionDt = correction, dt
         return result
     end
     return model
@@ -73,7 +73,7 @@ if not host then
 end
 if out then
     out:write(
-        "time,frame,tick,capture,sequence,sent_x,sent_y,raw_x,raw_y,preview_x,preview_y,x,y,before_vx,before_vy,after_vx,after_vy,correction_step,edge,injected_ms\n"
+        "time,frame,tick,capture,sequence,sent_x,sent_y,raw_x,raw_y,preview_x,preview_y,x,y,before_vx,before_vy,after_vx,after_vy,correction_step,edge,injected_ms,correction_dt\n"
     )
 end
 local function direction(bytes)
@@ -202,7 +202,7 @@ Isaac.AddCallback(
         local p = Isaac.GetPlayer(native.rooms_heads()["1"])
         out:write(
             string.format(
-                "%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d\n",
+                "%.3f,%d,%d,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d,%.9f\n",
                 Isaac.GetTime() / 1000,
                 renders,
                 _IsaacLanStatus().verified,
@@ -222,9 +222,11 @@ Isaac.AddCallback(
                 afterVelocity.Y,
                 correctionStep,
                 edge,
-                changedAt
+                changedAt,
+                correctionDt
             )
         )
+        correctionStep, correctionDt = 0, 0
     end
 )
 
