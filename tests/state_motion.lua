@@ -404,10 +404,22 @@ Isaac.AddCallback(owner, ModCallbacks.MC_POST_RENDER, function()
             then
                 local speed = p.Position:Distance(previousContact) / (now - previousContactTime)
                 maximumContactSpeed = math.max(maximumContactSpeed, speed)
-                assert(
-                    speed < maximumAllowedContactSpeed,
-                    "Grid corner released a burst of prediction correction"
-                )
+                if not (speed < maximumAllowedContactSpeed) then
+                    error(
+                        string.format(
+                            "Grid corner released a burst of prediction correction"
+                                .. " case=%d tick=%d dt_ms=%.1f speed=%.2f from=(%.2f,%.2f) to=(%.2f,%.2f)",
+                            index,
+                            samples,
+                            (now - previousContactTime) * 1000,
+                            speed,
+                            previousContact.X,
+                            previousContact.Y,
+                            p.Position.X,
+                            p.Position.Y
+                        )
+                    )
+                end
             end
             previousContact, previousContactTime, previousContactCase = p.Position, now, index
             contactSamples[index] = (contactSamples[index] or 0) + 1
