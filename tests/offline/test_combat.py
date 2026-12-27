@@ -21,7 +21,7 @@ def test_delayed_aim_intercepts_a_strafing_target(lua):
     assert fight == dict(lua.call("bot_combat_reset", "strafe", 75, 1, False))
 
 
-@pytest.mark.parametrize("latency, seed", [(0, 9), (75, 29)])
+@pytest.mark.parametrize("latency, seed", [(0, 9), (75, 29), (200, 8), (200, 23)])
 def test_closes_distance_on_strafing_enemies_before_they_turn(lua, latency, seed):
     fight = dict(lua.call("bot_combat_reset", "strafe", latency, seed, False))
     assert fight["cleared"] and fight["damage"] == 0, fight

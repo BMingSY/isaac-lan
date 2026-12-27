@@ -1,6 +1,7 @@
 """Measure same-machine view freshness from the weak-network fixture."""
 
 from bisect import bisect_left
+import json
 import math
 import re
 
@@ -82,7 +83,7 @@ def update_gaps(readings):
     return {"update_gap_ms": distribution(gaps), "gaps_over_250ms": sum(gap > 250 for gap in gaps)}
 
 
-def analyze_delivery(host_log, client_log, *, minimum_samples=100):
+def analyze_delivery(host_log, client_log, *, minimum_samples=100, relay=None, anchor=None):
     sources = {}
     for tick, timestamp in re.findall(r"WEAK_NET VIEW tick=(\d+) ms=([\d.]+)", host_log):
         tick, timestamp = int(tick), float(timestamp)
@@ -96,18 +97,55 @@ def analyze_delivery(host_log, client_log, *, minimum_samples=100):
     applied = [(tick, timestamp) for tick, timestamp in applied if tick >= 60]
     if len(applied) < minimum_samples:
         raise ValueError("Incomplete delivery evidence")
-    if any(b[0] <= a[0] or b[1] <= a[1] for a, b in zip(applied, applied[1:])):
+    if any(b[0] <= a[0] or b[1] < a[1] for a, b in zip(applied, applied[1:])):
         raise ValueError("Non-monotonic applied state evidence")
     if any(tick not in sources for tick, _ in applied):
         raise ValueError("Applied state lacks a source timestamp")
     ages = [timestamp - sources[tick] for tick, timestamp in applied]
     gaps = [b[1] - a[1] for a, b in zip(applied, applied[1:])]
-    return {
+    # GetTickCount64 can round two consecutive 60 Hz commits to the
+    # same instant. They still count as deliveries but add no display time.
+    result = {
         "received_states": len(applied),
         "arrival_age_ms": distribution(ages),
         **update_gaps(applied),
-        "view_age_ms": time_weighted_age(list(zip(ages, gaps))),
+        "view_age_ms": time_weighted_age([(age, dt) for age, dt in zip(ages, gaps) if dt]),
     }
+    if relay and relay.get("stall_ms"):
+        if not anchor or not relay.get("resume_times"):
+            raise ValueError("Missing relay stall timing evidence")
+        resumes, errors = _resumes(sources[applied[0][0]], relay["resume_times"], anchor)
+        result.update(_outside_stalls(applied, resumes, errors, relay["stall_ms"]))
+        fresh = _fresh_view_samples(sorted(sources.items()), applied, resumes, errors)
+        result["first_fresh_view_ms"] = distribution(fresh) if fresh else None
+    return result
+
+
+def delivery_costs(engine):
+    """Aggregate nonoverlapping profiler windows by sample count, not by window."""
+    stages = {
+        "host": ("world.send_wait", "world.receipt_rtt"),
+        "client": ("world.apply_wait", "apply"),
+    }
+    report = {}
+    for role, names in stages.items():
+        totals = {name: [0, 0.0, 0.0] for name in names}
+        for path in (engine / role / "logs").rglob("performance.jsonl"):
+            for line in path.read_text(encoding="utf-8").splitlines():
+                costs = json.loads(line)["costs"]
+                for name, total in totals.items():
+                    if name in costs:
+                        value = costs[name]
+                        total[0] += value["count"]
+                        total[1] += value["count"] * value["mean_ms"]
+                        total[2] = max(total[2], value["max_ms"])
+        for name, (count, total_ms, peak) in totals.items():
+            if count:
+                report[name] = dict(samples=count, mean_ms=round(total_ms / count, 4), max_ms=peak)
+    missing = {name for names in stages.values() for name in names} - report.keys()
+    if missing:
+        raise ValueError("Missing performance samples for " + ", ".join(sorted(missing)))
+    return report
 
 
 def windows_clock():
@@ -149,17 +187,9 @@ def bandwidth_readings(text):
     return values
 
 
-def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
+def _fresh_view_samples(host, guest, resumes, errors):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
-    host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
-    rtt, relay, tick = anchor
-    wrap = 1 << 32
-    tick += round((host[0][1] - tick) / wrap) * wrap
-    # GetTickCount is quantized to the Windows timer resolution. Round the
-    # boundary upwards before matching so a previous tick cannot claim recovery.
-    errors = 16 + math.ceil(rtt * 500)
     samples = []
-    resumes = sorted(tick + (stamp - relay) * 1000 for stamp in resume_times)
     for resumed in resumes:
         if resumed < max(host[0][1], guest[0][1]) or resumed + 500 > min(host[-1][1], guest[-1][1]):
             continue
@@ -168,23 +198,47 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
         if applied is None:
             raise ValueError("No fresh view after the relay resumed")
         samples.append(applied - resumed)
+    return samples
+
+
+def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
+    host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
+    resumes, errors = _resumes(host[0][1], resume_times, anchor)
+    samples = _fresh_view_samples(host, guest, resumes, errors)
     report = {
         "clock_uncertainty_ms": errors,
         "first_fresh_view_ms": distribution(samples),
         **update_gaps(guest),
     }
     if stall_ms is not None:
-        # Only the impaired peer traverses the relay. Exclude even partial
-        # overlaps and both uncertain clock boundaries. Random loss still applies.
-        outside = []
-        for (before, start), (after, end) in zip(guest, guest[1:]):
-            i = bisect_left(resumes, start - errors)
-            if i == len(resumes) or resumes[i] - stall_ms > end + errors:
-                outside.append((end - start, before, after))
-        report["outside_stall_gap_ms"] = None
-        report["outside_stall_over_250ms"] = sum(gap[0] > 250 for gap in outside)
-        if outside:
-            _, first, last = max(outside, key=lambda gap: gap[0])
-            report["outside_stall_gap_ms"] = distribution(gap[0] for gap in outside)
-            report["longest_outside_stall"] = {"from_tick": first, "to_tick": last}
+        report.update(_outside_stalls(guest, resumes, errors, stall_ms))
+    return report
+
+
+def _resumes(first, resume_times, anchor):
+    rtt, relay, tick = anchor
+    wrap = 1 << 32
+    tick += round((first - tick) / wrap) * wrap
+    # GetTickCount is quantized to the Windows timer resolution. Round the
+    # boundary upwards before matching so a previous tick cannot claim recovery.
+    errors = 16 + math.ceil(rtt * 500)
+    resumes = sorted(tick + (stamp - relay) * 1000 for stamp in resume_times)
+    return resumes, errors
+
+
+def _outside_stalls(guest, resumes, errors, stall_ms):
+    report = {"clock_uncertainty_ms": errors}
+    # Only the impaired peer traverses the relay. Exclude even partial
+    # overlaps and both uncertain clock boundaries. Random loss still applies.
+    outside = []
+    for (before, start), (after, end) in zip(guest, guest[1:]):
+        i = bisect_left(resumes, start - errors)
+        if i == len(resumes) or resumes[i] - stall_ms > end + errors:
+            outside.append((end - start, before, after))
+    report["outside_stall_gap_ms"] = None
+    report["outside_stall_over_250ms"] = sum(gap[0] > 250 for gap in outside)
+    if outside:
+        _, first, last = max(outside, key=lambda gap: gap[0])
+        report["outside_stall_gap_ms"] = distribution(gap[0] for gap in outside)
+        report["longest_outside_stall"] = {"from_tick": first, "to_tick": last}
     return report

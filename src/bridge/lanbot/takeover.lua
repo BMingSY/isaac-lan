@@ -39,8 +39,9 @@ return function(deps)
     end
     local function seat(slot, permanent, solo)
         local state = { buttons = 0, permanent = permanent }
-        state.bot = deps.create(slot, function(active, buttons)
+        state.bot = deps.create(slot, function(active, buttons, bomb)
             state.buttons = active and buttons or 0
+            state.bomb = active and permanent and bomb
         end)
         state.bot.command(solo and "mode run" or permanent and "mode follow" or "mode hold")
         state.bot.command("on")
@@ -82,7 +83,7 @@ return function(deps)
                 batch.lead = lead
             end
         end
-        local bytes, mask = {}, 0
+        local bytes, mask, bombs = {}, 0, 0
         for slot = 1, players - 1 do
             local state = seats[slot]
             local bit = 1 << slot
@@ -108,8 +109,11 @@ return function(deps)
                 state.bot.step(tick * 2, permanent and assignments or nil, batch)
             end
             bytes[slot] = state and state.buttons or 0
+            if state and state.bomb then
+                bombs = bombs | bit
+            end
         end
-        return mask ~= 0 and string.char(table.unpack(bytes)) or "", mask
+        return mask ~= 0 and string.char(table.unpack(bytes)) or "", mask, bombs
     end
     return {
         step = step,

@@ -1,5 +1,6 @@
 return function(env, modules)
     local nav = modules["lanbot/navigation"]
+    local resources = modules["lanbot/resources"](nav, modules["lanbot/items"])
     local combat = modules["lanbot/combat"](
         nav,
         modules["lanbot/hazards"](nav),
@@ -15,6 +16,7 @@ return function(env, modules)
         plan = planner.new(),
         stats = { frames = 0, maxMs = 0, blocked = 0, hits = 0 },
     }
+    local inputHistorySeconds = nav.controlDelay(math.huge, true)
     local modes = { run = true, explore = true, hold = true, follow = true }
     local function release()
         bot.lastFrame, bot.previous, bot.charging, bot.releasing = nil, 0, nil, nil
@@ -217,7 +219,19 @@ return function(env, modules)
         local breaking = bot.plan:obstacle(obs)
         local target = breaking or combat.focus(obs, bot)
         bot.targetId = target and target.id
-        local goal = bot.plan:arrival(obs)
+        -- Replay the same in-flight controls for movement and the origin
+        -- of a ranged shot. Boss phase changes, doors and other players
+        -- do not offer a reliable long extrapolation window.
+        if
+            obs.pingMs
+            and target
+            and not (breaking or obs.boss or target.boss or target.rival or obs.clear)
+            and obs.actor.tearSpeed
+            and not obs.actor.melee
+        then
+            obs.controlDelay = nav.controlDelay(obs.pingMs, true)
+        end
+        local goal = resources.escape(bot.plan, obs) or bot.plan:arrival(obs)
         if
             not goal
             and obs.royale
@@ -248,16 +262,21 @@ return function(env, modules)
         elseif kite then
             goal, bot.task, bot.reason = kite, "kite", nil
         elseif target then
-            goal = combat.goal(obs, target, bot.style, function(id)
-                return bot.plan:available(id, frame)
-            end, bot.aimId)
+            goal = not breaking and bot.focus and bot.focus.sidestep
+                or combat.goal(obs, target, bot.style, function(id)
+                    return bot.plan:available(id, frame)
+                end, bot.aimId)
             bot.aimId = goal and goal.id
             bot.task, bot.reason = breaking and "clear_obstacle" or "attack", nil
         else
             goal, reason = bot.plan:choose(obs, bot.mode, bot.style)
+            local trade = resources.choose(bot.plan, obs, bot.mode, goal)
+            if trade then
+                goal, reason = trade, nil
+            end
             bot.task, bot.reason = goal and goal.task or "wait", reason
         end
-        if goal and goal.task and not breaking then
+        if goal and goal.task and not breaking and not goal.bomb and not bot.plan.blast then
             breaking = bot.plan:obstacle(obs, goal, true)
             if breaking then
                 target, bot.kite = breaking, nil
@@ -278,7 +297,7 @@ return function(env, modules)
             obs.map.allowedPickup = goal.id
         end
         local waypoint, blocked = bot.plan:waypoint(obs, goal)
-        if not waypoint and not breaking and not interrupt then
+        if not waypoint and not breaking and not interrupt and not bot.plan.blast then
             breaking = bot.plan:obstacle(obs, goal or target)
             if breaking then
                 target, bot.kite = breaking, nil
@@ -293,6 +312,13 @@ return function(env, modules)
             bot.reason = blocked
         end
         local previous = (goal or interrupt) and bot.previous or 0
+        -- Don't score the final firing lane from the far side of a wall.
+        -- A narrow detour still checks the full hazard trajectory.
+        local detour = target
+            and waypoint
+            and waypoint ~= goal
+            and bot.task == "attack"
+            and not obs.shotLine(obs.actor, target)
         local move, _, candidates, launch = combat.move(
             obs,
             waypoint,
@@ -301,7 +327,8 @@ return function(env, modules)
             waypoint and goal and goal.door,
             goal and goal.entering,
             bot.task == "attack" and target or nil,
-            goal and goal.task == "press_button"
+            goal and goal.task == "press_button",
+            detour
         )
         bot.stats.candidates = candidates
         bot.previous = move
@@ -314,7 +341,7 @@ return function(env, modules)
         else
             inputs[#inputs + 1] = input
         end
-        while #inputs > 32 or #inputs > 1 and inputs[2].at < obs.now - 0.4 do
+        while #inputs > 32 or #inputs > 1 and inputs[2].at < obs.now - inputHistorySeconds do
             table.remove(inputs, 1)
         end
         if
@@ -330,7 +357,7 @@ return function(env, modules)
             end
         end
         local shoot = combat.shoot(obs, target, bot, launch)
-        env.input(true, move | shoot)
+        env.input(true, move | shoot, goal and goal.bomb)
         bot.stats.frames = bot.stats.frames + 1
         bot.stats.maxMs = math.max(bot.stats.maxMs, env.clock() - start)
     end

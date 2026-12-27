@@ -41,6 +41,7 @@ DIAGNOSTICS = (
     "attached-motion",
     "weak-network",
     "entity-fields",
+    "room-recovery",
     "mod-npcs",
     "mod-npcs-tainted",
     "view-costs",
@@ -88,6 +89,7 @@ DIAGNOSTICS = (
     "lobby-bots",
     "lobby-teamwork",
     "lanbot",
+    "lanbot-resources",
     "lanbot-campaign",
     "lanbot-spiders",
     "lanbot-greed",
@@ -116,7 +118,15 @@ DIAGNOSTICS = (
 )
 
 
-def build(output, cases=CASES, *, first_floor=False, lockstep=False):
+def build(
+    output,
+    cases=CASES,
+    *,
+    first_floor=False,
+    lockstep=False,
+    lanbot_seed=None,
+    lanbot_characters=None,
+):
     if not cases or len(set(cases)) != len(cases) or not set(cases) <= set(CASES + DIAGNOSTICS):
         raise ValueError("Choose distinct known special routes")
     if first_floor and "endings" not in cases:
@@ -149,6 +159,7 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "attached-motion": "state_attached_motion.lua",
             "weak-network": "state_weak_network.lua",
             "entity-fields": "state_entity_fields.lua",
+            "room-recovery": "state_room_recovery.lua",
             "mod-npcs": "state_mod_npcs.lua",
             "mod-npcs-tainted": "state_mod_npcs.lua",
             "view-costs": "state_view_costs.lua",
@@ -205,6 +216,7 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "lobby-bots": "state_lobby_bots.lua",
             "lobby-teamwork": "state_lobby_bots.lua",
             "lanbot": "state_lanbot.lua",
+            "lanbot-resources": "state_lanbot_resources.lua",
             "lanbot-campaign": "state_lanbot_campaign.lua",
             "lanbot-spiders": "state_lanbot_spiders.lua",
             "lanbot-greed": "state_lanbot_greed.lua",
@@ -253,6 +265,9 @@ def build(output, cases=CASES, *, first_floor=False, lockstep=False):
             "firstFloor": first_floor and name == "endings",
             "greedCampaign": name in ("greed", "greedier"),
         }
+        if name == "lanbot-run":
+            options["lanbotSeed"] = lanbot_seed or "YV039KQF"
+            options["lanbotCharacters"] = lanbot_characters or ["isaac", "isaac"]
         if name in ("home", "home-debug", "dogma-warning", "ascent-compat", "beast-layering"):
             options["endingRoutes"] = ["ascent"]
         elif name in ("campaign", "victory-lap", "victory-no"):
@@ -396,6 +411,37 @@ def lanbot_run_result(host, client):
                 raise ValueError(f"Invalid {name}")
         if values["split_s"] > values["simulation_s"]:
             raise ValueError("Split time exceeds observed run")
+    if any("LANBOT_RUN SUMMARY " in line for line in host):
+        summary = _attempt_values(host, "LANBOT_RUN SUMMARY ")
+        longest = float(summary["longest_split_s"])
+        if not math.isfinite(longest) or not 0 <= longest <= values["split_s"]:
+            raise ValueError("Invalid continuous split time")
+        values["seed"] = summary["seed"]
+        values["longest_split_s"] = longest
+        if "host" in summary or "guest" in summary:
+            values["characters"] = [summary["host"], summary["guest"]]
+        observations = ("key_drops", "bomb_drops", "stalls_30s")
+        if any(key in summary for key in observations):
+            for key in observations:
+                if key not in summary or int(summary[key]) < 0:
+                    raise ValueError(f"Invalid {key}")
+                values[key] = int(summary[key])
+        floors = []
+        for line in host:
+            if "LANBOT_RUN FLOOR " in line:
+                row = _attempt_values([line], "LANBOT_RUN FLOOR ")
+                floor = {key: int(row[key]) for key in ("stage", "ms", "rooms", "cleared")}
+                if min(floor.values()) < 0 or not floor["stage"]:
+                    raise ValueError("Invalid floor observations")
+                floors.append(floor)
+        if (
+            not floors
+            or floors[-1]["stage"] != values["stage"]
+            or sum(row["rooms"] for row in floors) != values["rooms"]
+            or sum(row["cleared"] for row in floors) != values["cleared_rooms"]
+        ):
+            raise ValueError("Incomplete LANBOT floor observations")
+        values["floors"] = floors
     if values["stage"] < 1 or not 0 <= values["cleared_rooms"] <= values["rooms"]:
         raise ValueError("Invalid floor or room counters")
     for role, records in (("host", host), ("client", client)):

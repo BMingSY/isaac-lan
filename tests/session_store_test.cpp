@@ -17,7 +17,30 @@ int main() {
                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     const auto path = root / "slot/session.bin";
     try {
+        isaac::runtime::LanRejoin retry;
+        const auto now = isaac::runtime::LanRejoin::Clock::now();
+        retry.retry(now, true);
+        require(!retry.due, "Unscheduled retry outside automatic recovery");
+        retry.begin(now, true);
+        retry.retry(now, true);
+        require(retry.due == now + std::chrono::milliseconds(250), "Duplicate rejoin scheduled");
+        retry.due.reset();
+        retry.retry(now, false);
+        require(!retry.due, "Game restore failure retried automatically");
+        for (auto seconds : {1, 3}) {
+            retry.retry(now, true);
+            require(retry.due == now + std::chrono::seconds(seconds), "Wrong retry backoff");
+            retry.due.reset();
+        }
+        retry.retry(now, true);
+        require(!retry.due, "LAN retry limit ignored");
+        retry.begin(now, false);
+        require(retry.due == now, "Manual request was delayed");
+        retry.due.reset();
+        retry.retry(now, true);
+        require(!retry.due, "Manual retry restarted the automatic loop");
         isaac::runtime::SessionView view;
+        view.repairing = true;
         view.simulatedPeers = 1;
         require(view.recipients(3, 3) == 1, "Stand-in frame sent to a newly ready guest");
         view.simulatedPeers = 3;
@@ -25,6 +48,7 @@ int main() {
                     view.recipients(1, 3) == 1,
                 "Roster change ignored during half frame");
         view.stop();
+        require(!view.repairing, "Room recovery leaked through stop");
         require(!view.recipients(3, 3), "Old input stream leaked through stop");
         isaac::runtime::SessionStore store(path);
         require(!store.read(), "Missing save was accepted");

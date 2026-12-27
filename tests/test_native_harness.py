@@ -250,6 +250,45 @@ def test_lanbot_run_observation_is_distinct_from_victory(special_runner, monkeyp
         assert run["outcome"] == outcome and not run["cleared"] and not run["native_ending"]
 
 
+@pytest.mark.parametrize(
+    ("case", "seed"),
+    [("lanbot", "N024KHNP"), ("lanbot-run", "notvalid"), ("lanbot-run", "N024 KHNP")],
+)
+def test_lanbot_seed_requires_a_run_and_compact_seed(special_runner, case, seed):
+    runner, _, output = special_runner
+    sys.argv.extend(["--case", case, "--lanbot-seed", seed])
+    with pytest.raises(SystemExit) as error:
+        runner.main()
+    assert error.value.code == 2
+    assert not output.exists()
+
+
+def test_lanbot_run_preserves_floor_and_party_observations():
+    from testing.special_routes import lanbot_run_result
+
+    inputs = "LANBOT_RUN PASS attempt observed move_inputs=89 shoot_inputs=39"
+    rows = [
+        "LANBOT_RUN FLOOR stage=1 ms=25000 rooms=3 cleared=2",
+        "LANBOT_RUN FLOOR stage=2 ms=7000 rooms=1 cleared=0",
+        "LANBOT_RUN SUMMARY seed=N024KHNP longest_split_s=2.5 host=magdalene guest=isaac "
+        "key_drops=2 bomb_drops=1 stalls_30s=0",
+        "LANBOT_RUN RESULT outcome=death cleared=false stage=2 rooms=4 cleared_rooms=2 "
+        "shots0=50 shots1=20 hits0=6 hits1=4 simulation_s=32.00 native_ending=true "
+        "max_stall_s=4.2 split_s=6.1 deaths=2 coin_drops=0",
+        inputs,
+    ]
+    run = lanbot_run_result(rows, [inputs])
+    assert run["seed"] == "N024KHNP" and run["characters"] == ["magdalene", "isaac"]
+    assert run["longest_split_s"] == 2.5 and run["floors"][1]["ms"] == 7000
+    assert (run["key_drops"], run["bomb_drops"], run["stalls_30s"]) == (2, 1, 0)
+    with pytest.raises(ValueError, match="Invalid bomb_drops"):
+        lanbot_run_result(
+            [line.replace("bomb_drops=1", "bomb_drops=-1") for line in rows], [inputs]
+        )
+    with pytest.raises(ValueError, match="Incomplete LANBOT floor"):
+        lanbot_run_result(rows[1:], [inputs])
+
+
 def test_lanbot_run_must_be_last(special_runner):
     runner, _, output = special_runner
     sys.argv.extend(["--case", "lanbot-run", "--case", "lanbot"])
@@ -905,6 +944,7 @@ return {
         "greed",
         "endings",
         "lanbot",
+        "lanbot_resources",
         "lobby_bots",
         "lanbot_campaign",
         "lanbot_spiders",
@@ -931,7 +971,7 @@ return {
             False,
         ),
         (["lanbot", "lanbot-campaign", "lanbot-spiders", "lanbot-greed"], False),
-        (["lanbot", "lanbot-run"], False),
+        (["lanbot", "lanbot-resources", "lanbot-run"], False),
         (["campaign", "ascent-compat"], False),
         (["local-hud", "guest-visuals", "character-revival"], False),
         (["item-room-effects", "abyss-escape", "beast-layering"], False),

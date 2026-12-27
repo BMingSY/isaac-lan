@@ -3,7 +3,7 @@ local codec = dofile(root .. "/src/bridge/sync/codec.lua")
 local schema = dofile(root .. "/src/bridge/sync/world_schema.lua")
 local trace, shared, scope, fail, waiting, epoch, roomIndex = {}, {}, nil, nil, false, 1, 84
 local current, restoredCurrent = { 0, 1 }, nil
-local reclaimWave = false
+local reclaimWave, outage = false, nil
 local function record(name)
     trace[#trace + 1] = name
     assert(fail ~= name, "failure at " .. name)
@@ -213,8 +213,11 @@ local replica = createReplica({
             assert(value == false)
         end,
     },
-    gridsApply = function()
+    gridsApply = function(_, context)
         record("grids")
+        if outage then
+            context.unavailable(outage)
+        end
     end,
     audio = {
         apply = function()
@@ -314,7 +317,20 @@ local function packet(tick, nextEpoch)
             },
         },
         slot = 1,
-        room = { true, 0, {}, {}, "music", "layout", false, current, "rails", 1, false, false },
+        room = {
+            true,
+            tick,
+            {},
+            { { 1, 3, 0, 0 }, { 9, 5, 0, tick }, { 12, 3, 0, 1 } },
+            "music",
+            "layout",
+            false,
+            current,
+            "rails",
+            1,
+            false,
+            false,
+        },
         sound = {},
         progress = "progress",
         epoch = nextEpoch or epoch,
@@ -343,6 +359,10 @@ local tick, actors, motion = replica.present("", 0)
 assert(tick == 1 and #actors == 1 and motion[123], "Room entry lost the arriving actor")
 local position, pose = replica.actorPose(player)
 assert(position.x == 10 and pose == "pose-1")
+local state, gridFrame = replica.gridState(9, 5)
+assert(state == 1 and gridFrame == 1)
+assert(replica.gridState(1, 3) == 0 and replica.gridState(12, 3) == 1)
+assert(not replica.gridState(9, 3) and not replica.gridState(8, 5))
 trace = {}
 committed, modStates = replica.apply(packet(1), 1, 0)
 assert(committed and modStates[1][4][1][2] == "1")
@@ -379,6 +399,7 @@ assert(not pcall(replica.apply, packet(3), 3, 0))
 assert(trace[#trace] == "music" and not scope)
 assert(replica.present("", 0) == 2)
 assert(select(2, replica.actorPose(player)) == "pose-2", "Exposed an uncommitted weapon pose")
+assert(replica.gridState(9, 5) == 2, "Exposed an uncommitted grid state")
 fail, trace, roomIndex = nil, {}, 85
 current = { -1, 0 }
 assert(replica.apply(packet(3), 3, 0))
@@ -386,6 +407,7 @@ assert(table.concat(trace, ",") == expected)
 replica.resetView()
 position, pose = replica.actorPose(player)
 assert(not position and not pose, "Previous room's weapon pose survived a reset")
+assert(not replica.gridState(9, 5), "Previous room's grid state survived a reset")
 epoch, roomIndex = 2, 84
 current = { 0, 0 }
 assert(not replica.apply(packet(4, 1), 4, 0))
@@ -440,6 +462,29 @@ assert(
     replica.apply(packet(34), 34, 0) and #pointers == pointerCount + 2,
     "Expired reference was retained"
 )
+-- A partial room cannot publish an ACK, actor position, sound or item.
+outage = "test missing cell"
+trace = {}
+local applied, states, invalidated = replica.apply(packet(35), 35, 1, true)
+assert(not applied and not states and invalidated and not scope and not replica.actorPose(player))
+assert(not replica.gridState(9, 5), "A rejected view retained grid state")
+assert(trace[#trace] == "grids" and replica.present("", 0) == -1)
+trace = {}
+assert(not replica.apply(packet(36), 36, 1, true) and #trace == 0)
+outage = nil
+assert(replica.apply(packet(36), 36, 1) and not refreshItems)
+assert(replica.present("", 0) == 36 and trace[#trace] == "items")
+outage = "persistent missing cell"
+for tick = 37, 38 do
+    assert(select(3, replica.apply(packet(tick), tick, 1)))
+end
+local success, detail = pcall(replica.apply, packet(39), 39, 1)
+assert(not success and detail:find("recovery exhausted") and detail:find("persistent missing cell"))
+assert(not scope)
+replica.resetView()
+assert(select(3, replica.apply(packet(40), 40, 1)))
+outage = nil
+assert(replica.apply(packet(41), 41, 1))
 replica.reset()
 local resetTick, resetActors, resetMotion = replica.present("", 0)
 assert(resetTick == -1 and #resetActors == 0 and next(resetMotion) == nil)

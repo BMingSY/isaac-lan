@@ -408,13 +408,17 @@ local function observer(view)
             return status
         end,
         _IsaacLanModules["sync/weapon_pose"],
-        royale
+        royale,
+        _IsaacLanState.gridState
     )
 end
 local observation = observer(integration)
 local bot = _IsaacLanModules["lanbot"]({
     info = native.api_info,
-    input = function(active, buttons)
+    input = function(active, buttons, bomb)
+        if active and bomb then
+            buttons = buttons | (1 << ButtonAction.ACTION_BOMB)
+        end
         assert(native.input_bot(active and 1 or 0, buttons))
     end,
     observe = observation.read,

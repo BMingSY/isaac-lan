@@ -75,4 +75,73 @@ fixture.apply("0:2", { entity(4, 2, -1) })
 assert(fixture.ref(4).Parent == fixture.ref(-1))
 fixture.apply("0:1", {})
 assert(not fixture.ref(1) and not fixture.ref(2))
+-- Applying a later row invalidates an earlier cached allocation. Never
+-- pass the retired Sprite to the link adapter, even without a new spawn.
+fixture.reset()
+local original = { entity(1, 3), entity(2, 3, 1) }
+fixture.apply("0:1", original)
+local stale = fixture.ref(1)
+local ok, err = pcall(fixture.apply, "0:1", original, false, false, nil, nil, function(_, value)
+    if value[E.id] == 2 then
+        stale.alive = false
+    end
+end)
+assert(not ok and err:find("identity missing id=1"))
+fixture.apply("0:1", original)
+assert(fixture.ref(1) ~= stale and fixture.ref(2).Parent == fixture.ref(1))
+-- Both the initial factory call and a collectible Morph can synchronously
+-- remove their result. The next allocation must own all writes and links.
+local enums = dofile(root .. "/tests/fixtures/game_enums.lua")
+local reconcile = dofile(root .. "/src/bridge/sync/entities.lua")(
+    dofile(root .. "/src/bridge/sync/fields.lua")
+)(enums.EntityType, enums.PickupVariant)
+for _, phase in ipairs({ "spawn", "morph", "persistent" }) do
+    local spawns, writes, bound, current = 0, 0, 0, nil
+    local function active(e)
+        assert(e.alive and e == current, "Touched expired pedestal")
+        writes = writes + 1
+    end
+    local context = {
+        ref = function(id)
+            if id == 1 then
+                return current
+            end
+        end,
+        entities = function()
+            return {}
+        end,
+        key = function(e)
+            return e
+        end,
+        spawn = function()
+            spawns = spawns + 1
+            current = {
+                Type = 5,
+                Variant = 100,
+                SubType = 1,
+                alive = phase == "morph" or phase == "spawn" and spawns == 2,
+                Exists = function(e)
+                    return e.alive
+                end,
+                GetData = function(e)
+                    active(e)
+                    return {}
+                end,
+            }
+            return current
+        end,
+        restorePedestal = function(e)
+            assert(e.alive)
+            e.alive = spawns == 2
+        end,
+        apply = active,
+        link = function(e)
+            assert(e == current and e.alive)
+            bound = bound + 1
+        end,
+    }
+    ok = pcall(reconcile, { entity(1, 5, 0, 100) }, context)
+    assert(spawns == 2 and ok == (phase ~= "persistent"))
+    assert(writes == (ok and 2 or 0) and bound == (ok and 1 or 0))
+end
 print("Entity reconciliation preserves references and avoids repeated bindings")

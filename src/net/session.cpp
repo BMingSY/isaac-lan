@@ -53,6 +53,7 @@ struct Session::Impl {
          initialStarted = false;
     Phase state = Phase::idle;
     std::string failure, version, fingerprint, identity, mods, hostIP;
+    bool transportLost = false;
     std::optional<CompatibilityFailure> compatibilityFailure;
     std::shared_ptr<HostResolution> resolving;
     std::shared_ptr<DatagramRoute> route;
@@ -248,7 +249,7 @@ struct Session::Impl {
                     throw;
             }
         }
-        throw std::runtime_error("Cannot connect to host");
+        throw ConnectionLost("Cannot connect to host");
     }
     void fail(const std::string& reason, bool disconnected = false) {
         if (state == Phase::failed)
@@ -256,6 +257,7 @@ struct Session::Impl {
         if (!hosting && peers[0] &&
             peers[0]->pipe->state.load(std::memory_order_acquire) == ConnectionPipe::failed)
             compatibilityFailure = peers[0]->pipe->compatibilityFailure;
+        transportLost = disconnected && !compatibilityFailure && !modFailure;
         failure = reason;
         state = Phase::failed;
         if (logger)
@@ -1658,6 +1660,9 @@ PlayerRoster Session::playerRoster() const {
             {impl->identities.begin(), impl->identities.begin() + impl->humanCount},
             botCount()};
 }
+bool Session::transportLost() const {
+    return impl->state == Phase::failed && impl->transportLost;
+}
 bool Session::canReconnect() const {
     return !lockstep() || impl->lockstep->reconnectable;
 }
@@ -1887,7 +1892,7 @@ void Session::poll() {
         if (impl->resolving) {
             if (!impl->resolving->ready.load(std::memory_order_acquire)) {
                 if (Clock::now() - impl->joinAt > Impl::joinTimeout)
-                    throw std::runtime_error("Host name resolution timed out");
+                    throw ConnectionLost("Host name resolution timed out");
                 return;
             }
             if (impl->resolving->error || impl->resolving->addresses.empty())
@@ -1927,7 +1932,7 @@ void Session::poll() {
             if (status != ConnectionPipe::connected) {
                 const auto now = Clock::now();
                 if (now - impl->joinAt > Impl::joinTimeout)
-                    throw std::runtime_error("Host connection timed out");
+                    throw ConnectionLost("Host connection timed out");
                 if (impl->nextHostAddress < impl->hostAddresses.size() && now >= impl->connectUntil)
                     impl->connectNextAddress();
                 return;
@@ -1951,7 +1956,7 @@ void Session::poll() {
                 auto& p = *impl->peers[i];
                 try {
                     if (!p.accepted && Clock::now() - p.connectedAt > std::chrono::seconds(10))
-                        throw std::runtime_error("Handshake timed out");
+                        throw ConnectionLost("Handshake timed out");
                     p.flush();
                     p.receive(
                         [&](Reader& r) {

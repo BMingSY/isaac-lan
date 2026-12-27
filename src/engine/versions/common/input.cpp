@@ -401,9 +401,10 @@ int testGamepad(lua_State* L) {
 }
 int botInput(lua_State* L) {
     const auto active = lua.checkInteger(L, 1), buttons = lua.checkInteger(L, 2);
-    const bool valid = (active == 0 || active == 1) && buttons >= 0 && buttons <= 255;
+    const bool valid =
+        (active == 0 || active == 1) && buttons >= 0 && buttons <= AutomationInput::allowed;
     if (valid)
-        automation.set(active != 0, static_cast<std::uint8_t>(buttons), renderFrame());
+        automation.set(active != 0, static_cast<std::uint16_t>(buttons), renderFrame());
     else
         automation.clear();
     lua.pushBoolean(L, valid);

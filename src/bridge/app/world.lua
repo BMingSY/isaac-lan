@@ -391,6 +391,7 @@ local transitions = assert(modules["compat/transitions"])({
     assert(modules["compat/routes/victory_lap"]),
 })
 local replica = component("sync/replica")({
+    log = Isaac.DebugString,
     applyChallenge = function(value)
         if challenges then
             challenges.apply(value)
@@ -470,9 +471,12 @@ end, function(animation, same, departureAnimations)
     end))
 end)
 function state.apply(bytes, tick, ack, betweenUpdates, stable)
-    local applied, modStates = replica.apply(bytes, tick, ack, betweenUpdates, stable)
+    local applied, modStates, invalidated = replica.apply(bytes, tick, ack, betweenUpdates, stable)
     if not applied then
-        return false
+        if invalidated then
+            state.lastTick, state.modStates = nil, nil
+        end
+        return false, invalidated
     end
     state.lastTick, state.modStates = tick, modStates
     return true
@@ -486,6 +490,7 @@ function state.present(input, sequence, detail)
     return replica.present(input, sequence, detail)
 end
 state.actorPose = replica.actorPose
+state.gridState = replica.gridState
 state.renderTether = tethers.render
 state.renderIncubus = incubus.render
 function state.render()

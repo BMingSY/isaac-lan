@@ -42,7 +42,7 @@ struct Peer : Socket {
         if (auto event = inputEvents.submit(sample))
             sendMessage(inputEventMessage(*event));
         sample.input.triggered = 0;
-        sendMessage(inputMessage(sample, inputEvents.recent()));
+        sendMessage(inputMessage(sample, inputEvents.recent(sample.sequence)));
     }
     void consumeEdges(InputFrame& input, const std::optional<InputRoom>& room) {
         if (hasInput)

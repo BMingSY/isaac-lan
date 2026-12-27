@@ -1,6 +1,7 @@
 -- Pure numeric, continuous collision prediction shared by aim and movement.
 return function(nav)
     local hazards = {}
+    local exposedHitPenalty, immediateWindow, delayedControl = 4, 0.1, 0.25
     local meleeBuffer, fixedMargin = 16, 4
     local function segments(ax, ay, bx, by, cx, cy, dx, dy)
         local ux, uy, vx, vy = bx - ax, by - ay, dx - cx, dy - cy
@@ -62,6 +63,20 @@ return function(nav)
                     end
                     local pressure = math.max(0, 1 - (distance - radius) / padding)
                     value = value + settings.risk * 0.05 * pressure * pressure
+                end
+                -- Prioritize actual body contact and imminent projectiles.
+                -- With high input lag there may be no chance to correct a
+                -- later hit either. Keep narrow near misses passable.
+                if
+                    obs.actor.protectRed
+                    and distance < radius - margin
+                    and (
+                        danger.contact
+                        or t0 < immediateWindow
+                        or (obs.controlDelay or 0) > delayedControl
+                    )
+                then
+                    value = value + settings.risk * exposedHitPenalty
                 end
                 if distance < radius then
                     value = value + settings.risk * (1 + (radius - distance) / radius)

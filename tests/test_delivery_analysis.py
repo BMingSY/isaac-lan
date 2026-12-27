@@ -91,3 +91,67 @@ def test_mixed_delivery_separates_injected_stalls_from_other_gaps():
     report = mixed_delivery(host, near, [7.5, 8.25], (0.001, 7, 1000), stall_ms=250)
     assert report["outside_stall_gap_ms"] is None
     assert "longest_outside_stall" not in report
+
+
+def test_weak_network_timer_resolution_and_blackout_windows():
+    def trace(label, times):
+        return "\n".join(f"WEAK_NET {label} tick={t} ms={ms}" for t, ms in enumerate(times, 60))
+
+    host = trace("VIEW", [900, 1000, 1090, 1570, 1890])
+    client = trace("APPLY", [1060, 1150, 1150, 1600, 1950])
+    relay = {"stall_ms": 250, "resume_times": [7.5]}
+    result = analyze_delivery(host, client, minimum_samples=5, relay=relay, anchor=(0.001, 7, 1000))
+    assert result["received_states"] == 5 and result["view_age_ms"]["duration_ms"] == 890
+    assert result["gaps_over_250ms"] == 2
+    assert result["outside_stall_over_250ms"] == 1
+    assert result["longest_outside_stall"] == {"from_tick": 63, "to_tick": 64}
+    assert result["first_fresh_view_ms"] is None  # No full observation window after resume.
+    with pytest.raises(ValueError, match="stall timing"):
+        analyze_delivery(host, client, minimum_samples=5, relay=relay)
+
+
+def test_weak_network_recovery_excludes_pre_stall_and_uncertain_ticks():
+    host = " ".join(
+        f"WEAK_NET VIEW tick={tick} ms={ms}"
+        for tick, ms in enumerate([1000, 1200, 1510, 1540, 1650, 2100], 60)
+    )
+    client = " ".join(
+        f"WEAK_NET APPLY tick={tick} ms={ms}"
+        for tick, ms in [(60, 1050), (61, 1510), (62, 1560), (64, 1710), (65, 2150)]
+    )
+    relay = {"stall_ms": 250, "resume_times": [7.5]}
+    result = analyze_delivery(host, client, minimum_samples=5, relay=relay, anchor=(0.001, 7, 1000))
+    assert result["first_fresh_view_ms"]["mean"] == 210
+    assert result["first_fresh_view_ms"]["samples"] == 1
+
+
+def test_delivery_phase_costs_use_sample_weights(tmp_path):
+    from testing.delivery import delivery_costs
+    import json
+
+    for role in ("host", "client"):
+        path = tmp_path / role / "logs/run/performance.jsonl"
+        path.parent.mkdir(parents=True)
+        names = (
+            ("world.send_wait", "world.receipt_rtt")
+            if role == "host"
+            else ("world.apply_wait", "apply")
+        )
+        path.write_text(
+            "\n".join(
+                json.dumps(
+                    {
+                        "costs": {
+                            name: dict(count=count, mean_ms=mean, max_ms=mean) for name in names
+                        }
+                    }
+                )
+                for count, mean in [(9, 1), (1, 11)]
+            )
+        )
+    report = delivery_costs(tmp_path)
+    assert set(report) == {"world.send_wait", "world.receipt_rtt", "world.apply_wait", "apply"}
+    assert report["world.send_wait"] == dict(samples=10, mean_ms=2, max_ms=11)
+    path.unlink()
+    with pytest.raises(ValueError, match="Missing performance samples"):
+        delivery_costs(tmp_path)

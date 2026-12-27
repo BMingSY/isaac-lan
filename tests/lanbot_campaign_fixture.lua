@@ -181,6 +181,13 @@ for _, host in ipairs({ true, false }) do
         IsPaused = function()
             return paused
         end,
+        GetSeeds = function()
+            return {
+                GetStartSeedString = function()
+                    return "N024 KHNP"
+                end,
+            }
+        end,
         GetLevel = function()
             return {
                 GetStage = function()
@@ -487,6 +494,8 @@ for _, host in ipairs({ true, false }) do
             saves = saves + 1
             return true
         end
+        env._IsaacLanTest.lanbotSeed = "N024KHNP"
+        env._IsaacLanTest.lanbotCharacters = { "isaac", "isaac" }
         local run = assert(loadfile(root .. "/tests/state_lanbot_run.lua", "t", env))()
         native.net_gate(nil, function() end)
         env._IsaacLanFrame()
@@ -530,6 +539,8 @@ for _, host in ipairs({ true, false }) do
         local count = ("move_inputs=%d shoot_inputs=%d"):format(expected, expected)
         assert(run.done() and text:find("PASS attempt observed " .. count, 1, true), text)
         if host then
+            assert(text:find("SUMMARY seed=N024KHNP longest_split_s=", 1, true))
+            assert(text:find("FLOOR stage=1 ", 1, true))
             assert(
                 text:find(
                     "RESULT outcome=" .. reason .. " cleared=" .. tostring(reason == "win"),

@@ -372,6 +372,8 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 ## HUD 与本机输入
 
+内部绑定 `input_bot(active, buttons)` 只接受开关值 0 或 1、位图 0 至 511。低八位替换移动和射击，第 8 位合并到真人炸弹动作。无效参数或关闭时清除托管输入。预测采样不消费按下边沿，超过三个渲染帧未刷新时清空动作。房主调用 `_IsaacLanTakeover` 时分别接收逐席移动射击字节串、接管席位掩码和投弹席位掩码。投弹权限取原始大厅机器人名单与缺席名单的交集，在合并临时接管席位前校验。绑定只传数值和字节串，不借用游戏对象。
+
 忏悔＋的 Online 项打开模式选择。「Steam 联机」和「局域网联机」进入各自的 Mod 菜单，明确选择「官方联机」才交回原版。前端按鼠标按下时的窗口客户区坐标命中菜单行。同帧出现确认动作时仅执行被点击的行。标题、选档和其他原生页面仍由游戏处理。忏悔使用独立菜单入口。[共享前端](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/frontend.cpp) · [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/frontend.cpp) · [忏悔主菜单入口](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#主菜单入口)
 
 [小地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/minimap.cpp)在房间绘制前借用本机视角刷新缓存，绘制时只观察纹理四边形并发布普通投影值。忏悔＋的地图为 `Game+0x25ee0`，两配置为 `+0x18/+0x178`；纹理虚表 `+0x10` 接收源、目标和透明参数并清栈 12 字节，宽高为纹理 `+0x10/+0x14`，alpha 为目标第 12 个 float。纹理 ABI 由[忏悔＋适配](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/minimap.cpp)持有，不用于[忏悔绘制](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend-repentance.md#小地图绘制)。地图切换只失效缓存归属，不复制或释放原生纹理。
