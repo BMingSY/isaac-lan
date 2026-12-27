@@ -12,6 +12,7 @@ local walkingAcceleration, reverseAcceleration = 0.6, 0.04
 local correctionTime, correctionSpeed = 0.06, 120
 local brakingStart, maxPendingTime = 0.35, 0.5
 local turnLookahead, maxTurnOffset = 1 / 30, 8
+local delayedTurnLookahead, maxTurnCorrectionShare = 2.5 / nativeRate, 0.5
 local releaseLookahead, maxReleaseOffset = 1 / nativeRate, 2
 local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
 local releaseGrace, delayedInput = 1 / 30, 0.1
@@ -194,6 +195,7 @@ local function clipVelocity(self, wanted, accepted)
         if inward > 0 then
             self.velocity = Vector(self.velocity.X - inward * x, self.velocity.Y - inward * y)
         end
+        return true
     end
 end
 local function advance(self, input, resolve)
@@ -201,7 +203,7 @@ local function advance(self, input, resolve)
         self.velocity = zero()
         return
     end
-    local elapsed = input.dt
+    local elapsed, constrained = input.dt, false
     while elapsed > 0 do
         local dt = math.min(elapsed, 1 / nativeRate)
         -- Grid/creep friction is applied before position integration and walking
@@ -216,6 +218,7 @@ local function advance(self, input, resolve)
         if normal then
             local inward = dot(wanted - self.authority, normal)
             if inward > 0 then
+                constrained = true
                 wanted = wanted - normal * inward
                 self.velocity = self.velocity - normal * math.max(0, dot(self.velocity, normal))
             end
@@ -224,14 +227,16 @@ local function advance(self, input, resolve)
         if resolve then
             position, limited = resolve(self.position, wanted)
             if limited then
+                constrained = true
                 self.velocity = (position - self.position) * (1 / dt)
             else
-                clipVelocity(self, wanted, position)
+                constrained = clipVelocity(self, wanted, position) or constrained
             end
         end
         self.position = position
         elapsed = elapsed - dt
     end
+    return constrained
 end
 local function beginSteering(self, direction, locked)
     if locked then
@@ -266,6 +271,13 @@ local function beginSteering(self, direction, locked)
         then
             self.turnDirection = self.brakingAxis * -1
             self.turnDistance = 0
+            self.turnLookahead = releasing and releaseLookahead or turnLookahead
+            if reversing and self.pendingTime >= delayedInput then
+                -- Spread the bounded preview over braking instead of spending
+                -- it halfway through a fast turn and lurching forward again.
+                local speed = math.max(1, dot(self.velocity, self.brakingAxis))
+                self.turnLookahead = math.min(delayedTurnLookahead, maxTurnOffset / speed)
+            end
         else
             self.turnDirection = nil
         end
@@ -273,7 +285,7 @@ local function beginSteering(self, direction, locked)
         self.brakingAxis = nil
     end
 end
-local function reconcile(self, direction, dt)
+local function reconcile(self, direction, dt, start)
     local distance = math.sqrt(self.correction:LengthSquared())
     -- Match the decay of a released body's inertia. Faster correction can
     -- pull it backwards or accelerate it when delayed samples catch up.
@@ -292,6 +304,12 @@ local function reconcile(self, direction, dt)
     self.correctionStep = distance * (1 - decay)
     if axis then
         local limit = correctionSpeed * dt * math.max(0, self.brakingTime / correctionRamp)
+        -- A fast turn can exhaust its preview as native velocity changes
+        -- sign. Retiring the lead must not reverse the first steps back.
+        if dot(direction, axis) < 0 and dot(self.velocity, axis) < 0 then
+            local traveled = math.max(0, dot(start - self.position, axis))
+            limit = math.min(limit, traveled * maxTurnCorrectionShare)
+        end
         local excess = -dot(self.correction, axis) * (1 - decay) - limit
         if excess > 0 then
             correction = correction - axis * excess
@@ -309,7 +327,11 @@ local function reconcile(self, direction, dt)
         local opposing = dot(self.correction - correction, impact)
         if opposing > 0 and dot(self.velocity, impact) > 0 then
             local weight = math.max(0, math.min(1, (self.impactRemaining - dt) / impactBlend))
-            correction = correction + impact * (opposing * weight)
+            -- The hit can slow down before the correction ramp completes.
+            -- Do not pull farther back than this step of actual recoil.
+            local travel = math.max(0, dot(self.position - start, impact))
+            local allowed = math.min(travel, opposing) * (1 - weight)
+            correction = correction + impact * (opposing - allowed)
             self.correctionStep = math.sqrt((self.correction - correction):LengthSquared())
         end
         self.impactRemaining = self.impactRemaining - dt
@@ -337,7 +359,7 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     local turn = self.turnDirection
     local enteringSpeed = turn and dot(self.velocity, turn)
     local releasing = turn and direction:LengthSquared() == 0
-    local start = releasing and self.position
+    local start, constrained = self.position, false
     self.previousDirection = locked and zero() or direction
     if sequence > self.acknowledged then
         local elapsed = 0
@@ -371,7 +393,7 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
             }
             self.pending[#self.pending + 1] = input
             self.pendingTime = self.pendingTime + elapsed
-            advance(self, input, resolve)
+            constrained = advance(self, input, resolve)
             input.position, input.velocity = self.position, self.velocity
             if #self.pending > maxHistory then
                 local evicted = table.remove(self.pending, 1)
@@ -385,7 +407,7 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         -- New local sequence numbers alone cannot renew the prediction budget.
         self.velocity = zero()
     end
-    local correction = reconcile(self, direction, dt)
+    local correction = reconcile(self, direction, dt, start)
     -- Show only the acceleration produced by this input. A replay can replace
     -- the entry velocity with an old sample and must not advance the preview.
     -- Settle its lead within the same correction budget to avoid a second pull.
@@ -398,11 +420,8 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         local along = dot(self.velocity, turn)
         local gained = math.max(0, math.min(0, along) - enteringSpeed)
         local limit = releasing and maxReleaseOffset or maxTurnOffset
-        local lead = math.min(
-            limit - self.turnDistance,
-            gained * (releasing and releaseLookahead or turnLookahead)
-        )
-        if releasing then
+        local lead = math.min(limit - self.turnDistance, gained * self.turnLookahead)
+        if releasing or constrained then
             -- A wall may have absorbed the entire velocity change. Only
             -- shorten visible coasting, never show motion away from contact.
             lead = math.min(lead, math.max(0, dot(start - self.position, turn)))
