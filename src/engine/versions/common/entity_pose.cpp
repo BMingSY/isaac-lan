@@ -7,6 +7,7 @@
 #include "core/animation_pose.h"
 #include "net/protocol.h"
 #include "runtime/session.h"
+#include <algorithm>
 #include <bit>
 #include <cmath>
 
@@ -68,7 +69,10 @@ unsigned checkedSumptoriumCharge(unsigned ticks) {
         throw std::runtime_error("Invalid Sumptorium charge");
     return ticks;
 }
+// Native item timers increment while the previous count is at most 150.
+constexpr int maxItemCharge = 151;
 struct Pose {
+    std::array<int, itemChargeCount> itemCharges{};
     std::array<bool, 2> flags{};
     unsigned blinkTime = 0, damageCooldown = 0, nightLightAngle = 0, sumptoriumCharge = 0;
     std::array<Weapon, weaponSlots> weapons{};
@@ -109,6 +113,11 @@ Pose decode(lan::Reader& reader) {
         layer.body = boolean(reader);
     }
     value.sumptoriumCharge = checkedSumptoriumCharge(reader.u8());
+    for (auto& ticks : value.itemCharges) {
+        ticks = reader.u8();
+        if (ticks > maxItemCharge)
+            throw std::runtime_error("Invalid item charge");
+    }
     reader.finish();
     return value;
 }
@@ -160,6 +169,8 @@ int actorPose(lua_State* L) {
                 writer.u8(at<bool>(layer, b.body));
             }
             writer.u8(checkedSumptoriumCharge(at<unsigned>(player, b.sumptoriumCharge)));
+            for (auto offset : b.itemCharges)
+                writer.u8(std::clamp(at<int>(player, offset), 0, maxItemCharge));
             lua.pushLString(L, reinterpret_cast<const char*>(writer.bytes.data() + 1),
                             writer.bytes.size() - 1);
             return 1;
@@ -192,6 +203,8 @@ int actorPose(lua_State* L) {
         at<unsigned>(player, b.damageCooldown) = value.damageCooldown;
         at<unsigned>(player, b.nightLightAngle) = value.nightLightAngle;
         at<unsigned>(player, b.sumptoriumCharge) = value.sumptoriumCharge;
+        for (unsigned i = 0; i < itemChargeCount; ++i)
+            at<int>(player, b.itemCharges[i]) = value.itemCharges[i];
         for (unsigned i = 0; i < weaponSlots; ++i) {
             const auto& pose = value.weapons[i];
             if (!pose.present)

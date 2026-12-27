@@ -13,6 +13,43 @@ local function report(text)
     Isaac.DebugString("LAN_NETWORK " .. text)
 end
 local frame = _IsaacLanFrame
+local itemBars = _IsaacLanTest and _IsaacLanTest.itemChargeBars
+local originalBars = Options.ChargeBars
+local items = {
+    CollectibleType.COLLECTIBLE_MAW_OF_THE_VOID,
+    CollectibleType.COLLECTIBLE_REVELATION,
+    CollectibleType.COLLECTIBLE_MONTEZUMAS_REVENGE,
+}
+local itemProgress, itemReady, itemReset, reenabled = {}, {}, {}, {}
+local function checkBars(t, slot)
+    local player = Isaac.GetPlayer(slot)
+    local sprites = assert(native.actor_sprites(slot, player:GetSprite()))
+    local lines = {}
+    for index, item in ipairs(items) do
+        -- Two weapon sprites precede the item-specific sprites.
+        local sprite = sprites[5 + index]
+        local name, progress = sprite:GetAnimation(), sprite:GetFrame()
+        lines[index] = name .. "/" .. progress
+        local charged = name == "Charged" or name == "StartCharged"
+        if t > 110 and t < 220 and name == "Charging" and progress > 0 then
+            itemProgress[item] = true
+        elseif t < 220 and charged then
+            itemReady[item] = true
+        elseif t > 240 and t < 255 and name == "Disappear" then
+            itemReset[item] = true
+        elseif t > 310 and t < 335 then
+            assert(not charged and name ~= "Charging", "Local charge bar setting was ignored")
+        elseif t > 370 and t < 410 and charged then
+            assert(
+                Game():GetLevel():GetCurrentRoomIndex() ~= Game():GetLevel():GetStartingRoomIndex()
+            )
+            reenabled[item] = true
+        end
+    end
+    if t % 10 == 0 then
+        report("ITEM_BARS tick=" .. t .. " " .. table.concat(lines, " "))
+    end
+end
 local renders, linked, chosen, finished, charged = 0, false, false, false, 0
 function _IsaacLanFrame()
     renders = renders + 1
@@ -29,13 +66,29 @@ function _IsaacLanFrame()
     if host and s.phase == 2 and s.players == 2 and s.ready0 == 1 and s.ready1 == 1 then
         _IsaacLanCommand("start", "LBCD0G4M:0:0:0:0:0")
     end
-    native.test_gamepad(not host and s.verified >= 100 and s.verified < 220 and 8192 or 0)
+    local tick = s.verified
+    local holding = tick >= 100 and tick < 220 or itemBars and tick >= 280 and tick < 410
+    native.test_gamepad(not host and holding and 8192 or 0)
+    if itemBars and s.prepared and tick >= 80 and not finished then
+        Options.ChargeBars = tick < 275 or (not host and tick >= 340)
+    end
     if s.phase == 4 or s.phase == 9 then
         report("FAILED " .. s.error)
     end
-    if s.verified >= 320 and not finished then
+    if tick >= (itemBars and 460 or 320) and not finished then
         if not host then
             assert(charged > 10, "Native charge state was not exercised")
+            if itemBars then
+                for _, item in ipairs(items) do
+                    assert(itemProgress[item], "Missing item charging progress " .. item)
+                    assert(itemReady[item], "Missing charged item " .. item)
+                    assert(itemReset[item], "Charge UI stuck after release " .. item)
+                    assert(
+                        reenabled[item],
+                        "No charge after changing rooms and enabling UI " .. item
+                    )
+                end
+            end
         end
         finished = true
         report("PASS guest native charged weapon")
@@ -65,6 +118,11 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             Options.ChargeBars = true
             local p = Isaac.GetPlayer(1)
             p:AddCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE)
+            if itemBars then
+                for _, item in ipairs(items) do
+                    p:AddCollectible(item, 0, false)
+                end
+            end
             assert(
                 p.ControllerIndex == 2 and p:HasCollectible(CollectibleType.COLLECTIBLE_BRIMSTONE),
                 "Brimstone fixture did not equip the guest actor: controller="
@@ -74,9 +132,24 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                     .. " owned="
                     .. p:GetCollectibleNum(CollectibleType.COLLECTIBLE_BRIMSTONE, true)
             )
-            p:SetMinDamageCooldown(10000)
+            if not itemBars then
+                p:SetMinDamageCooldown(10000)
+            end
             p.Position = Vector(400, 240)
             Isaac.GetPlayer(0).Position = Vector(180, 240)
+        end
+        if itemBars and t == 260 then
+            -- Leave the authority looking at the starting room for the second hold.
+            local rooms = Game():GetLevel():GetRooms()
+            local destination
+            for i = 0, rooms.Size - 1 do
+                local d = rooms:Get(i)
+                if d.Data and d.Data.Type == RoomType.ROOM_TREASURE then
+                    destination = d.SafeGridIndex
+                    break
+                end
+            end
+            assert(native.rooms_teleport(1, assert(destination), 0))
         end
         if t == 100 then
             report("CHARGE_INPUT_BEGIN")
@@ -102,10 +175,15 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if restore(bytes, t, ack, betweenUpdates, stable) == false then
             return false
         end
-        Options.ChargeBars = true
+        if not itemBars then
+            Options.ChargeBars = true
+        end
         local v = _IsaacLanState.decode(bytes, stable)
         for _, actor in ipairs(v[9]) do
             if actor[2] == 2 and actor[6] then
+                if itemBars and t >= 80 then
+                    checkBars(t, actor[1])
+                end
                 local expected = weapons(actor[6])
                 local actual =
                     weapons(assert(native.actor_pose(Isaac.GetPlayer(actor[1]):GetSprite())))
@@ -151,6 +229,10 @@ end
 
 -- Explicit test-only lifecycle consumed by both suite coordinators.
 return {
+    cleanup = function()
+        Options.ChargeBars = originalBars
+        native.test_gamepad(0)
+    end,
     done = function()
         return finished
     end,

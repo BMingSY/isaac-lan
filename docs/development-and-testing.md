@@ -328,6 +328,8 @@ python tools/engine_test.py run special-routes -- \
 
 `motion` 在固定房间检查连续移动、障碍物接触及拆除后的通行；夹具临时关闭并锁住出口，核对两端始终位于起始房间和维度，结束时恢复门状态。意外换房直接报告房间前提失效，不继续使用原房间的障碍物断言。
 
+`item-charge-bars` 让客机同时持有虚空之喉、启示、蒙特祖马的复仇和硫磺火。检查同房蓄力、蓄满和松手，随后客机单独移至宝箱房，在双方都关闭蓄力条后仅由客机重新打开。用 `--record --heap-check` 对照两端原生图标及客机独立显示设置。
+
 `attached-motion` 用正常客机移动、点按、蓄力和松键覆盖骸骨、妈刀、圣剑、硫磺火、科技、科技 X 与虚空之喉。它检查武器相对预测身体的位置、激光世界路径／终点及命中特效，并确认独立激光不被绑定到身体。推荐与 `--latency-ms 75 --record-client --heap-check` 配合；场景逐项核对两端实际生成的攻击，不以仅完成会话视为通过。
 
 `attack-response` 测量普通泪弹、硫磺火、妈刀、科技 X、三眼、20/20、四眼蜘蛛、豆浆与圣剑的按键至朝向、初次泪弹、蓄力和松键显示时间，核对预测弹接管及真实实体归属；三眼、20/20、四眼蜘蛛在首次开火前开始持续走射，必须观察到移动中的多发预览；`attack-mirror` 在水层镜面房间复用普通泪弹检查。使用 `--latency-ms 40 --performance --record-client --heap-check`，中继每方向延迟 40 ms，合计约 80 ms RTT。可与 `motion`、`mirror-camera`、`attached-motion` 在同一对进程运行；画面需对照镜像位置与接管前后弹幕。离线检查为 `presentation.attack-prediction`、`presentation.attacks` 及 Windows `native.pause-menu`，覆盖冷却、重复确认、缺失早期发射与抖动后的匹配、固定多发、取消、换武器、超时、视图清理和输入作用域恢复。
