@@ -1,9 +1,8 @@
 local testInput = assert(_IsaacLanTestInput)
 local native = assert(_IsaacLan)
 local owner = { Name = "Isolated current-floor reconnect regression" }
-local file = assert(io.open("./lan-test-role.txt", "r"))
-local host = file:read("*l") == "host"
-file:close()
+local config = assert(_IsaacLanTest)
+local host, port = config.host, config.port
 local renders, starts = 0, 0
 local linked, chosen, finished = false, false, false
 local departed = false
@@ -25,7 +24,7 @@ Isaac.AddCallback(owner, ModCallbacks.MC_POST_GAME_STARTED, function(_, continue
     report("GAME_STARTED continued=" .. tostring(continued))
 end)
 local startEngine = native.net_engine_start
-local readyPath = "D:/isaac-lan-lab/host-001/game/lan-test-loader-ready.txt"
+local readyPath = assert(config.loaderReadyPath)
 if host then
     os.remove(readyPath)
 end
@@ -38,9 +37,6 @@ native.net_engine_start = function(...)
     end
     return startEngine(...)
 end
-local portFile = assert(io.open("./lan-test-menu-port.txt", "r"))
-local port = portFile:read("*l")
-portFile:close()
 local baseFrame = _IsaacLanFrame
 function _IsaacLanFrame()
     renders = renders + 1

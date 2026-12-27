@@ -7,6 +7,28 @@
 #include <optional>
 
 namespace isaac::lan {
+// Repeating an old ACK proves nothing about a new view. After silence, give
+// only the first newly applied view one earlier repeat, superseded on change.
+class AppliedReceiptTimer {
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto repeat = std::chrono::milliseconds(100);
+    static constexpr auto interrupted = 2 * repeat;
+    static constexpr auto earlyRepeat = std::chrono::milliseconds(25);
+    std::optional<Clock::time_point> changedAt;
+    Clock::time_point due{};
+
+  public:
+    bool send(bool changed, Clock::time_point now) {
+        if (!changed && (!changedAt || now < due))
+            return false;
+        const bool resumed = changed && changedAt && now - *changedAt >= interrupted;
+        if (changed)
+            changedAt = now;
+        due = now + (resumed ? earlyRepeat : repeat);
+        return true;
+    }
+};
+
 // Per-connection realtime byte budget. Control/input traffic does not wait for
 // these tokens. All time is supplied by the caller so impaired links are testable.
 class WorldPacing {

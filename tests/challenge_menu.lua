@@ -611,6 +611,22 @@ for _, phase in ipairs({ 1, 7, 9, 4 }) do
     assert(labels["重连游戏"] and labels["离开游戏"] and not labels["暂停全队"])
     assert(not labels["方向选择 · 确认进入 · 返回退出"])
 end
+do
+    -- The native exit can finish without changing the failed phase. A
+    -- selection left on Leave during loading must not survive into Retry.
+    status.prepared = true
+    local function recoveryKey(key, mx, my, click)
+        return _IsaacLanMenuRender(false, false, key, "", mx, my, click, "", "")
+    end
+    recoveryKey(40, -1000, -1000, false)
+    status.prepared = false
+    recoveryKey(0, 80, 188, false)
+    recoveryKey(13, 80, 188, false)
+    assert(commands[#commands][1] == "reconnect", "Return activated Leave after recovery")
+    recoveryKey(40, 80, 188, false)
+    recoveryKey(13, 80, 188, false)
+    assert(commands[#commands][1] == "leave", "Cannot deliberately leave after recovery")
+end
 status.hosting, status.recovering, status.prepared, status.phase = 0, false, true, 3
 assert(
     not _IsaacLanMenuRender(false, true, 0, "", -1000, -1000, false, "", ""),

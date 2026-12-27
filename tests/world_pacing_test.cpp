@@ -25,6 +25,20 @@ static void budget() {
 }
 
 static void feedback() {
+    AppliedReceiptTimer receipts;
+    const auto t = Clock::time_point{};
+    require(!receipts.send(false, t) && receipts.send(true, t) && !receipts.send(false, t + 25ms) &&
+                receipts.send(false, t + 100ms),
+            "Ordinary views changed ACK cadence");
+    require(receipts.send(true, t + 260ms) && !receipts.send(false, t + 280ms) &&
+                receipts.send(false, t + 285ms) && !receipts.send(false, t + 310ms) &&
+                receipts.send(false, t + 385ms),
+            "Recovery did not repeat the first ACK exactly once at short delay");
+    require(receipts.send(true, t + 510ms) && receipts.send(true, t + 530ms) &&
+                !receipts.send(false, t + 535ms),
+            "New view failed to supersede the early ACK");
+    receipts = {};
+    require(!receipts.send(false, t + 1s), "Reset repeated an old receipt");
     WorldPacing pacing;
     auto now = Clock::time_point{};
     const auto initial = pacing.bytesPerSecond();

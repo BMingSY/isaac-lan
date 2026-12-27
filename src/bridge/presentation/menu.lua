@@ -238,6 +238,14 @@ function _IsaacLanMenuRender(
     local mouse = Vector(mx - origin.X, my - origin.Y)
     local moved = (mouse - previousMouse):LengthSquared() > 1
     previousMouse = mouse
+    -- A failed guest can spend several renders leaving the native game.
+    -- Give the newly enabled retry row focus even if the phase didn't
+    -- change. A real click or explicit navigation still selects Leave.
+    local retryReady = status.recovering and phase == Phase.failed and not status.prepared
+    if retryReady and not ui.retryReady then
+        ui.selection, moved = 1, false
+    end
+    ui.retryReady = retryReady
     local function pos(x, y)
         return origin + Vector(x, y)
     end

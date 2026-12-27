@@ -9,6 +9,27 @@ from datagram_relay import DatagramRelay
 
 
 class DatagramRelayTest(unittest.TestCase):
+    def test_independent_links_stagger_stalls_and_keep_separate_limits(self):
+        profile = {"stall_every_ms": 4000, "stall_ms": 250, "downstream_bytes_per_second": 32768}
+        first = DatagramRelay(0, 12345, 45, lane=0, lanes=2)
+        second = DatagramRelay(0, 12345, 45, lane=1, lanes=2)
+        try:
+            for link in (first, second):
+                link.configure(profile, 45)
+            self.assertIsNone(second.stall_end(100, 102))
+            self.assertEqual(first.stall_end(100, 104), 104.25)
+            self.assertIsNone(second.stall_end(100, 104))
+            self.assertIsNone(first.stall_end(100, 104.25))
+            self.assertIsNone(first.stall_end(100, 106))
+            self.assertEqual(second.stall_end(100, 106.1), 106.25)
+            first.configure({}, 0)
+            self.assertIsNone(first.stall_end(100, 108))
+            self.assertEqual(second.stall_end(100, 110), 110.25)
+            self.assertEqual(second.settings()["downstream_bytes_per_second"], 32768)
+        finally:
+            first.close()
+            second.close()
+
     def test_bandwidth_queue_does_not_starve_full_size_datagrams(self):
         server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         server.bind(("127.0.0.1", 0))

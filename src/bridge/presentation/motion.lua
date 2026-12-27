@@ -4,6 +4,7 @@ return function(fields)
     local MAX_EXTRAPOLATION = 0.1
     local WORLD_RATE = 30
     local STRAIGHT_LIMIT, STRAIGHT_DISTANCE = 5 / WORLD_RATE, 12
+    local PROJECTILE_LIMIT, PROJECTILE_DISTANCE = 7 / WORLD_RATE, 28
     local STRAIGHT_SAMPLES, POSITION_TOLERANCE = 2, 0.25
     local TELEPORT_DISTANCE = 96
     local CORRECTION_TIME, BRAKING_CORRECTION_TIME = 1 / 30, 1 / 60
@@ -58,7 +59,7 @@ return function(fields)
             track.presented, track.presentedAt = value, now
             return value
         end
-        local function track(prior, position, velocity, now, tick, rate, npc)
+        local function track(prior, position, velocity, now, tick, rate, npc, projectile)
             if prior and tick <= prior.tick then
                 return prior
             end
@@ -103,10 +104,14 @@ return function(fields)
                 if interval <= STRAIGHT_LIMIT and dx * dx + dy * dy <= POSITION_TOLERANCE ^ 2 then
                     straight = math.min(STRAIGHT_SAMPLES, (prior.straight or 0) + 1)
                     if straight == STRAIGHT_SAMPLES and now - at + interval > MAX_EXTRAPOLATION then
+                        -- On a delayed link a fast incoming shot can already
+                        -- be older than its prediction window when it arrives.
+                        -- Cover at most one measured interval after receipt.
+                        local distance = projectile and PROJECTILE_DISTANCE or STRAIGHT_DISTANCE
                         horizon = math.min(
-                            STRAIGHT_LIMIT,
+                            projectile and PROJECTILE_LIMIT or STRAIGHT_LIMIT,
                             now - at + interval,
-                            MAX_EXTRAPOLATION + STRAIGHT_DISTANCE / math.sqrt(vx * vx + vy * vy)
+                            MAX_EXTRAPOLATION + distance / math.sqrt(vx * vx + vy * vy)
                         )
                     end
                 end
@@ -119,11 +124,19 @@ return function(fields)
                     or now - at > MAX_EXTRAPOLATION
                     or prior.correctionSpeed ~= nil
                 local px, py = coordinates(prior, now)
-                if braking and prior.presented and now - prior.presentedAt <= MAX_EXTRAPOLATION then
+                local reversed = projectile
+                    and prior.straight == STRAIGHT_SAMPLES
+                    and vx * prior.vx + vy * prior.vy <= 0
+                if
+                    (braking or reversed)
+                    and prior.presented
+                    and now - prior.presentedAt <= MAX_EXTRAPOLATION
+                then
                     -- A braking/knockback update has invalidated the old
                     -- velocity. Anchor to the last displayed point, without
                     -- inventing another forward step before reconciling it.
                     px, py = prior.presented.X, prior.presented.Y
+                    braking = true
                 end
                 cx, cy = px - (x + vx * travel), py - (y + vy * travel)
                 if cx * cx + cy * cy >= TELEPORT_DISTANCE ^ 2 then

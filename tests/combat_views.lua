@@ -8,6 +8,56 @@ local fixture = dofile(root .. "/tests/fixtures/codec_view.lua")(root)
 local view = fixture.view()
 local E, R, A, S = fields.entity, fields.room, fields.actor, fields.sprite
 local sample = codec.encode(fixture.entity(1))
+do
+    local rows = {}
+    for i = 1, 96 do
+        rows[i] = fixture.entity(i)
+        rows[i][E.type] = types.ENTITY_PROJECTILE
+    end
+    local current, memo = fixture.view(1, rows), { [rows] = false }
+    local bodies = 0
+    local function count(value, cache)
+        if #value == #rows then
+            bodies = bodies + 1
+        end
+        return codec.encode(value, cache)
+    end
+    local function noTears()
+        error("Unexpected tear")
+    end
+    local first = frame.encode(current, schema, count, memo, noTears)
+    assert(frame.encode(current, schema, count, memo) == first and bodies == 1)
+    current.tick = current.tick + 1
+    assert(frame.encode(current, schema, count, memo) ~= first and bodies == 2)
+    frame.encode(current, schema, count, memo, noTears)
+    assert(bodies == 2, "Peer budget duplicated hostile projectile work")
+    rows[1][E.type] = types.ENTITY_TEAR
+    local function reduce(tear)
+        tear[E.shadow] = "limited"
+    end
+    for _, limitedFirst in ipairs({ false, true }) do
+        local shared = { [rows] = false }
+        local firstShot
+        local function inspect(value, cache)
+            if #value == #rows then
+                if firstShot then
+                    assert(
+                        value[2] == firstShot,
+                        "Mixed room projected the same hostile shot twice"
+                    )
+                end
+                firstShot = value[2]
+            end
+            return codec.encode(value, cache)
+        end
+        for _, limited in ipairs({ limitedFirst, not limitedFirst, limitedFirst }) do
+            local budget = limited and reduce
+            local expected = frame.encode(current, schema, codec.encode, nil, budget)
+            assert(frame.encode(current, schema, inspect, shared, budget) == expected)
+        end
+        assert(firstShot and rows[1][E.shadow] ~= "limited")
+    end
+end
 for _, count in ipairs({ 0, 7, 8, 63, 64, 100 }) do
     local rows = {}
     for i = 1, count do

@@ -116,8 +116,7 @@ def analyze_delivery(host_log, client_log, *, minimum_samples=100, relay=None, a
             raise ValueError("Missing relay stall timing evidence")
         resumes, errors = _resumes(sources[applied[0][0]], relay["resume_times"], anchor)
         result.update(_outside_stalls(applied, resumes, errors, relay["stall_ms"]))
-        fresh = _fresh_view_samples(sorted(sources.items()), applied, resumes, errors)
-        result["first_fresh_view_ms"] = distribution(fresh) if fresh else None
+        result.update(_recovery(sorted(sources.items()), applied, resumes, errors))
     return result
 
 
@@ -187,29 +186,43 @@ def bandwidth_readings(text):
     return values
 
 
-def _fresh_view_samples(host, guest, resumes, errors):
+def _recovery(host, guest, resumes, errors):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
-    samples = []
+    samples, following, second = [], [], []
     for resumed in resumes:
         if resumed < max(host[0][1], guest[0][1]) or resumed + 500 > min(host[-1][1], guest[-1][1]):
             continue
         first = next((n for n, ms in host if ms >= resumed + errors), None)
-        applied = next((ms for n, ms in guest if first is not None and n >= first), None)
-        if applied is None:
+        index = next(
+            (i for i, (n, _) in enumerate(guest) if first is not None and n >= first), None
+        )
+        if index is None:
             raise ValueError("No fresh view after the relay resumed")
+        applied = guest[index][1]
         samples.append(applied - resumed)
-    return samples
+        # Keep the original first-view denominator even when the log ends
+        # before another application. A missing follow-up is not a zero gap.
+        if index + 1 < len(guest):
+            following.append(guest[index + 1][1] - applied)
+            second.append(guest[index + 1][1] - resumed)
+    return {
+        "first_fresh_view_ms": distribution(samples) if samples else None,
+        "second_fresh_view_ms": distribution(second) if second else None,
+        "follow_up_gap_ms": distribution(following) if following else None,
+        "follow_up_over_100ms": sum(gap > 100 for gap in following),
+    }
 
 
 def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
     host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
     resumes, errors = _resumes(host[0][1], resume_times, anchor)
-    samples = _fresh_view_samples(host, guest, resumes, errors)
     report = {
         "clock_uncertainty_ms": errors,
-        "first_fresh_view_ms": distribution(samples),
+        **_recovery(host, guest, resumes, errors),
         **update_gaps(guest),
     }
+    if not report["first_fresh_view_ms"]:
+        raise ValueError("No complete recovery window in the mixed run")
     if stall_ms is not None:
         report.update(_outside_stalls(guest, resumes, errors, stall_ms))
     return report

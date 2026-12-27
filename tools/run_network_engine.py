@@ -53,6 +53,9 @@ def main():
     parser.add_argument("--client", type=Path, required=True)
     parser.add_argument("--extra-client", type=Path, action="append", default=[])
     parser.add_argument(
+        "--independent-relays", type=int, help="Give each of the first N guests its own UDP link"
+    )
+    parser.add_argument(
         "--direct-extra-clients",
         action="store_true",
         help="Apply the relay only to the first guest",
@@ -326,8 +329,18 @@ def main():
         parser.error("Latency fixture requires delay 1..1000 and an available following port")
     if args.direct_extra_clients and (not args.extra_client or not args.latency_ms):
         parser.error("--direct-extra-clients requires a relay and at least two guests")
+    if args.independent_relays is not None and (
+        not args.latency_ms
+        or args.direct_extra_clients
+        or not 1 <= args.independent_relays <= len(args.extra_client) + 1
+        or args.menu_port + args.independent_relays > 65535
+    ):
+        parser.error("Independent relays require guests, latency and one free port per link")
 
     def peer_port(role):
+        if args.independent_relays:
+            index = roles.index(role)
+            return args.menu_port + (index if index <= args.independent_relays else 0)
         relayed = role == "client" or (role != "host" and not args.direct_extra_clients)
         return args.menu_port + int(bool(args.latency_ms) and relayed)
 
@@ -607,7 +620,7 @@ def main():
                 raise RuntimeError(f"Native solo character menu was not reached: {snapshot}")
             control(pid, "Keys", "{ENTER}")
 
-    relay = None
+    relays, relay_samples = [], []
     floor_hud = None
     closing = False
 
@@ -621,16 +634,24 @@ def main():
         if args.latency_ms:
             from datagram_relay import DatagramRelay as Relay
 
-            relay = Relay(
-                args.menu_port + 1,
-                args.menu_port,
-                args.latency_ms,
-                args.output / "relay" if args.record_relay else None,
-            )
-            if args.relay_control:
-                relay.configure(json.loads(args.relay_control.read_text()), args.latency_ms)
-            result["relay_profile"] = relay.settings()
+            count = args.independent_relays or 1
+            for i in range(count):
+                name = "relay" if i == 0 else f"relay{i + 1}"
+                link = Relay(
+                    args.menu_port + 1 + i,
+                    args.menu_port,
+                    args.latency_ms,
+                    args.output / name if args.record_relay else None,
+                    lane=i,
+                    lanes=count,
+                )
+                relays.append(link)
+                relay_samples.append([])
+                if args.relay_control:
+                    link.configure(json.loads(args.relay_control.read_text()), args.latency_ms)
+            result["relay_profile"] = relays[0].settings()
             result["one_way_latency_ms"] = args.latency_ms
+        loader_ready_path = windows(labs[0] / "game/lan-test-loader-ready.txt")
         for lab, role in zip(labs, roles):
             # Windows refuses replacement if an older process still has the DLL
             # loaded; fail before removing any saved internal test run.
@@ -700,6 +721,7 @@ def main():
                     "exerciseMenu": args.exercise_menu,
                     "movementPrediction": role == "host" or not args.no_client_movement_prediction,
                     "port": str(peer_port(role)),
+                    "loaderReadyPath": loader_ready_path,
                 }
                 result.setdefault("scenario_config", {})[role] = scenario_config
                 (lab / "frontend-scenario.lua").write_text(
@@ -1016,29 +1038,32 @@ def main():
         recorded = False
         solo_saved, solo_continued, solo_hashes = set(), set(), {}
         release_solo_requests, release_solo_files, release_solo_networks = set(), set(), set()
-        relay_samples, next_relay_sample = [], 0
+        next_relay_sample = 0
         while time.monotonic() < deadline:
-            if relay and time.monotonic() >= next_relay_sample:
+            if relays and time.monotonic() >= next_relay_sample:
                 next_relay_sample = time.monotonic() + 1
-                relay_samples.append(
-                    {
-                        "utc_ms": int(time.time() * 1000),
-                        "downstream_bytes": relay.downstream_bytes,
-                        "upstream_bytes": relay.upstream_bytes,
-                        "connections": relay.connections,
-                        "rate_limit": relay.downstream_bytes_per_second,
-                        **relay.settings(),
-                    }
-                )
-            if relay and args.relay_control:
+                for relay, samples in zip(relays, relay_samples):
+                    samples.append(
+                        {
+                            "utc_ms": int(time.time() * 1000),
+                            "downstream_bytes": relay.downstream_bytes,
+                            "upstream_bytes": relay.upstream_bytes,
+                            "connections": relay.connections,
+                            "rate_limit": relay.downstream_bytes_per_second,
+                            **relay.settings(),
+                        }
+                    )
+            if relays and args.relay_control:
                 relay_settings = json.loads(args.relay_control.read_text())
-                relay.configure(relay_settings, args.latency_ms)
+                for relay in relays:
+                    relay.configure(relay_settings, args.latency_ms)
             for role, _, path in process_watchers:
                 if path.exists():
                     exit_status = json.loads(path.read_text(encoding="utf-8-sig"))
                     raise RuntimeError(f"Owned {role} game exited: {exit_status}")
-            if relay and relay.error:
-                raise RuntimeError("Latency relay: " + relay.error)
+            for relay in relays:
+                if relay.error:
+                    raise RuntimeError("Latency relay: " + relay.error)
             logs = [read_log(lab) for lab in labs]
             if args.release_solo_coordination:
                 for lab, role, pid, log in zip(labs, roles, processes, logs):
@@ -1292,11 +1317,17 @@ def main():
                 closed.add(pid)
             except Exception as error:
                 result.setdefault("close_errors", []).append(str(error))
-        if relay:
+        for relay in relays:
             relay.close()
-            result["relay_profile"] = relay.settings()
-            if "relay_samples" in locals():
-                (args.output / "relay-samples.json").write_text(json.dumps(relay_samples, indent=2))
+        if relays:
+            result["relay_profile"] = relays[0].settings()
+            if len(relays) > 1:
+                result["relay_profiles"] = {
+                    role: link.settings() for role, link in zip(roles[1:], relays)
+                }
+            for i, samples in enumerate(relay_samples):
+                name = "relay" if i == 0 else f"relay{i + 1}"
+                (args.output / f"{name}-samples.json").write_text(json.dumps(samples, indent=2))
         for role, watcher, path in process_watchers:
             try:
                 watcher.wait(timeout=10)

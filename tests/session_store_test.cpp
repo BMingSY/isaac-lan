@@ -39,8 +39,23 @@ int main() {
         retry.due.reset();
         retry.retry(now, true);
         require(!retry.due, "Manual retry restarted the automatic loop");
+        retry.onExit(now, true, false);
+        retry.due.reset();
+        retry.onExit(now, false, true);
+        require(retry.due == now + std::chrono::seconds(1), "Loading lost the retry budget");
+        retry.due.reset();
+        retry.onExit(now, false, true);
+        require(retry.due == now + std::chrono::seconds(3), "Loading restarted the budget");
+        retry.due.reset();
+        retry.onExit(now, false, true);
+        require(!retry.due, "Repeated loading loss caused a reconnect loop");
+        retry.onExit(now, true, false);
+        retry.onExit(now, false, false);
+        retry.retry(now, true);
+        require(!retry.due, "Leaving allowed a later reconnect");
         isaac::runtime::SessionView view;
         view.repairing = true;
+        view.committedSinceRender = true;
         view.simulatedPeers = 1;
         require(view.recipients(3, 3) == 1, "Stand-in frame sent to a newly ready guest");
         view.simulatedPeers = 3;
@@ -48,6 +63,7 @@ int main() {
                     view.recipients(1, 3) == 1,
                 "Roster change ignored during half frame");
         view.stop();
+        require(!view.committedSinceRender, "First render inherited an old view commit");
         require(!view.repairing, "Room recovery leaked through stop");
         require(!view.recipients(3, 3), "Old input stream leaked through stop");
         isaac::runtime::SessionStore store(path);

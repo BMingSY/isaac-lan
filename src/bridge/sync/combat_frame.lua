@@ -81,20 +81,46 @@ return function(fields, types)
         -- projected bytes separate from the full-precision diagnostic tuples.
         local shared = memo and memo[rows] ~= nil
         local key, tick = reduceTear or project, view.tick
-        if shared then
-            local known = memo[key] and memo[key][rows]
-            if known and known.tick == tick then
-                return known.bytes
+        local known = shared and memo[project] and memo[project][rows]
+        if known and known.tick == tick then
+            -- A peer's tear detail budget cannot change hostile projectiles.
+            -- Reuse the entire body of a tear-free room across both budgets.
+            local bytes = known[key] or known.common
+            if bytes then
+                return bytes
             end
+        else
+            known = nil
         end
-        local projected = {}
+        local projected, hasTears = {}, false
+        local common = known and known.projected
         for i, row in ipairs(rows) do
-            projected[i] = shot(row) and project(row, tick, reduceTear, view.actors) or row
+            if row[E.type] == types.ENTITY_TEAR then
+                hasTears = true
+                projected[i] = project(row, tick, reduceTear, view.actors)
+            elseif common then
+                projected[i] = common[i]
+            elseif row[E.type] == types.ENTITY_PROJECTILE then
+                projected[i] = project(row, tick)
+            else
+                projected[i] = row
+            end
         end
         local data = codec(projected, memo)
         if shared then
-            memo[key] = memo[key] or {}
-            memo[key][rows] = { tick = tick, bytes = data }
+            if not known then
+                memo[project] = memo[project] or {}
+                known = { tick = tick }
+                memo[project][rows] = known
+            end
+            if hasTears then
+                -- Different tear budgets still share immutable projectile
+                -- motion. Keep it only for this room in this capture.
+                known.projected = projected
+                known[key] = data
+            else
+                known.common = data
+            end
         end
         return data
     end

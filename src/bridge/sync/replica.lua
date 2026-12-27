@@ -90,7 +90,8 @@ return function(fields)
                 now,
                 tick,
                 actor and 60 or 30,
-                not not v[Entity.npc]
+                not not v[Entity.npc],
+                v[Entity.type] == deps.projectileType and not v[Entity.compatibility]
             )
             if not actor and motionPresentation.trackVisual then
                 m.visual = motionPresentation.trackVisual(m.visual, e, v, now)
@@ -145,19 +146,21 @@ return function(fields)
                     actor[Actor.inventory],
                     actor[Actor.controller]
                 )
-                assert(
-                    p and native.player_owner(p) == actor[Actor.controller],
-                    "Replica actor roster differs: index="
-                        .. actor[Actor.index]
-                        .. " expectedController="
-                        .. actor[Actor.controller]
-                        .. " actualController="
-                        .. (p and native.player_owner(p) or -1)
-                        .. " expectedType="
-                        .. actor[Actor.inventory][Inventory.type]
-                        .. " actualType="
-                        .. (p and p:GetPlayerType() or -1)
-                )
+                local owner = p and native.player_owner(p)
+                if owner ~= actor[Actor.controller] then
+                    error(
+                        "Replica actor roster differs: index="
+                            .. actor[Actor.index]
+                            .. " expectedController="
+                            .. actor[Actor.controller]
+                            .. " actualController="
+                            .. (owner or -1)
+                            .. " expectedType="
+                            .. actor[Actor.inventory][Inventory.type]
+                            .. " actualType="
+                            .. (p and p:GetPlayerType() or -1)
+                    )
+                end
                 if p:IsCoopGhost() ~= actor[Actor.inventory][Inventory.ghost] then
                     assert(
                         native.actor_ghost(
@@ -382,8 +385,9 @@ return function(fields)
             performance.counter("entities", #value.room[Room.entities])
             performance.counter("grids", #value.room[Room.grids])
             performance.counter("map_rooms", #value.map)
-            for _, m in pairs(motion) do
-                if m.prediction and m.controller == value.slot + 1 then
+            for _, actor in ipairs(value.actors) do
+                local m = motion[actor[Actor.entity][Entity.id]]
+                if m and m.prediction and m.controller == value.slot + 1 then
                     m.prediction:confirm(m.target, ack, m.velocity * 60, tick, m.lostHealth)
                 end
             end

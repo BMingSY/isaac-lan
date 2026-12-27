@@ -27,8 +27,15 @@ def main():
     parser.add_argument(
         "--mixed",
         action="store_true",
-        help="First guest on the weak UDP profile, extra guests on loopback",
+        help="First guest on the weak UDP profile by default, other guests on loopback",
     )
+    parser.add_argument("--weak-guests", type=int, default=1, help="Independent links in --mixed")
+    parser.add_argument(
+        "--loaded",
+        action="store_true",
+        help="Give each player 32 passive item copies and three familiars in a mixed run",
+    )
+    parser.add_argument("--injected", action="store_true", help="Use the isolated probe loader")
     parser.add_argument("--lockstep", action="store_true")
     parser.add_argument(
         "--split-party",
@@ -49,6 +56,12 @@ def main():
     args = parser.parse_args()
     if args.latency_ms < 1:
         parser.error("The recording relay requires positive latency")
+    if args.weak_guests != 1 and (
+        not args.mixed or not 1 < args.weak_guests <= len(args.extra_client)
+    ):
+        parser.error("--weak-guests requires --mixed and at least one direct guest")
+    if args.loaded and not args.mixed:
+        parser.error("--loaded requires --mixed")
     if args.split_party:
         if args.lockstep or args.mixed or not 4 <= len(args.extra_client) + 2 <= 8:
             parser.error("--split-party requires 4 to 8 state-sync peers without --mixed")
@@ -89,6 +102,7 @@ def main():
             "mixed": args.mixed,
             "split": args.split_party,
             "projectileCount": bandwidth.PROJECTILES,
+            "loaded": args.loaded,
         }
         script.write_text(
             "_IsaacLanTest.bandwidth = "
@@ -109,7 +123,6 @@ def main():
             "LAN_NETWORK PASS bandwidth",
             "--frontend",
             "--menu-start",
-            "--automatic",
             "--menu-port",
             str(args.port),
             "--latency-ms",
@@ -122,10 +135,12 @@ def main():
             "--scenario-timeout",
             str(90 + stages[-1]["finish"] // 10),
         )
+        if not args.injected:
+            command.append("--automatic")
         if args.split_party or args.mixed:
             command.append("--performance")
         if args.mixed:
-            command.append("--direct-extra-clients")
+            command.extend(("--independent-relays", str(args.weak_guests)))
             anchor = delivery.windows_clock()
             report["clock_anchor"] = anchor
         if args.lockstep:
@@ -164,24 +179,34 @@ def main():
             raise RuntimeError("Incomplete bandwidth run. See engine.log")
         result = json.loads((engine / "result.json").read_text())
         report["relay"] = result["relay_profile"]
-        samples = json.loads((engine / "relay-samples.json").read_text())
+        peer_links = roles[1 : args.weak_guests + 1]
         if args.mixed:
-            if (
-                not any(weak.items() <= sample.items() for sample in samples)
-                or max((s["connections"] for s in samples), default=0) != 1
-            ):
-                raise ValueError("Missing evidence of a single impaired guest")
+            links = result.get("relay_profiles", {"client": report["relay"]})
+            if set(links) != set(peer_links):
+                raise ValueError("Unexpected relay assignment")
+            report["weak_links"] = links
             report["measured_profile"] = weak
             report["delivery"] = {}
             sources = (engine / "host/log.txt").read_text(errors="replace")
-        else:
-            bandwidth.verify_limits(samples, stages)
-        traffic = bandwidth.traffic(engine / "relay/datagrams.bin", boundaries)
-        for step, offered in zip(stages, traffic):
-            step.update(offered)
+        for step in stages:
             step["peers"] = {}
+        for index, role in enumerate(peer_links, 1):
+            name = "relay" if index == 1 else f"relay{index}"
+            samples = json.loads((engine / f"{name}-samples.json").read_text())
+            if args.mixed:
+                bandwidth.verify_link(weak, samples)
+            else:
+                bandwidth.verify_limits(samples, stages)
+            traffic = bandwidth.traffic(engine / name / "datagrams.bin", boundaries)
+            for step, offered in zip(stages, traffic):
+                if index == 1:
+                    step.update(offered)
+                if args.weak_guests > 1:
+                    step.setdefault("links", {})[role] = offered
         for role in roles:
             log = (engine / role / "log.txt").read_text(errors="replace")
+            if args.loaded and "LAN_NETWORK BW_LOAD verified" not in log:
+                raise ValueError(f"Missing inventory and familiar coverage on {role}")
             if args.split_party and role != "host":
                 report.setdefault("delivery", {})[role] = delivery.update_gaps(
                     delivery.bandwidth_readings(log)
@@ -190,11 +215,11 @@ def main():
                 report["delivery"][role] = delivery.mixed_delivery(
                     sources,
                     log,
-                    report["relay"]["resume_times"],
+                    links.get(role, report["relay"])["resume_times"],
                     anchor,
                     # The final phase releases the caps. The relay's exit
                     # settings no longer describe the measured blackout.
-                    stall_ms=weak["stall_ms"] if role == "client" else None,
+                    stall_ms=weak["stall_ms"] if role in links else None,
                 )
             observations = bandwidth.observations(log, stages, split=args.split_party)
             if args.mixed and role != "host":

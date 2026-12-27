@@ -159,7 +159,7 @@ struct DatagramConnection {
     };
     std::deque<Bulk> bulk;
     std::optional<std::vector<std::uint8_t>> latestReceipt;
-    Clock::time_point receiptAt{};
+    AppliedReceiptTimer receiptTimer;
     std::optional<Clock::time_point> closingAt;
     std::shared_ptr<std::atomic<bool>> recoveryComplete = std::make_shared<std::atomic<bool>>(true);
     Clock::time_point recoveryAt{};
@@ -250,6 +250,7 @@ struct DatagramConnection {
         publication.reset();
         detail.reset();
         latestReceipt.reset();
+        receiptTimer = {};
         outgoingShards.clear();
         emission = {};
         outgoingShardBytes = 0;
@@ -308,6 +309,7 @@ struct DatagramConnection {
             receivedDependencyRevision = 0;
             shards.reset();
             latestReceipt.reset();
+            receiptTimer = {};
             return;
         }
         if (packet.size() <= 5)
@@ -542,12 +544,8 @@ struct DatagramConnection {
         // Ordered retransmission here would stall the UDP publication window
         // behind an old missing ACK. Repeat the newest receipt so a lost final
         // ACK also recovers without waiting for a new view.
-        constexpr auto receiptInterval = std::chrono::milliseconds(100);
-        if (!closingAt && latestReceipt &&
-            (receiptChanged || Clock::now() - receiptAt >= receiptInterval)) {
+        if (!closingAt && latestReceipt && receiptTimer.send(receiptChanged, Clock::now()))
             message(*latestReceipt, codec);
-            receiptAt = Clock::now();
-        }
         if (auto latest = pipe->publication.take()) {
             synchronizeSender();
             if (latest->generation == generation)

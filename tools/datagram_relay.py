@@ -17,7 +17,10 @@ DATAGRAM_HEADER = struct.Struct("!dBH")
 
 
 class DatagramRelay:
-    def __init__(self, listen_port, target_port, delay_ms, record_path=None):
+    def __init__(self, listen_port, target_port, delay_ms, record_path=None, *, lane=0, lanes=1):
+        if not 0 <= lane < lanes:
+            raise ValueError("Invalid relay index")
+        self.lane, self.lanes = lane, lanes
         self.listener = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.listener.bind(("127.0.0.1", listen_port))
         self.listener.setblocking(False)
@@ -82,9 +85,18 @@ class DatagramRelay:
             "max_datagram_bytes": self.max_packet_bytes,
         }
 
+    def stall_end(self, began, now):
+        # Stagger independent outages without shifting the recording clock.
+        interval, duration = self.stall
+        origin = began + interval * self.lane / self.lanes
+        elapsed = now - origin
+        if not interval or elapsed < interval or elapsed % interval >= duration:
+            return None
+        return origin + math.floor(elapsed / interval) * interval + duration
+
     def run(self):
         clients, upstream, pending = {}, {}, []
-        rng = random.Random(103)
+        rng = random.Random(103 + self.lane)
         sequence, queued = 0, 0
         began = credited = time.monotonic()
         credit = [float(DEFAULT_BURST)] * 2
@@ -119,18 +131,16 @@ class DatagramRelay:
                             self.record.write(
                                 DATAGRAM_HEADER.pack(now, direction, len(data)) + data
                             )
-                        interval, duration = self.stall
-                        burst = (
-                            interval
-                            and now - began >= interval
-                            and (now - began) % interval < duration
-                        )
-                        if burst and direction == 1:
+                        end = self.stall_end(began, now)
+                        if end is not None and direction == 1:
                             # Record only windows which actually suppressed downstream data.
-                            end = began + math.floor((now - began) / interval) * interval + duration
                             if not self.resume_times or end > self.resume_times[-1]:
                                 self.resume_times.append(end)
-                        if burst or rng.random() < self.loss or queued + len(data) > 524288:
+                        if (
+                            end is not None
+                            or rng.random() < self.loss
+                            or queued + len(data) > 524288
+                        ):
                             self.dropped += 1
                             continue
                         copies = 2 if rng.random() < self.duplicate else 1

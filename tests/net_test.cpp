@@ -193,9 +193,13 @@ void greedSettings() {
         std::optional<WorldState> world;
         until([&] {
             g.poll();
-            world = g.peers[1]->takeState();
-            return world.has_value();
+            return g.peers[1]->hasPendingState(terminal.epoch);
         });
+        require(!g.peers[1]->hasPendingState(first.epoch), "Older epoch matched a future view");
+        world = g.peers[1]->takeState();
+        require(world && world->epoch == terminal.epoch &&
+                    !g.peers[1]->hasPendingState(terminal.epoch),
+                "Inspecting a queued view consumed or retained it");
         require(g.peers[1]->worldEpoch() == terminal.epoch,
                 "Delayed Greed floor event lost its epoch");
         event = g.peers[1]->takeStage();
@@ -4645,10 +4649,37 @@ void worldLossProbe() {
             "Normal input or an unfinished grace period opened a recovery slot");
     require(sender.canCapture(70, false, since + 190ms),
             "An ordinary publication lost during input silence stalled resumption");
+    auto gap = sender;
+    offer(717, since + 190ms, 910);
+    require(!sender.canCapture(70, false, since + 230ms),
+            "Silence was treated as a continuing recovery");
+    sender.observeInput(since + 210ms);
+    require(!sender.canCapture(70, false, since + 211ms) &&
+                sender.canCapture(70, false, since + 223ms),
+            "The second small view did not resume at normal cadence");
+    auto paced = sender;
+    paced.permitDatagram(3600, true, since + 220ms);
+    require(!paced.canCapture(70, false, since + 240ms), "Recovery ignored byte debt");
+    auto reliable = sender;
+    reliable.accountWire(717, 910, true);
+    require(!reliable.canCapture(70, false, since + 240ms),
+            "Recovery overtook a reliable transfer");
+    offer(718, since + 223ms, 910);
+    sender.observeInput(since + 248ms);
+    require(!sender.canCapture(70, false, since + 265ms) && sender.acknowledgedRevision() == 715,
+            "Follow-up kept probing or acknowledged an unapplied view");
+    sender = gap;
     offer(717, since + 190ms, 2903);
     sender.observeInput(since + 240ms);
     require(!sender.canCapture(70, false, since + 240ms) && sender.acknowledgedRevision() == 715,
             "One input gap opened two slots or advanced the application baseline");
+    sender.transmitted(717, since + 200ms, 500);
+    require(!sender.canCapture(70, false, since + 240ms),
+            "Large payload treated as a small view plus parity");
+    sender.transmitted(717, since + 205ms, 503);
+    require(sender.canCapture(70, false, since + 240ms) &&
+                !sender.canCapture(70, false, since + 305ms),
+            "One trailing repair suppressed or extended the follow-up");
     sender = previous;
     // Both data shards were lost. The parity shard alone cannot yield a receipt.
     const auto sent = start + 2s;
