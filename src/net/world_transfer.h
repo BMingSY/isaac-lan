@@ -458,7 +458,16 @@ class WorldTransfer {
                 now - fullAt >= lostStateAge && (!baseline || now - baselineAt >= lostStateAge);
             if (baseline && !keyframe) {
                 const auto prefixBegan = Clock::now();
-                auto delta = codec.compressWorld(*raw, *baseline->bytes, &preference, cache);
+                // A fragmented view competes with the next publication on a
+                // constrained link. Spend extra work on its record patch only,
+                // without slowing down peers that can sustain two full packets.
+                constexpr double fragmentedRate =
+                    2 * datagram::mtu * WorldPacing::publicationsPerSecond;
+                const auto effort = pacing.bytesPerSecond() < fragmentedRate
+                                        ? compression::Effort::compact
+                                        : compression::Effort::standard;
+                auto delta =
+                    codec.compressWorld(*raw, *baseline->bytes, &preference, cache, effort);
                 prefixMs =
                     std::chrono::duration<double, std::milli>(Clock::now() - prefixBegan).count();
                 full = std::move(delta);

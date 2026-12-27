@@ -2559,6 +2559,13 @@ void compressionLimits() {
     }
     require(skipped && resampled && !other.prefer(next.size(), start.size()) && rows.reused(),
             "Per-peer sampling did not warm up, resample or isolate a new peer");
+    StateCompression receiver;
+    const auto constrained =
+        compression.compressWorld(next, start, &other, &rows, isaac::compression::Effort::compact);
+    require(constrained.front() == StateCompression::recordsPrefix &&
+                receiver.expandWorld(constrained, start) == next &&
+                compression.compressWorld(next, start, &preferred, &rows) == expected,
+            "Bandwidth-limited record compression changed the view or another peer");
     auto invalidLayout = next;
     invalidLayout.pop_back();
     require(compression.compressWorld(invalidLayout, start, &preferred, &rows) ==
