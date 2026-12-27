@@ -135,10 +135,11 @@ class WorldTransfer {
         if (lastInput && now - *lastInput >= interruption && !flight.empty()) {
             const auto& oldest = flight.front();
             const auto& latest = flight.back();
-            // A late application ACK can retire the older view just before
-            // input returns. A probe begun in that gap can itself be lost.
+            // An ACK can retire the pre-gap view just before input returns.
+            // Both a probe and an ordinary view admitted during the silence
+            // may still be waiting for delivery. resumeDue guards the tail.
             if ((awaitingDelivery(oldest) && now - oldest.transmitted >= interruption) ||
-                (latest.probe && latest.started >= *lastInput && awaitingDelivery(latest)))
+                (latest.started >= *lastInput && awaitingDelivery(latest)))
                 resumed = now;
         }
         lastInput = now;

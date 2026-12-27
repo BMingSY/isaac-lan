@@ -354,8 +354,10 @@ struct DatagramConnection {
             const auto tick = envelope.u32();
             const auto bytes = envelope.u64(), milliseconds = envelope.u64();
             envelope.finish();
-            if (const auto elapsed = world.delivered(tick, bytes, milliseconds))
+            if (const auto elapsed = world.delivered(tick, bytes, milliseconds)) {
                 pipe->samples.push({"world.receipt_rtt", *elapsed});
+                reconsiderCapture();
+            }
             return;
         } else if (kind == Envelope::detail) {
             if (channel != detailChannel || authority)
@@ -413,13 +415,41 @@ struct DatagramConnection {
                 pipe->incoming.invalidate();
             incoming = receiveMessage(std::move(bytes), world, reliable, pipe->answerPing.load(),
                                       [&](Writer pong) { message(std::move(pong.bytes), codec); });
-            if (authority && type == Message::input)
-                world.observeInput(Clock::now());
+            if (authority && realtime) {
+                if (type == Message::input)
+                    world.observeInput(Clock::now());
+                reconsiderCapture();
+            }
         } else
             throw std::runtime_error("Invalid UDP envelope");
         if (incoming.world)
             incoming.world->fence = fence;
         deliver(std::move(incoming));
+    }
+    void updateCaptureRequest(std::size_t queued, std::size_t dependencyQueued) {
+        // Request game-thread work only when it can feed the bounded sender.
+        // A stale unfinished emission may request one fresh replacement; its
+        // protected replacement must finish before another capture is requested.
+        const auto now = Clock::now();
+        const bool refresh =
+            !outgoingShards.empty() && emission.refreshDue(world.bytesPerSecond(), now);
+        pipe->captureRequested.store(
+            !closingAt && bulk.empty() && !publication &&
+                queued - std::min(queued, dependencyQueued) < bulkChunkSize &&
+                (world.hasBaseline() ||
+                 (recoveryComplete->load() && now - recoveryAt >= WorldTransfer::lostStateAge)) &&
+                world.canCapture(pipe->minimumLatency.load(), refresh, now) &&
+                (outgoingShards.empty() || emission.finishing(world.bytesPerSecond()) || refresh),
+            std::memory_order_release);
+    }
+    void reconsiderCapture() {
+        // service() runs before ENet dispatch. A receipt or returning input can
+        // open the window just before a game tick. Do not wait for another
+        // service timeout or bypass a generation change to publish that fact.
+        if (!pipe->captureRequested.load(std::memory_order_relaxed) &&
+            generation == pipe->generation.load(std::memory_order_acquire))
+            updateCaptureRequest(pipe->queued.load(),
+                                 dependencyComplete->load() ? 0 : dependencyBytes);
     }
     void observe() {
         pipe->world.cached.store(world.cachedBytes() + dependencies.cachedBytes() +
@@ -745,20 +775,7 @@ struct DatagramConnection {
         }
         pipe->detailBudget.store(allowance, std::memory_order_relaxed);
         observe();
-        // Request game-thread work only when it can feed the bounded sender.
-        // A stale unfinished emission may request one fresh replacement; its
-        // protected replacement must finish before another capture is requested.
-        const bool refresh =
-            !outgoingShards.empty() && emission.refreshDue(world.bytesPerSecond(), Clock::now());
-        pipe->captureRequested.store(
-            !closingAt && bulk.empty() && !publication &&
-                queued - std::min(queued, dependencyQueued) < bulkChunkSize &&
-                (world.hasBaseline() ||
-                 (recoveryComplete->load() &&
-                  Clock::now() - recoveryAt >= WorldTransfer::lostStateAge)) &&
-                world.canCapture(pipe->minimumLatency.load(), refresh) &&
-                (outgoingShards.empty() || emission.finishing(world.bytesPerSecond()) || refresh),
-            std::memory_order_release);
+        updateCaptureRequest(queued, dependencyQueued);
         if (closingAt) {
             if (peer->state == ENET_PEER_STATE_CONNECTED)
                 enet_peer_disconnect_later(peer, 0);

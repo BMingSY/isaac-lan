@@ -4623,6 +4623,26 @@ void worldLossProbe() {
         require(sender.acknowledge(1, tick), "Missing applied view");
     }
     require(sender.bytesPerSecond() == WorldPacing::minimumRate, "Link did not reach its floor");
+    // A final ACK retired the pre-gap view. The first ordinary publication
+    // during the silence filled the window, without ever being marked a probe.
+    auto previous = sender;
+    const auto since = start + 2s;
+    sender.observeInput(since);
+    offer(716, since + 125ms, 2903);
+    auto noGap = sender;
+    noGap.observeInput(since + 130ms);
+    noGap.observeInput(since + 190ms);
+    sender.observeInput(since + 150ms);
+    require(!sender.canCapture(70, false, since + 155ms) &&
+                !noGap.canCapture(70, false, since + 190ms),
+            "Normal input or an unfinished grace period opened a recovery slot");
+    require(sender.canCapture(70, false, since + 190ms),
+            "An ordinary publication lost during input silence stalled resumption");
+    offer(717, since + 190ms, 2903);
+    sender.observeInput(since + 240ms);
+    require(!sender.canCapture(70, false, since + 240ms) && sender.acknowledgedRevision() == 715,
+            "One input gap opened two slots or advanced the application baseline");
+    sender = previous;
     // Both data shards were lost. The parity shard alone cannot yield a receipt.
     const auto sent = start + 2s;
     offer(719, sent - 20ms, 2903);
@@ -4639,6 +4659,13 @@ void worldLossProbe() {
             "Fresh input bypassed the measured minimum latency");
     require(delayed.canCapture(70, false, sent + 180ms),
             "Stale smoothed RTT blocked recovery on a live path");
+    require(!delayed.canCapture(553, false, sent + 250ms) &&
+                delayed.canCapture(553, false, sent + 275ms),
+            "Retries in the minimum reliable ping stalled an active path or skipped RTT grace");
+    auto silent = sender;
+    silent.observeLatency(680);
+    require(!silent.canCapture(553, false, sent + 275ms),
+            "Two old decode receipts opened a probe without current input");
     offer(725, sent + 165ms, 960);
     require(sender.inFlightStates() == 2 && sender.acknowledgedRevision() == 715,
             "Probe displaced the old receipt or the application baseline");

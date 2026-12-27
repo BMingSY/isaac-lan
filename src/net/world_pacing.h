@@ -39,6 +39,9 @@ class WorldPacing {
     Clock::time_point confirmedThrough{};
     double observedRate = 0;
     bool queueObserved = false, limitedSpike = false;
+    unsigned clearWindows = 0;
+    static constexpr double probeFloor = datagram::mtu * publicationsPerSecond;
+    static constexpr unsigned maxRecoverySteps = 4;
     int baseRtt = -1;
     std::size_t detailAllowance = 0;
     std::optional<Clock::time_point> delayedSince;
@@ -86,7 +89,6 @@ class WorldPacing {
         limitedSpike = true;
         // An idle room can underestimate capacity. Leave room for one
         // datagram per publication unless congestion already set a lower rate.
-        constexpr double probeFloor = datagram::mtu * publicationsPerSecond;
         rate = std::min(rate, std::max(probeFloor, observedRate * increaseFactor));
         credit = std::min(credit, burst());
         detailAllowance = 0;
@@ -117,6 +119,7 @@ class WorldPacing {
         if (interrupted) {
             interruptedAt = now;
             limitedSpike = false;
+            clearWindows = 0;
         }
         if (!deliveryWindow || (interrupted && !queueObserved && !consecutiveGaps)) {
             deliveryWindow = DeliveryWindow{bytes, milliseconds, rtt};
@@ -148,6 +151,11 @@ class WorldPacing {
         // A window can contain just two RTT samples on a paced, fragmented
         // path. Confirm a small rise before cutting the rate; drain a large
         // queue immediately and never increase the rate while it is growing.
+        // A rate cut can make the sender itself the bottleneck. Count only
+        // consecutive busy, clear windows as evidence for a faster climb.
+        clearWindows = !interrupted && !queued && saturated && substantial
+                           ? std::min(clearWindows + 1, maxRecoverySteps)
+                           : 0;
         const bool severe = window.minimumRtt > baseRtt + congestionConfirmation.count();
         if (queued && substantial && (queueObserved || severe)) {
             const auto backoff = severe ? severeDecrease : decreaseFactor;
@@ -162,7 +170,12 @@ class WorldPacing {
             const auto seconds = std::min(elapsed, maxProbeWindowMs) / 1000.0;
             // A slight lead in measured throughput is not evidence that
             // the whole multiplicative step will fit.
-            const auto headroom = std::max(observedRate - rate, recoverySlope * seconds);
+            // A single clear window keeps the conservative slope. Below one
+            // MTU per publication, increase the slope by one step per healthy
+            // window. Never jump to that rate or bypass the normal gain cap.
+            const auto step = recoverySlope * seconds;
+            const auto climb = std::min(probeFloor - rate, step * clearWindows);
+            const auto headroom = std::max({observedRate - rate, step, climb});
             const auto increase = recovering(now) ? std::min(probe, headroom) : probe;
             rate = std::min(rate + increase, maximumRate);
         }
@@ -182,7 +195,13 @@ class WorldPacing {
         if (!lastReceipt || now - *lastReceipt >= PathLatency::lifetime || baseRtt < 0)
             return estimate;
         using Ms = std::chrono::milliseconds;
-        return std::min(estimate, std::max(Ms(minimum), Ms(baseRtt) * 2));
+        // Even the minimum reliable ping can include retries. Only bound
+        // that floor when two recent decode RTTs both contradict it. The
+        // caller also requires fresh input after the last transmission.
+        auto floor = Ms(minimum);
+        if (const auto pair = deliveryPath.recentPair(now); pair >= 0)
+            floor = std::min(floor, Ms(pair) * 2);
+        return std::min(estimate, std::max(floor, Ms(baseRtt) * 2));
     }
     std::size_t flightBudget(int fallbackRtt) const {
         const auto latency = baseRtt >= 0 ? baseRtt : fallbackRtt;
@@ -214,6 +233,7 @@ class WorldPacing {
             return;
         advance(now);
         rate = std::max(minimumRate, rate * decreaseFactor);
+        clearWindows = 0;
         credit = std::min(credit, burst());
         adjusted = now;
     }

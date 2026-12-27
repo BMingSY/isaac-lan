@@ -41,8 +41,17 @@ class PathLatency {
         earlyBy = second >= 0 ? second - result : 0;
         return result;
     }
-    // Only soft queue detection tolerates an unusually early bucket. The
-    // actual minimum still controls the flight window and loss probes.
+    // A burst within a single service bucket cannot corroborate a path change.
+    // Return the slower result from the two most recent independent buckets.
+    int recentPair(Clock::time_point now) const {
+        if (samples.size() < 2)
+            return -1;
+        const auto& prior = samples[samples.size() - 2];
+        if (now - prior.at >= lifetime)
+            return -1;
+        return std::max(prior.milliseconds, samples.back().milliseconds);
+    }
+    // Only soft queue detection tolerates an unusually early bucket.
     int isolatedLead() const {
         return earlyBy;
     }
