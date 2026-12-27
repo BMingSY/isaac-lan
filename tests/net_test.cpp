@@ -4718,6 +4718,23 @@ void worldLossProbe() {
     // receipt for the older view then leaves only this probe in flight.
     auto split = sender;
     split.accountWire(725, 5400);
+    // The older view expires after 272 ms, but the newer probe still
+    // occupies the path. Requesting a capture now would park it in pending
+    // until the probe expires, even though fresh views are available then.
+    const auto blockedAt = sent + 318ms;
+    auto blocked = split;
+    WorldState premature;
+    premature.tick = 733;
+    premature.epoch = 1;
+    premature.bytes = {4, 5, 6};
+    blocked.publish(std::move(premature));
+    require(!blocked.next(codec, 70, blockedAt), "A second probe bypassed the byte limit");
+    require(!split.canCapture(70, false, blockedAt),
+            "Expired head requested a capture behind a full probe");
+    require(split.inFlightStates() == 2 && sender.canCapture(70, false, blockedAt),
+            "Capture retired a late ACK or ignored space behind an expired head");
+    require(split.canCapture(70, false, sent + 476ms),
+            "Expiry of the final probe did not reopen capture");
     split.observeInput(sent - 30ms);
     require(split.acknowledge(1, 719), "Late application receipt not accepted");
     auto quiet = split;
