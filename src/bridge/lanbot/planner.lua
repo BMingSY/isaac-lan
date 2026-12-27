@@ -456,6 +456,13 @@ return function(nav, greed, items)
         }
         return value
     end
+    local function routeDestination(goal)
+        local door = goal.door
+        if door and not goal.entering then
+            return { x = door.x - door.dx * 32, y = door.y - door.dy * 32, task = goal.task }
+        end
+        return goal
+    end
     function methods:obstacle(obs, goal, direct)
         -- Changing firing lanes must not renew a failed attempt at the same
         -- obstacle. On expiry, route around it as a solid hazard until retry.
@@ -481,10 +488,7 @@ return function(nav, greed, items)
             return nil
         end
         local door = goal.door
-        local destination = door
-                and not goal.entering
-                and { x = door.x - door.dx * 32, y = door.y - door.dy * 32 }
-            or goal
+        local destination = routeDestination(goal)
         if direct then
             local best, distance
             for _, value in ipairs(obs.breakables) do
@@ -1042,10 +1046,7 @@ return function(nav, greed, items)
         if door and not goal.entering and nav.distance(p, door) < 45 then
             return goal
         end
-        local destination = door
-                and not goal.entering
-                and { x = door.x - door.dx * 32, y = door.y - door.dy * 32 }
-            or goal
+        local destination = routeDestination(goal)
         if nav.line(obs.map, p, destination, p.radius, door) then
             self.waitingTrap = nil
             return destination

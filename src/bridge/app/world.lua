@@ -490,6 +490,7 @@ function state.present(input, sequence, detail)
     return replica.present(input, sequence, detail)
 end
 state.actorPose = replica.actorPose
+state.gridState = replica.gridState
 state.renderTether = tethers.render
 state.renderIncubus = incubus.render
 function state.render()

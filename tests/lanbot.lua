@@ -1487,10 +1487,10 @@ test("timed traps wait for a sufficient window without cooling down a valid rout
     spike.timed, obs.map.timed = false, false
     assert(select(2, plan:waypoint(obs, goal)) == "route_blocked")
 end)
-test("a long spike crossing waits on safe tiles between windows", function()
+local function checkSpikeCrossing(goal)
     local obs, plan = snapshot(), planner.new()
     local map = obs.map
-    obs.clear, map.timed, map.speed = false, true, 200
+    obs.clear, map.timed, map.speed = goal.door ~= nil, true, 200
     for cell = 1, #map.walk do
         map.walk[cell] = cell >= 51 and cell <= 59
     end
@@ -1499,9 +1499,8 @@ test("a long spike crossing waits on safe tiles between windows", function()
     for _, x in ipairs({ 120, 160, 200, 280, 320, 360 }) do
         map.zones[#map.zones + 1] = { x = x, y = 160, radius = 19, timed = true, safeFor = 1.1 }
     end
-    local button = { id = "button", x = 400, y = 160, task = "press_button" }
     plan:observe(obs)
-    local first = assert(plan:waypoint(obs, button))
+    local first = assert(plan:waypoint(obs, goal))
     assert(
         first.x == 240
             and first.y == 160
@@ -1511,12 +1510,25 @@ test("a long spike crossing waits on safe tiles between windows", function()
     for _, zone in ipairs(map.zones) do
         zone.safeFor = 0
     end
-    assert(select(2, plan:waypoint(obs, button)) == "wait_for_trap")
+    assert(select(2, plan:waypoint(obs, goal)) == "wait_for_trap")
     obs.frame = 181
     for _, zone in ipairs(map.zones) do
         zone.safeFor = 1.1
     end
-    assert(plan:waypoint(obs, button).x == button.x)
+    assert(plan:waypoint(obs, goal).x == 400)
+end
+test("a long spike crossing waits on safe tiles between windows", function()
+    checkSpikeCrossing({ id = "button", x = 400, y = 160, task = "press_button" })
+end)
+test("cross a cleared spike corridor towards a door in separate safe windows", function()
+    local route = {
+        id = "door:2:east",
+        task = "move_to_door",
+        door = door(2, "east", { x = 432 }),
+        x = 450,
+        y = 160,
+    }
+    checkSpikeCrossing(route)
 end)
 test("complete spike cycles use simulation ticks and reset at identity boundaries", function()
     local terrain = modules["lanbot/terrain"]()
@@ -3889,6 +3901,52 @@ test("the safe approach to a timed spike lets a replica clear its arrival door",
     bot.step(2)
     assert(bot.task == "leave_door" and source.mask & 4 ~= 0)
     assert(not nav.line(obs.map, obs.actor, spike, obs.actor.radius))
+end)
+test("replica spikes use the last confirmed room frame despite local animation flips", function()
+    local original = room.GetGridEntity
+    local spike = { State = 0, Timeout = 30 }
+    function spike:GetType()
+        return GridEntityType.GRID_SPIKES_ONOFF
+    end
+    function spike:ToSpikes()
+        return self
+    end
+    room.GetGridEntity = function(_, index)
+        return index == 52 and spike or nil
+    end
+    local state, tick
+    local replica = modules["lanbot/observe"](
+        native,
+        bridge,
+        nav,
+        modules["lanbot/terrain"],
+        modules["lanbot/items"],
+        nil,
+        nil,
+        nil,
+        nil,
+        function(index, kind)
+            assert(index == 52 and kind == spike:GetType())
+            return state, tick
+        end
+    )
+    for frame = 0, 180 do
+        tick = frame
+        state = frame % 120 >= 30 and frame % 120 < 90 and 1 or 0
+        spike.State = 1 - state
+        local obs = assert(replica.read(frame, localInfo))
+        local window = obs.map.zones[1].safeFor
+        if frame < 150 then
+            assert(window == 0, "Crossed before observing a full cycle")
+        elseif frame == 150 then
+            assert(window > 1.6 and window < 2 - obs.controlDelay)
+            spike.State = state
+            assert(replica.read(frame, localInfo).map.zones[1].safeFor == window)
+        end
+    end
+    state, tick = nil, nil
+    assert(replica.read(181, localInfo).map.zones[1].safeFor == 0)
+    room.GetGridEntity = original
 end)
 test("cleared retracted spikes pass; unknown and active spikes still block", function()
     local getGrid, isClear = room.GetGridEntity, room.IsClear

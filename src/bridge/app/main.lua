@@ -408,7 +408,8 @@ local function observer(view)
             return status
         end,
         _IsaacLanModules["sync/weapon_pose"],
-        royale
+        royale,
+        _IsaacLanState.gridState
     )
 end
 local observation = observer(integration)

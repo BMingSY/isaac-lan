@@ -1,4 +1,15 @@
-return function(native, bridge, nav, terrain, items, actorPose, networkStatus, weaponPose, royale)
+return function(
+    native,
+    bridge,
+    nav,
+    terrain,
+    items,
+    actorPose,
+    networkStatus,
+    weaponPose,
+    royale,
+    gridState
+)
     local observe = {}
     terrain = terrain()
     local observedTick, observedAt
@@ -663,9 +674,19 @@ return function(native, bridge, nav, terrain, items, actorPose, networkStatus, w
                                 )
                                 ~= 0
                         local disabled = result.clear and spikes and (spikes.Timeout < 0 or solved)
-                        local safeFor = (timed or disabled)
-                                and terrain:spikes(index, grid.State, tick, disabled)
-                            or 0
+                        local safeFor = 0
+                        if timed or disabled then
+                            local state, at = grid.State, tick
+                            if info.authority == 0 and gridState then
+                                state, at = gridState(index, kind)
+                            end
+                            if at then
+                                safeFor = terrain:spikes(index, state, at, disabled)
+                                if info.authority == 0 then
+                                    safeFor = math.max(0, safeFor - result.controlDelay - age)
+                                end
+                            end
+                        end
                         local zone = {
                             id = "spikes:" .. index,
                             spike = true,

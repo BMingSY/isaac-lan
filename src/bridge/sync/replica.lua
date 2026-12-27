@@ -34,6 +34,7 @@ return function(fields)
         local replicas, motion = {}, {}
         local replicaRoom, receivedTick = nil, -1
         local actorVisuals, laserRefinements = {}, nil
+        local confirmedGrids, confirmedRoomFrame
         local appliedLocations
         local repairViews = 0
         local function locationIdentity(locations)
@@ -399,6 +400,7 @@ return function(fields)
             end
             actorVisuals, receivedTick, laserRefinements =
                 value.actors, tick, value.laserRefinements
+            confirmedGrids, confirmedRoomFrame = value.room[Room.grids], value.room[Room.frame]
         end
         restoreActors = performance.wrap("apply.actors", restoreActors)
         restoreRoom = performance.wrap("apply.room", restoreRoom)
@@ -420,6 +422,7 @@ return function(fields)
             pendingBytes, pendingTick, pendingValue = nil, nil, nil
             motion, actorVisuals, replicaRoom, laserRefinements = {}, {}, nil, nil
             appliedLocations, receivedTick = nil, -1
+            confirmedGrids, confirmedRoomFrame = nil, nil
             if deps.roomPresentation then
                 deps.roomPresentation.reset()
             end
@@ -527,6 +530,29 @@ return function(fields)
             appliedLocations = locationIdentity(value.locations)
             return true, value.modStates
         end
+        -- The native replica can advance grid animations between snapshots.
+        -- Read a scalar and its room clock from the same committed view. Room
+        -- capture stores occupied cells in ascending index order.
+        local function gridState(index, kind)
+            if not confirmedGrids then
+                return
+            end
+            local lo, hi = 1, #confirmedGrids
+            while lo <= hi do
+                local mid = (lo + hi) // 2
+                local row = confirmedGrids[mid]
+                if row[Grid.index] < index then
+                    lo = mid + 1
+                elseif row[Grid.index] > index then
+                    hi = mid - 1
+                elseif row[Grid.type] == kind then
+                    return row[Grid.state], confirmedRoomFrame
+                else
+                    return
+                end
+            end
+        end
+
         local function actorPose(player)
             local hash = deps.hash(player)
             for _, actor in ipairs(actorVisuals) do
@@ -543,6 +569,7 @@ return function(fields)
         return {
             apply = apply,
             actorPose = actorPose,
+            gridState = gridState,
             present = function(input, sequence, detail)
                 if detail and laserRefinements then
                     deps.attachments.refine(detail, motion, ref, receivedTick, laserRefinements)

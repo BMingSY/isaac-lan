@@ -232,7 +232,11 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
     end
     local heap, cost, prior, closed = {}, { [start] = 0 }, {}, {}
     local refuge, remaining
-    if map.timed and not ignoreTimed and to.task == "press_button" then
+    if
+        map.timed
+        and not ignoreTimed
+        and (to.task == "press_button" or to.task == "move_to_door")
+    then
         remaining = nav.distance(from, to) - map.step / 2
     end
     push(heap, { cell = start, score = 0 })
@@ -261,7 +265,7 @@ function nav.path(map, from, to, radius, limit, door, ignoreTimed)
         end
         if not closed[cell] then
             closed[cell] = true
-            -- A pressure plate puzzle may need several spike cycles. Only
+            -- Reaching a plate or a door may need several spike cycles. Only
             -- stop on permanently safe ground reached by ordinary timed edges.
             if remaining and cell ~= start then
                 local distance = nav.distance(p, to)
