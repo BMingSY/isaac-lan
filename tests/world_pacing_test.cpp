@@ -169,6 +169,25 @@ static void interruptedDelivery() {
         sample(100, 118, 2800);
     require(pacing.bytesPerSecond() < before && !pacing.optionalBudget(),
             "Persistent queue growth after a blackout was ignored");
+
+    // A high base RTT is normal on some paths. Even when the view itself is
+    // older than the interruption threshold, an ACK can still be prompt.
+    const auto start = Clock::time_point{};
+    WorldPacing distant;
+    distant.delivery(0, 0, 310, start + 310ms);
+    distant.delivery(4800, 150, 310, start + 460ms);
+    auto early = distant;
+    distant.applied(start + 300ms, start + 645ms);
+    distant.delivery(14400, 450, 310, start + 760ms);
+    distant.startView(5000, start + 800ms);
+    require(distant.bytesPerSecond() == WorldPacing::initialRate,
+            "A prompt ACK on a high-latency path looked like an interruption");
+    // A path can also get faster. An early ACK cannot vouch for the future.
+    early.applied(start + 300ms, start + 490ms);
+    early.delivery(14400, 450, 190, start + 750ms);
+    early.startView(5000, start + 800ms);
+    require(early.bytesPerSecond() < WorldPacing::initialRate,
+            "An early ACK extended delivery evidence past its arrival");
 }
 
 static void noisyDelivery() {

@@ -4844,6 +4844,7 @@ void worldRecoveryWindow() {
                 "Missing delivery evidence for the next realtime view");
     };
     confirm(1, start, 3000, 3000);
+    const auto initial = sender;
     confirm(2, start + 150ms, 3000, 6000);
     const auto quiet = sender;
     confirm(3, start + 450ms, large, 6000 + large);
@@ -4884,6 +4885,35 @@ void worldRecoveryWindow() {
     require(afterGap(3, 360ms) == rate, "Advancing application ACKs looked like a blackout");
     require(afterGap(2, 360ms) < rate, "A repeated application ACK hid a blackout");
     require(afterGap(3, 480ms) < rate, "An ACK arriving after a blackout erased the gap");
+
+    // The last decode receipt was at 210 ms. View 3 was already in flight
+    // then. Its first application ACK may be lost and a repeat can arrive
+    // just before the interruption deadline, followed by fresh feedback.
+    const auto delayedAck = [&](auto lastData) {
+        sender = initial;
+        offer(2, start + 150ms);
+        sender.accountWire(2, 3000);
+        sender.transmitted(2, start + 150ms);
+        offer(3, start + 180ms);
+        sender.accountWire(3, 3000);
+        sender.transmitted(3, start + 180ms);
+        require(sender.delivered(2, 6000, 150, start + 210ms) &&
+                    sender.acknowledge(1, 2, start + 210ms),
+                "Missing decode before the interruption");
+        if (lastData > 180ms)
+            sender.transmitted(3, start + lastData);
+        sender.transmitted(3, start + 400ms, 600);
+        require(sender.acknowledge(1, 3, start + 443ms),
+                "A delayed application receipt lost its compression baseline");
+        confirm(4, start + 450ms, 3000, 12000);
+        require(sender.trace.delta && sender.trace.base == 3,
+                "A delayed application receipt could not seed the next delta");
+        offer(5, start + 550ms);
+        sender.accountWire(5, 3000);
+        return sender.bytesPerSecond();
+    };
+    require(delayedAck(180ms) < rate, "A late ACK for an old view hid the delivery gap");
+    require(delayedAck(375ms) == rate, "A slow emission looked like a stale application ACK");
 
     // A resumed view was decoded just before the game thread applies it.
     // Wait one publication for that ACK, without allowing repeated network

@@ -86,7 +86,7 @@ class WorldTransfer {
                 std::chrono::duration<double, std::milli>(now - baseline->dataSent).count(),
                 networkLatency, now);
         else if (baseline->tick > *transportReceipt)
-            pacing.applied(now);
+            pacing.applied(baseline->dataSent, now);
     }
     // A lost realtime view needs no retransmission. Keep the longer timeout for
     // bootstrap, reliable recovery and views the network has already decoded.
