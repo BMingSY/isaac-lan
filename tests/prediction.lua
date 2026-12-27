@@ -218,6 +218,59 @@ for _, hz in ipairs({ 30, 60, 120 }) do
         before
     )
 end
+-- Neutral and reverse input can both collide on the first half-tick. The
+-- collision consumes velocity but cannot grant movement away from the wall.
+for _, hz in ipairs({ 30, 60, 90, 120, 144 }) do
+    local step = 1 / hz
+    local function running(moveSpeed, duration)
+        local model = prediction.new(origin)
+        for sequence = 1, math.ceil(hz * duration) do
+            model:step(right, sequence, moveSpeed, step)
+        end
+        return model
+    end
+    for _, limited in ipairs({ true, false }) do
+        local model = running(1, 0.2)
+        local before = model.display
+        close(
+            model:step(left, hz, 1, step, false, function(from)
+                return from, limited
+            end),
+            before
+        )
+        close(model.position, before)
+        assert(model:step(left, hz + 1, 1, step).X <= before.X)
+    end
+    -- Vary how much unacknowledged motion has accumulated before reversing.
+    for _, moveSpeed in ipairs({ 0.6, 1, 1.3, 1.6, 2 }) do
+        for _, duration in ipairs({ 0.15, 0.2, 0.25, 0.3 }) do
+            local model = running(moveSpeed, duration)
+            local reversed = false
+            for frame = 1, math.ceil(hz * 0.15) do
+                local prior = model.display
+                local position = model:step(left, hz + frame, moveSpeed, step)
+                assert(not reversed or position.X <= prior.X + 0.001, "Late turn rebounded")
+                reversed = reversed or position.X < prior.X - 0.01
+                close(model.pending[#model.pending].position, model.position)
+                assert(model.correctionStep <= 120 * step + 0.00001)
+            end
+            assert(reversed, "Pending turn never moved back")
+        end
+    end
+    local model = prediction.new(origin)
+    model:confirm(origin + right * 30, 0, left * 120, 1, true)
+    for frame = 1, math.floor(5 * hz / 60) do
+        local prior = model.display
+        local position = model:step(stop, frame, 1, step)
+        assert(position.X <= prior.X + 0.001, "Correction reversed a fading recoil")
+    end
+    for frame = hz, 2 * hz do
+        model:step(stop, frame, 1, step)
+        model:confirm(model.position, frame, model.velocity, frame)
+    end
+    assert((model.display - model.position):LengthSquared() < 0.001, "Recoil never settled")
+end
+print("PASS blocked turns, sustained reversals and recoil across render rates")
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))

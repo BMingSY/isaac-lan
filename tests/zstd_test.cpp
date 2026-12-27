@@ -46,6 +46,21 @@ void prefixes() {
         ZSTD_decompressDCtx(independent, output.data(), output.size(), frame.data(), frame.size());
     ZSTD_freeDCtx(independent);
     require(size == value.size() && output == value, "Prefix frame interoperability failed");
+    using isaac::compression::Effort;
+    // Alternate bounded compact patches and ordinary frames on a shared
+    // worker. The independent receiver needs no new mode or dictionary.
+    const Bytes patch(value.begin(), value.begin() + 60000);
+    const auto regular = codec.compress(patch, limit, base);
+    const auto compact = codec.compress(patch, limit, base, Effort::compact);
+    isaac::compression::Zstd other;
+    require(other.expand(compact, patch.size(), limit, base) == patch &&
+                codec.compress(patch, limit, base) == regular,
+            "Compact compression leaked into a different peer");
+    require(codec.compress(value, limit, base, Effort::compact) == frame &&
+                codec.compress(patch, limit, patch, Effort::compact) ==
+                    codec.compress(patch, limit, patch),
+            "Compact search was used outside its input bounds");
+    rejects([&] { other.expand(compact, patch.size(), limit); }, "Missing compact prefix accepted");
     // Reusing contexts after an error/full frame must not retain the preceding peer's dictionary.
     for (unsigned i = 0; i < 100; ++i) {
         const auto full = codec.compress(value, limit);

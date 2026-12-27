@@ -162,7 +162,7 @@ for sequence = 1, 5 do
 end
 assert(stalled:step(6, 0.05, true, true) == nil, "A stalled connection kept inventing attacks")
 
-local opaque = "costume and native layer bytes\0\255"
+local opaque = "costume and native layer bytes\0\255" .. string.pack(">BBBB", 59, 1, 90, 151)
 local bytes = string.pack(
     ">BBI4I4fBBI4ffffI4BBB",
     1,

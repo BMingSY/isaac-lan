@@ -3,6 +3,8 @@
 return function(fields)
     local A, E, R, L = fields.actor, fields.entity, fields.room, fields.location
     local STALE_AFTER = 0.25
+    local CONTACT_TICKS = 2
+    local CONTACT_GRACE = (CONTACT_TICKS + 1) / 30
     local function passedContact(contact, position, velocity, target)
         if not target or not velocity then
             return false
@@ -134,6 +136,29 @@ return function(fields)
                 deps.metrics.counter("hit." .. name, count)
             end
         end
+        -- A preceding hit can push the target out of the predicted contact.
+        -- Only wait for a fresh authority tear still approaching that target
+        -- within two ticks, plus one tick for the damage event to follow.
+        local function contactPending(source, target, now)
+            local shot, enemy = shots[source], targets[target]
+            if
+                not (shot and shot.contact and shot.velocity and enemy and enemy.position)
+                or now - received > CONTACT_TICKS / 30
+            then
+                return false
+            end
+            local x = shot.position[1] - enemy.position[1]
+            local y = shot.position[2] - enemy.position[2]
+            local vx, vy = shot.velocity[1], shot.velocity[2]
+            return x * vx + y * vy < 0
+                and deps.contact(
+                    x,
+                    y,
+                    x + vx * CONTACT_TICKS,
+                    y + vy * CONTACT_TICKS,
+                    shot.contact.radius
+                )
+        end
         local function present(motion, ref, now, _, _, status)
             assert(deps.native.combat_present())
             restore(ref)
@@ -224,7 +249,7 @@ return function(fields)
                     shot.last = deps.vector(position.X, position.Y)
                 end
             end
-            local active, hidden = ledger.sample(now)
+            local active, hidden = ledger.sample(now, contactPending, CONTACT_GRACE)
             for id in pairs(active) do
                 local e = ref(id)
                 if e and e:Exists() and not e:IsDead() then

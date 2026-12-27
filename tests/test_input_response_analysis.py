@@ -90,6 +90,26 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
         assert not passed({**result, "reversals_with_visible_movement": 0})
         assert passed({**result, "input_samples_per_render": 0.5, "max_input_to_send_ms": 17}, 30)
         rows = list(csv.DictReader(io.StringIO(source.getvalue())))
+        # Render callbacks can bunch up after a slow frame. The predictor
+        # actually covered 20 ms while the post-render samples were 5 ms apart.
+        rows[9]["time"] = str(float(rows[10]["time"]) - 0.005)
+        rows[10]["correction_step"] = "2.4"
+
+        def timed_response(interval):
+            with csv_path.open("w") as f:
+                changed = csv.DictWriter(f, fieldnames=fields + ["correction_dt"])
+                changed.writeheader()
+                for row in rows:
+                    changed.writerow({**row, "correction_dt": interval})
+            return measure(csv_path)
+
+        timed = timed_response(0.020)
+        assert timed["max_correction_speed"] == pytest.approx(120)
+        assert passed(timed)
+        assert not passed(timed_response(0.015))
+        with pytest.raises(AssertionError, match="Correction without"):
+            timed_response(0)
+        rows = list(csv.DictReader(io.StringIO(source.getvalue())))
         rows[22]["edge"] = "3"
         with csv_path.open("w") as f:
             changed = csv.DictWriter(f, fieldnames=fields)

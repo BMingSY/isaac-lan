@@ -55,10 +55,17 @@ def measure(path):
             continue
         previous = rows[i - 1]
         dt = max(0, row["time"] - previous["time"])
-        if "correction_step" in row and dt > 0:
-            # The fixture logs millisecond timestamps; allow their rounding,
-            # not an additional render frame of positional correction.
-            correction_speeds.append(row["correction_step"] / (dt + TIMESTAMP_RESOLUTION_SECONDS))
+        # The prediction step precedes the post-render observer. A long render
+        # can compress the next callback interval without shortening that step.
+        # Only archived logs need the millisecond timestamp approximation.
+        if "correction_dt" in row:
+            step_dt = row["correction_dt"]
+            assert 0 <= step_dt <= 0.05, "Invalid prediction interval"
+            assert step_dt or row["correction_step"] == 0, "Correction without a prediction step"
+        else:
+            step_dt = dt + TIMESTAMP_RESOLUTION_SECONDS if dt else 0
+        if "correction_step" in row and step_dt > 0:
+            correction_speeds.append(row["correction_step"] / step_dt)
         old = previous["raw_x"], previous["raw_y"]
         if has_injection:
             assert row["edge"] - previous["edge"] == int(raw != old), "Missing injected input edge"
@@ -127,9 +134,7 @@ def measure(path):
             if "correction_step" in row:
                 release_correction.append(row["correction_step"])
             if "after_vx" in previous and "correction_step" in row:
-                coasting = math.hypot(previous["after_vx"], previous["after_vy"]) * (
-                    dt + TIMESTAMP_RESOLUTION_SECONDS
-                )
+                coasting = math.hypot(previous["after_vx"], previous["after_vy"]) * step_dt
                 release_excess.append(
                     max(0, math.hypot(dx, dy) - coasting - row["correction_step"])
                 )

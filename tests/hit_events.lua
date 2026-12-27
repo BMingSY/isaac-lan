@@ -329,4 +329,49 @@ updateShot(48, 25, 20)
 assert(feedback["hit.missed"] == 1 and feedback["hit.confirmed"] == confirmed + 1)
 assert(feedback["hit.played"] == played, "Knockback replayed a confirmed hit")
 hits.suspend(ref)
+-- A fast volley pushes the target away from a locally predicted hit.
+-- At 350 ms the authority tear is still approaching. Its contact arrives
+-- a tick later. Never let it reappear beyond the target between those views.
+local function approach(start, x, y, speed, lastTick)
+    hits.suspend(ref)
+    hits.reset(true)
+    value.combat = emptyCombat
+    live[E.position], moved[E.position] = { -70, 0 }, { 0, 0 }
+    live[E.velocity] = { speed, 0 }
+    projectile.Position, projectile.Visible = vector(-70, 0), true
+    hits.confirm(value, 60, start, ref)
+    projectile.Position = vector(30, 0)
+    hits.present(nil, ref, start + 0.01, nil, nil, { pause = 0 })
+    assert(not projectile.Visible and active[3])
+    for _, tick in ipairs({ 66, lastTick or 70 }) do
+        live[E.position], moved[E.position] = { x, 0 }, { 0, y }
+        projectile.Visible = true
+        hits.confirm(value, tick, start + (tick - 60) / 30, ref)
+    end
+    hits.present(nil, ref, start + 0.37, nil, nil, { pause = 0 })
+    assert(not active[3], "Waiting for a contact extended the hurt flash")
+end
+local expired = feedback["hit.expired"]
+approach(41, -20, 6, 10)
+assert(not projectile.Visible, "Tear reappeared just before authority contact")
+value.combat = string.pack(">I4I4I4I4i4i4I4I4BB", 1, 3, 71, 1, 0, 85, 2, 3, 1, 3)
+hits.confirm(value, 72, 41.4, ref)
+hits.present(nil, ref, 41.41, nil, nil, { pause = 0 })
+assert(feedback["hit.confirmed"] == confirmed + 2 and feedback["hit.expired"] == expired)
+assert(not active[3] and feedback["hit.played"] == played, "Late hit replayed a flash")
+approach(42, -20, 6, 10)
+assert(not projectile.Visible)
+projectile.Visible = true
+hits.confirm(value, 71, 42.4, ref)
+hits.present(nil, ref, 42.47, nil, nil, { pause = 0 })
+assert(projectile.Visible, "A repeated approach postponed expiry indefinitely")
+approach(43, -20, 11, 10)
+assert(projectile.Visible, "A passing shot was held past its normal timeout")
+approach(44, -20, 6, -10)
+assert(projectile.Visible, "A retreating shot was held past its normal timeout")
+approach(45, -60, 6, 10)
+assert(projectile.Visible, "A distant shot was held past its normal timeout")
+approach(46, -20, 6, 10, 68)
+assert(projectile.Visible, "An old view extended projectile hiding")
+hits.suspend(ref)
 print("PASS actual projectile policy, nearest contact, blocked line, pause and room cleanup")

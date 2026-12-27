@@ -1,5 +1,6 @@
 #pragma once
 #include "core/record_delta.h"
+#include "core/zstd.h"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -48,11 +49,13 @@ class StateCompression {
     explicit StateCompression(std::size_t limit);
     ~StateCompression();
     std::vector<std::uint8_t> compress(std::span<const std::uint8_t> bytes,
-                                       std::span<const std::uint8_t> baseline = {});
-    std::vector<std::uint8_t> compressWorld(std::span<const std::uint8_t> bytes,
-                                            std::span<const std::uint8_t> baseline = {},
-                                            RecordPreference* preference = nullptr,
-                                            core::record_delta::RowCache* cache = nullptr);
+                                       std::span<const std::uint8_t> baseline = {},
+                                       compression::Effort effort = compression::Effort::standard);
+    std::vector<std::uint8_t>
+    compressWorld(std::span<const std::uint8_t> bytes, std::span<const std::uint8_t> baseline = {},
+                  RecordPreference* preference = nullptr,
+                  core::record_delta::RowCache* cache = nullptr,
+                  compression::Effort effort = compression::Effort::standard);
     std::vector<std::uint8_t> expandWorld(std::span<const std::uint8_t> bytes,
                                           std::span<const std::uint8_t> baseline = {});
     std::vector<std::uint8_t> expand(std::span<const std::uint8_t> bytes,

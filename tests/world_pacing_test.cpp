@@ -167,12 +167,18 @@ static void noisyDelivery() {
     // Repeated receipts in the same service bucket do not corroborate it.
     sample(0, 64);
     sample(5, 65);
+    require(pacing.probeRtt(600ms, 242, start + 20ms) == 242ms,
+            "One receipt burst overruled the measured minimum ping");
     for (int time = 75; time <= 600; time += 75)
         sample(time, 95);
     require(pacing.bytesPerSecond() == WorldPacing::initialRate,
             "A single early bucket made ordinary jitter look congested");
     require(pacing.probeRtt(600ms, 45, start + 600ms) == 128ms,
             "Jitter margin delayed the live path's loss probe");
+    require(pacing.probeRtt(600ms, 242, start + 600ms) == 190ms,
+            "Reliable ping retries held back a live path after two fast receipts");
+    require(pacing.probeRtt(600ms, 242, start + 2550ms) == 242ms,
+            "A stale receipt corroborated a new path measurement");
     sample(900, 115);
     sample(1050, 115);
     require(pacing.bytesPerSecond() == WorldPacing::initialRate,
@@ -232,6 +238,48 @@ static void loadSpike() {
     pacing.startView(3000, now + 10s);
     require(pacing.bytesPerSecond() == WorldPacing::initialRate,
             "Old interruption throttled an unrelated burst");
+}
+
+static void recoveringBusyPath() {
+    // Sudden demand after a blackout, then a real queue, then steady delivery
+    // limited by our own reduced budget. None of the receipts are bunched.
+    WorldPacing pacing;
+    auto now = Clock::time_point{};
+    std::uint64_t bytes = 0, elapsed = 0;
+    auto sample = [&](unsigned ms, unsigned payload, int rtt) {
+        elapsed += ms;
+        bytes += payload;
+        now += std::chrono::milliseconds(ms);
+        pacing.delivery(bytes, elapsed, rtt, now);
+    };
+    sample(0, 0, 80);
+    sample(150, 2400, 80);
+    sample(350, 300, 90);
+    pacing.startView(3400, now);
+    sample(150, 3100, 135);
+    sample(150, 3100, 135);
+    sample(150, 3100, 135);
+    const auto reduced = pacing.bytesPerSecond();
+    require(reduced < 30000, "Persistent queue was ignored");
+    sample(150, 3500, 80);
+    const auto first = pacing.bytesPerSecond();
+    require(first > reduced && first <= reduced + datagram::mtu * .15,
+            "One good interval overrode a rate cut");
+    for (unsigned i = 0; i < 6; ++i)
+        sample(150, static_cast<unsigned>(.135 * pacing.bytesPerSecond()), 80);
+    const auto recovered = pacing.bytesPerSecond();
+    require(recovered > first + 2 * datagram::mtu && recovered < 36000,
+            "A saturated clear link stayed at its post-queue rate or jumped to the floor");
+    sample(150, 500, 80);
+    require(pacing.bytesPerSecond() == recovered, "Quiet traffic increased pacing");
+    sample(150, 3900, 80);
+    require(pacing.bytesPerSecond() <= recovered + datagram::mtu * .15,
+            "Idle traffic kept the previous recovery slope");
+    const auto prior = pacing.bytesPerSecond();
+    sample(350, 2000, 90);
+    sample(150, 3900, 80);
+    require(pacing.bytesPerSecond() <= prior + datagram::mtu * .15,
+            "An interrupted path kept the previous recovery slope");
 }
 
 static void captureTiming() {
@@ -323,6 +371,7 @@ int main(int argc, char** argv) {
                      {"interrupted-delivery", interruptedDelivery},
                      {"noisy-delivery", noisyDelivery},
                      {"load-spike", loadSpike},
+                     {"recovering-busy-path", recoveringBusyPath},
                      {"capture-timing", captureTiming},
                      {"feedback", feedback},
                      {"bottleneck", bottleneck},

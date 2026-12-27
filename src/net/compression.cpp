@@ -63,10 +63,11 @@ StateCompression::StateCompression(std::size_t limit) : impl(std::make_unique<Im
 }
 StateCompression::~StateCompression() = default;
 std::vector<std::uint8_t> StateCompression::compress(std::span<const std::uint8_t> bytes,
-                                                     std::span<const std::uint8_t> baseline) {
+                                                     std::span<const std::uint8_t> baseline,
+                                                     compression::Effort effort) {
     if (bytes.empty() || bytes.size() > impl->limit || baseline.size() > impl->limit)
         throw std::runtime_error("Invalid state compression size");
-    const auto compressed = impl->zstd.compress(bytes, impl->limit, baseline);
+    const auto compressed = impl->zstd.compress(bytes, impl->limit, baseline, effort);
     const bool packed = compressed.size() < bytes.size();
     const auto payload = packed ? std::span<const std::uint8_t>(compressed) : bytes;
     std::vector<std::uint8_t> result(payload.size() + headerSize);
@@ -79,7 +80,8 @@ std::vector<std::uint8_t> StateCompression::compress(std::span<const std::uint8_
 std::vector<std::uint8_t> StateCompression::compressWorld(std::span<const std::uint8_t> bytes,
                                                           std::span<const std::uint8_t> baseline,
                                                           RecordPreference* preference,
-                                                          core::record_delta::RowCache* cache) {
+                                                          core::record_delta::RowCache* cache,
+                                                          compression::Effort effort) {
     std::vector<std::uint8_t> ordinary;
     const auto fallback = [&]() {
         if (preference)
@@ -108,7 +110,7 @@ std::vector<std::uint8_t> StateCompression::compressWorld(std::span<const std::u
     }
     if (patch.empty() || patch.size() > impl->limit)
         return fallback();
-    auto packed = compress(patch, baseline);
+    auto packed = compress(patch, baseline, effort);
     const auto length = packed.size() + headerSize;
     if (ordinary.empty() && !preference->comparable(length))
         ordinary = compress(bytes, baseline);

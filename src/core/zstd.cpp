@@ -9,6 +9,8 @@ namespace isaac::compression {
 namespace {
 constexpr int compressionLevel = -1, indexedPrefixLevel = 3;
 constexpr int prefixHashLog = 18;
+constexpr int compactLevel = 8, compactTableLog = 16;
+constexpr std::size_t maxCompactPrefix = 256 * 1024, maxCompactInput = 96 * 1024;
 constexpr std::size_t indexedPrefixThreshold = 64 * 1024;
 void checked(std::size_t status) {
     if (ZSTD_isError(status))
@@ -34,7 +36,7 @@ Zstd::Zstd() : impl(std::make_unique<Impl>()) {
 }
 Zstd::~Zstd() = default;
 std::vector<std::uint8_t> Zstd::compress(std::span<const std::uint8_t> value, std::size_t limit,
-                                         std::span<const std::uint8_t> prefix) {
+                                         std::span<const std::uint8_t> prefix, Effort effort) {
     bounds(value.size(), limit, prefix.size());
     // One bounded workspace per context avoids clearing a full snapshot-sized
     // allocation for both candidates on every send. Returned frames own bytes.
@@ -43,15 +45,22 @@ std::vector<std::uint8_t> Zstd::compress(std::span<const std::uint8_t> value, st
         impl->scratch.resize(capacity);
     auto* context = impl->encoder;
     checked(ZSTD_CCtx_reset(context, ZSTD_reset_session_and_parameters));
-    checked(ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel,
-                                   prefix.size() >= indexedPrefixThreshold ? indexedPrefixLevel
-                                                                           : compressionLevel));
+    const bool indexed = prefix.size() >= indexedPrefixThreshold;
+    const bool compact = effort == Effort::compact && indexed &&
+                         prefix.size() <= maxCompactPrefix && value.size() <= maxCompactInput;
+    const auto level = compact ? compactLevel : indexed ? indexedPrefixLevel : compressionLevel;
+    checked(ZSTD_CCtx_setParameter(context, ZSTD_c_compressionLevel, level));
     checked(ZSTD_CCtx_setParameter(context, ZSTD_c_windowLog,
                                    std::max<int>(10, std::bit_width(limit - 1))));
     checked(ZSTD_CCtx_setParameter(context, ZSTD_c_checksumFlag, 1));
     // The fast preset's small hash table loses most matches in a large world
     // prefix. Bound the index at 1 MiB and retain the small-state preset.
-    if (prefix.size() >= indexedPrefixThreshold)
+    if (compact) {
+        // Limit both search tables on the more expensive preset. The wire
+        // format and immutable dictionary are identical to the fast path.
+        checked(ZSTD_CCtx_setParameter(context, ZSTD_c_hashLog, compactTableLog));
+        checked(ZSTD_CCtx_setParameter(context, ZSTD_c_chainLog, compactTableLog));
+    } else if (indexed)
         checked(ZSTD_CCtx_setParameter(context, ZSTD_c_hashLog, prefixHashLog));
     checked(ZSTD_CCtx_refPrefix(context, prefix.data(), prefix.size()));
     const auto size =

@@ -363,6 +363,7 @@ def main():
                                 "motion",
                                 "action-prediction",
                                 "attached-motion",
+                                "item-charge-bars",
                                 "weak-network",
                                 "entity-fields",
                                 "mod-npcs",
