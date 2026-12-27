@@ -177,6 +177,21 @@ do
     assert(model:step(stop, 12, speed, dt).X > origin.X, "New room inherited braking")
 end
 print("PASS delayed braking, turn lead, perpendicular recovery and room reset")
+do
+    local model = prediction.new(origin)
+    -- A delayed walking correction of two units per frame used to exactly
+    -- mask a two-unit recoil until the actor had already slowed down.
+    local ahead = origin + Vector(30, 0)
+    model:confirm(ahead, 0, Vector(-120, 0), 1, true)
+    local first = model:step(stop, 1, speed, dt)
+    assert(first.X < origin.X - 1.99, "Late walking correction hid a confirmed hit")
+    assert(model:step(stop, 2, speed, dt).X < first.X)
+    model:step(stop, 3, speed, dt)
+    assert(model.correctionStep > 0, "Impact deferred later correction")
+    model:reset(origin, 0)
+    model:confirm(ahead, 0, Vector(-120, 0), 1, false)
+    close(model:step(stop, 1, speed, dt), origin)
+end
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))

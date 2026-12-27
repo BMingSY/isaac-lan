@@ -9,7 +9,7 @@ return function()
     end
     local function predict(source, target, now, duration)
         local id = key(source, target)
-        if pending[id] or hidden[source] then
+        if history[id] or hidden[source] then
             return false
         end
         local value = { source = source, target = target, at = now, untilTime = now + duration }
@@ -35,6 +35,9 @@ return function()
         -- Keep a short tombstone after timeout: a delayed confirmation must
         -- not turn a finished, cancelled prediction into another visual event.
         local value = pending[id] or history[id]
+        if value and now - value.at > retention then
+            value = nil
+        end
         pending[id], history[id] = nil, nil
         if not event.accepted then
             effects[id], hidden[event.source] = nil, nil
@@ -92,6 +95,11 @@ return function()
             seen = math.max(seen, serial)
         end,
         counts = counts,
+        interrupt = function()
+            -- Forget the visuals, but a delayed confirmation still belongs to
+            -- the original contact. Keep its timestamp until normal expiry.
+            pending, effects, hidden = {}, {}, {}
+        end,
         clear = function(resetSequence)
             pending, effects, hidden, history = {}, {}, {}, {}
             if resetSequence then

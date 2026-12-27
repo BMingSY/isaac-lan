@@ -204,11 +204,36 @@ local value = {
         },
     },
 }
-hits.confirm(value, 30, 1, ref)
+hits.confirm(value, 18, 1, ref)
 projectile.Position = vector(30, 0)
 hits.present(nil, ref, 1.01, nil, nil, { pause = 0 })
 assert(active[3] and not active[4] and not projectile.Visible, "Sweep did not choose first target")
+hits.present(nil, ref, 1.3, nil, nil, { pause = 0 })
+assert(projectile.Visible and next(active) == nil, "Interrupted delivery retained feedback")
+local emptyCombat = value.combat
+value.combat = string.pack(">I4I4I4I4i4i4I4I4BB", 1, 1, 18, 1, 0, 84, 2, 3, 1, 3)
+hits.confirm(value, 18, 1.31, ref)
+hits.present(nil, ref, 1.32, nil, nil, { pause = 0 })
+assert(next(active) == nil and projectile.Visible, "Delayed confirmation replayed a contact")
+value.combat = emptyCombat
+-- No render ran while this tear crossed the room. The next snapshot must
+-- establish a fresh sweep origin, including after any live effect expires.
+local shot = value.room[R.entities][1]
+shot[E.id], shot[E.position] = 5, { -30, 0 }
+objects[5] = projectile
+projectile.Position = vector(-30, 0)
+hits.confirm(value, 19, 1.33, ref)
+hits.present(nil, ref, 1.34, nil, nil, { pause = 0 })
+shot[E.position], projectile.Position = { 50, 0 }, vector(50, 0)
+hits.confirm(value, 28, 1.65, ref)
+hits.present(nil, ref, 1.66, nil, nil, { pause = 0 })
+assert(next(active) == nil and projectile.Visible, "Rendered a sweep across an unseen gap")
+projectile.Position = vector(-30, 0)
+hits.present(nil, ref, 1.67, nil, nil, { pause = 0 })
+assert(not projectile.Visible and active[4], "Fresh sweep did not resume")
 hits.suspend(ref)
+objects[5] = nil
+shot[E.id], shot[E.position] = 2, { -30, 0 }
 assert(projectile.Visible and next(active) == nil, "Pause left speculative presentation behind")
 projectile.Position = vector(-30, 0)
 hits.confirm(value, 31, 2, ref)

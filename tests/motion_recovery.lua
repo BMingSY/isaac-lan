@@ -62,4 +62,35 @@ close(motion.sample(track, 6.045).X, 600)
 motion.reset()
 track = accept(nil, 7, 7.045, 0, 10, 0)
 close(motion.sample(track, 7.045).X, 10)
+-- At ten updates per second the next pose arrives 145 ms after capture.
+-- Once motion is verified, it must keep moving between these samples.
+motion.reset()
+track = nil
+for step = 0, 8 do
+    local source = 10 + step / 10
+    track = accept(track, source, source + 0.045, step * 3, 12 * step, 120)
+end
+local previous = motion.sample(track, 10.9).X
+for frame = 1, 2 do
+    local current = motion.sample(track, 10.9 + frame / 60).X
+    assert(current - previous > 1.99, "Verified straight motion froze before next delivery")
+    previous = current
+end
+local stalledTrack = {}
+for key, value in pairs(track) do
+    stalledTrack[key] = value
+end
+close(motion.sample(stalledTrack, 12).X, 96 + 0.145 * 120)
+track = accept(track, 10.9, 10.945, 27, 108, -120)
+close(motion.sample(track, 11.6).X, 96)
+track = accept(track, 11.6, 11.645, 48, 96, 0)
+close(motion.sample(track, 12).X, 96)
+-- Fast shots must not travel arbitrarily far on unconfirmed frames.
+motion.reset()
+track = nil
+for step = 0, 3 do
+    local source = 20 + step / 10
+    track = accept(track, source, source + 0.045, step * 3, 60 * step, 600)
+end
+close(motion.sample(track, 21).X, 180 + 60 + 12)
 print(string.format("PASS bounded gap recovery: maximum step %.3f; normal step 2", maximum))

@@ -15,6 +15,7 @@ local turnLookahead, maxTurnOffset = 1 / 30, 8
 local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
 local releaseGrace, delayedInput = 1 / 30, 0.1
 local impulseSpeed = 2 * nativeRate
+local impactTime = 2 / nativeRate
 local stoppedDistance, contactLead = 0.05, 1
 local contactAlignment = math.cos(math.rad(15))
 local function zero()
@@ -35,6 +36,7 @@ function methods:reset(position, sequence, velocity)
     self.previousDirection = zero()
     self.confirmedDirection, self.contactNormal = nil, nil
     self.turnDirection, self.brakingAxis = nil, nil
+    self.impactAxis = nil
     self.evictedTime, self.evictedSequence = 0, sequence
     self.velocity = velocity or zero()
     self.acknowledged = sequence
@@ -135,6 +137,8 @@ function methods:confirm(position, sequence, velocity, tick, lostHealth)
         direction = nil
         self.previousDirection = zero()
         self.brakingAxis, self.turnDirection = nil, nil
+        self.impactAxis = velocity * (1 / math.sqrt(velocity:LengthSquared()))
+        self.impactRemaining = impactTime
     end
     self.contactNormal = tick
             and self.confirmedTick
@@ -232,6 +236,7 @@ local function beginSteering(self, direction, locked)
     if locked then
         self.velocity = zero()
         self.brakingAxis, self.turnDirection = nil, nil
+        self.impactAxis = nil
         return
     end
     local previous = self.previousDirection
@@ -286,6 +291,21 @@ local function reconcile(self, direction, dt)
         self.brakingTime = self.brakingTime + dt
         if self.brakingTime >= correctionRamp then
             self.brakingAxis = nil
+        end
+    end
+    -- During the first native tick after an acknowledged hit a late walking
+    -- correction can cancel the entire recoil. Defer only its opposing part,
+    -- never add velocity or move through a collision constraint.
+    local impact = self.impactAxis
+    if impact then
+        local opposing = dot(self.correction - correction, impact)
+        if opposing > 0 and dot(self.velocity, impact) > 0 then
+            correction = correction + impact * opposing
+            self.correctionStep = math.sqrt((self.correction - correction):LengthSquared())
+        end
+        self.impactRemaining = self.impactRemaining - dt
+        if self.impactRemaining <= 0 or dot(self.velocity, impact) <= 0 then
+            self.impactAxis = nil
         end
     end
     return correction

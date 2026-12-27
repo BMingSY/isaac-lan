@@ -2,6 +2,7 @@
 -- Collision tests never call TakeDamage, Kill, Update, or random-number APIs.
 return function(fields)
     local A, E, R, L = fields.actor, fields.entity, fields.room, fields.location
+    local STALE_AFTER = 0.25
     return function(deps)
         local ledger = deps.ledger()
         local shots, targets, scope, epoch, received = {}, {}, nil, nil, nil
@@ -21,6 +22,11 @@ return function(fields)
             ledger.clear(resetSequence)
             assert(deps.native.combat_present())
         end
+        local function interrupt(ref)
+            restore(ref)
+            shots, targets, received = {}, {}, nil
+            ledger.interrupt()
+        end
         local function confirm(value, tick, now, ref)
             local location
             for _, item in ipairs(value.locations) do
@@ -39,6 +45,10 @@ return function(fields)
                 restore(ref)
                 clear(epoch ~= value.epoch)
                 scope, epoch = nextScope, value.epoch
+            elseif received and now - received > STALE_AFTER then
+                -- There may have been no render between the two snapshots.
+                -- Do not sweep a projectile across an unobserved interval.
+                interrupt(ref)
             end
             received = now
             local owners = {}
@@ -72,6 +82,10 @@ return function(fields)
                     -- An exact authority source/target pair confirms the local
                     -- contact; transport repetition never replays its effect.
                     ledger.confirm(event, now, (tick - event.tick) / 30)
+                    local shot = shots[event.source]
+                    if shot then
+                        shot.used = true
+                    end
                 else
                     ledger.observe(event.serial)
                 end
@@ -83,8 +97,10 @@ return function(fields)
         local function present(motion, ref, now, _, _, status)
             assert(deps.native.combat_present())
             restore(ref)
-            if not received or now - received > 0.25 or status.pause ~= 0 then
-                clear(false)
+            if not received then
+                return
+            elseif now - received > STALE_AFTER or status.pause ~= 0 then
+                interrupt(ref)
                 return
             end
             local room = deps.room()
@@ -181,8 +197,8 @@ return function(fields)
             reset = clear,
             validate = deps.decode,
             suspend = function(ref)
-                restore(ref)
-                clear(false)
+                interrupt(ref)
+                assert(deps.native.combat_present())
             end,
         }
     end
