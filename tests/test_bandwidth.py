@@ -99,10 +99,29 @@ def test_same_machine_pipeline_joins_applied_ticks_without_counting_missing_mark
     assert result["arrival_age_ms"]["mean"] == 16
     chain = result["pipeline"]
     assert chain["unmatched_ticks"] == 1
+    assert chain["unobserved_host_ticks"] == 0
     assert chain["capture_to_decode_ms"]["mean"] == 5.001
     assert chain["apply_wait_ms"]["mean"] == 4.999
     assert chain["apply_ms"]["mean"] == 2.003
     assert chain["capture_to_apply_ms"]["mean"] == 12.003
+
+
+def test_stage_coverage_includes_missing_views_at_both_edges_of_the_load_change():
+    def marks(ticks):
+        return "\n".join(
+            f"BW_STATE tick={tick} ms={tick * 33} begin_us=100 end_us=120 decoded_us=100"
+            for tick in ticks
+        )
+
+    host = marks([537, 538, 539, 540, 541, 542, 543, 544])
+    guest = marks([537, 538, 542, 544])
+    quiet, busy = arrival_ages(host, guest, [{"finish": 540}, {"finish": 544}])
+    assert quiet["pipeline"]["host_ticks"] == 3
+    assert quiet["pipeline"]["unobserved_host_ticks"] == 1
+    assert busy["pipeline"]["host_ticks"] == 4
+    assert busy["pipeline"]["unobserved_host_ticks"] == 3
+    assert busy["pipeline"]["unmatched_ticks"] == 0
+    assert busy["pipeline"]["capture_to_apply_ms"]["samples"] == 1
 
 
 def test_client_update_count_is_distinct_from_simulation_progress():

@@ -116,9 +116,14 @@ def _pipeline(host, guest, start, end):
         samples.append((decoded - capture, apply - decoded, applied - apply, applied - capture))
     if not guest:
         return {}
+    # The periodic skip counter starts after the load settles. Compare the
+    # actual tick sets to include both edges of a phase, even its first view.
+    host_ticks = {tick for tick in host if start <= tick < end}
     names = ("capture_to_decode_ms", "apply_wait_ms", "apply_ms", "capture_to_apply_ms")
     return {
         "pipeline": {
+            "host_ticks": len(host_ticks),
+            "unobserved_host_ticks": len(host_ticks.difference(guest)),
             "unmatched_ticks": missing,
             **{
                 name: distribution(row[i] / 1000 for row in samples)
