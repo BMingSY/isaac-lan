@@ -1,6 +1,6 @@
 -- Motion belongs to the transfer view only. Capture, gameplay, saves and the
 -- client's applied entity tuples continue to use ordinary position and velocity.
-return function(fields, types)
+return function(fields, types, familiars)
     local entityField, E = fields.room.entities, fields.entity
     local signature, header = "IRF\2", ">I4I4"
     local denseRows, minimumShots, maximumRows, maximumBytes = 64, 8, 4096, 2 * 1024 * 1024
@@ -19,6 +19,18 @@ return function(fields, types)
             return math.floor(value + 0.5)
         end
     end
+    -- Ordinary ranged followers can use the same subpixel precision as
+    -- shots under pressure. Retain vector tuples, ownership and the whole
+    -- current pose. Only their displayed motion changes precision.
+    local function ordinaryFollower(row)
+        if row[E.subtype] ~= 0 or row[E.compatibility] or row[E.tether] or not row[E.sprite] then
+            return false
+        end
+        local variant, path = row[E.variant], row[E.sprite][fields.sprite.path]
+        return variant == familiars.BROTHER_BOBBY and path == "gfx/003.001_Brother Bobby.anm2"
+            or variant == familiars.SISTER_MAGGY and path == "gfx/003.007_Sister Maggy.anm2"
+            or variant == familiars.LITTLE_STEVEN and path == "gfx/003.005_Little Steve.anm2"
+    end
     local function project(row, tick, reduceTear, actors)
         local p, v = row[E.position], row[E.velocity]
         local x, y = fixed(p[1], positionScale), fixed(p[2], positionScale)
@@ -27,6 +39,11 @@ return function(fields, types)
             return row
         end
         local result = table.move(row, 1, #row, 1, {})
+        if row[E.type] == types.ENTITY_FAMILIAR then
+            result[E.position] = { x / positionScale, y / positionScale }
+            result[E.velocity] = { vx / velocityScale, vy / velocityScale }
+            return result
+        end
         result[E.position], result[E.velocity] = string.pack(motion, x, y, vx, vy), false
         -- A normally advancing tear now has a constant birth tick. If the
         -- native age stops or jumps, its changed origin still restores exactly.
@@ -76,12 +93,15 @@ return function(fields, types)
         end
         return false
     end
-    local function encodeRows(rows, view, codec, memo, reduceTear)
+    local function encodeRows(rows, view, codec, memo, reduceTear, compactVisuals)
         -- layers.split marks shared room lists in this capture's memo. Keep
         -- projected bytes separate from the full-precision diagnostic tuples.
         local shared = memo and memo[rows] ~= nil
         local key, tick = reduceTear or project, view.tick
-        local known = shared and memo[project] and memo[project][rows]
+        -- A constrained peer may share a projection with other constrained
+        -- peers, but never replace a healthy peer's full precision vectors.
+        local pool = compactVisuals and ordinaryFollower or project
+        local known = shared and memo[pool] and memo[pool][rows]
         if known and known.tick == tick then
             -- A peer's tear detail budget cannot change hostile projectiles.
             -- Reuse the entire body of a tear-free room across both budgets.
@@ -100,7 +120,15 @@ return function(fields, types)
                 projected[i] = project(row, tick, reduceTear, view.actors)
             elseif common then
                 projected[i] = common[i]
-            elseif row[E.type] == types.ENTITY_PROJECTILE then
+            elseif
+                row[E.type] == types.ENTITY_PROJECTILE
+                or (
+                    compactVisuals
+                    and familiars
+                    and row[E.type] == types.ENTITY_FAMILIAR
+                    and ordinaryFollower(row)
+                )
+            then
                 projected[i] = project(row, tick)
             else
                 projected[i] = row
@@ -109,9 +137,9 @@ return function(fields, types)
         local data = codec(projected, memo)
         if shared then
             if not known then
-                memo[project] = memo[project] or {}
+                memo[pool] = memo[pool] or {}
                 known = { tick = tick }
-                memo[project][rows] = known
+                memo[pool][rows] = known
             end
             if hasTears then
                 -- Different tear budgets still share immutable projectile
@@ -124,7 +152,7 @@ return function(fields, types)
         end
         return data
     end
-    local function encode(view, schema, codec, memo, reduceTear)
+    local function encode(view, schema, codec, memo, reduceTear, compactVisuals)
         local rows = view.room[entityField]
         if not eligible(rows) then
             return codec(schema.pack(view), memo)
@@ -133,7 +161,7 @@ return function(fields, types)
         headRoom[entityField] = false
         local head = setmetatable({ room = headRoom }, { __index = view })
         local prefix = codec(schema.pack(head), memo)
-        local data = encodeRows(rows, view, codec, memo, reduceTear)
+        local data = encodeRows(rows, view, codec, memo, reduceTear, compactVisuals)
         if #prefix + #data + headerBytes > maximumBytes then
             return codec(schema.pack(view), memo)
         end

@@ -115,7 +115,7 @@ return function(fields)
             projectedRooms[key], captureEncoded[actors] = actors, false
             return actors
         end
-        local function capture(slot, tick, layered, detailBudget)
+        local function capture(slot, tick, layered, detailBudget, compactVisuals)
             local game = deps.game()
             local level = game:GetLevel()
             local epoch = native.net_floor_epoch()
@@ -278,7 +278,8 @@ return function(fields)
                         view,
                         tick,
                         detailBudget,
-                        particles and deps.requiredEffects(slot) or 0
+                        particles and deps.requiredEffects(slot) or 0,
+                        compactVisuals
                     )
                 end
                 local reduceTear = detailBudget == 0
@@ -289,7 +290,8 @@ return function(fields)
                     worldSchema,
                     encode,
                     captureEncoded,
-                    reduceTear
+                    reduceTear,
+                    compactVisuals
                 )
                 return bytes, encode(stable, captureEncoded), detail
             end

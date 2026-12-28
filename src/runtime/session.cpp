@@ -522,8 +522,10 @@ void publishState() {
         lua.rawGetI(state, registry, captureStateRef);
         lua.pushInteger(state, slot);
         lua.pushInteger(state, currentTick);
-        lua.pushInteger(state, session->detailBudget(slot));
-        if (!call(captureStateRef, 3, 3, top))
+        const auto budget = session->captureBudget(slot);
+        lua.pushInteger(state, budget.detailBytes);
+        lua.pushBoolean(state, budget.compactVisuals);
+        if (!call(captureStateRef, 4, 3, top))
             return;
         captureCost.sample(began, "capture");
         std::size_t size = 0;
@@ -639,7 +641,14 @@ bool applyReplicaView(bool betweenUpdates) {
         lua.pushBoolean(state, betweenUpdates);
         lua.pushLString(state, reinterpret_cast<const char*>(packet->stable.data()),
                         packet->stable.size());
-        if (!call(restoreStateRef, 5, 2, top))
+        // Keep simulation on its safe update boundaries. The renderer can
+        // account for time already spent waiting on this machine, without
+        // comparing clocks from different hosts.
+        const auto wait = packet->queuedAt == InputClock::time_point{}
+                              ? InputClock::duration::zero()
+                              : began - packet->queuedAt;
+        lua.pushInteger(state, std::chrono::duration_cast<std::chrono::microseconds>(wait).count());
+        if (!call(restoreStateRef, 6, 2, top))
             return false;
         applyCost.sample(began, "apply");
         // A valid new-floor snapshot can arrive while the native transition is
@@ -659,9 +668,8 @@ bool applyReplicaView(bool betweenUpdates) {
         }
         view.repairing = false;
         if (diagnostics::enabled() && packet->queuedAt != InputClock::time_point{})
-            diagnostics::sample(
-                "world.apply_wait",
-                std::chrono::duration<double, std::milli>(began - packet->queuedAt).count());
+            diagnostics::sample("world.apply_wait",
+                                std::chrono::duration<double, std::milli>(wait).count());
         // Zero also means no input has arrived yet; wait for an unambiguous ack.
         if (const auto sequence = packet->inputSequence; sequence)
             if (auto elapsed = inputLatency.confirm(sequence)) {

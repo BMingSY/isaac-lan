@@ -357,6 +357,103 @@ assert(fresh[41] and fresh[42] and fresh[43] and fresh[100] and not fresh[44])
 local ordinary = draw(3, 1, 0)
 assert(ordinary[4] and not ordinary[5] and not ordinary[40] and not ordinary[100])
 assert(ids(blood.project(styles, {}, byId, 3, 1, location, 2, 0, classes.all))[100])
-print(
-    "Dense and small room round trips, optional blood eligibility, graph closure and peer lifecycle passed"
-)
+-- A busy recipient keeps the latest gameplay rows while a direct peer
+-- observes every animation frame of the same immutable capture.
+do
+    local enums = dofile(root .. "/tests/fixtures/game_enums.lua")
+    local effects, familiar = enums.EffectVariant, enums.FamiliarVariant
+    local compact = dofile(root .. "/src/bridge/sync/combat_frame.lua")(fields, types, familiar)
+    local visuals =
+        dofile(root .. "/src/bridge/sync/combat_visuals.lua")(fields)(types, effects, 0, classes)
+    local body, friend = {}, fixture.entity(99)
+    friend[E.type], friend[E.variant], friend[E.subtype] =
+        types.ENTITY_FAMILIAR, familiar.BROTHER_BOBBY, 0
+    friend[E.compatibility], friend[E.tether] = false, false
+    local sprite = friend[E.sprite]
+    sprite[S.path], sprite[S.animation], sprite[S.overlay] =
+        "gfx/003.001_Brother Bobby.anm2", "FloatUp", ""
+    sprite[S.frame], sprite[S.native] = 1, "texture"
+    friend[E.position], friend[E.velocity] = { 155.004, 112.11 }, { -7.123, 1.00025 }
+    body[1] = friend
+    for id = 2, 70 do
+        body[id] = fixture.entity(id)
+        body[id][E.type], body[id][E.compatibility], body[id][E.tether] =
+            types.ENTITY_PROJECTILE, false, false
+    end
+    local function receive(t, peer, busy, map, mask, at)
+        return visuals.project(body, {}, map, peer, 3, at or location, t, 0, mask or 0, busy)
+    end
+    local current, shared = fixture.view(1, body), { [body] = false }
+    local function delivered(busy)
+        local bytes = compact.encode(current, schema, codec.encode, shared, nil, busy)
+        return schema.unpack(compact.decode(bytes, schema, codec.decode), current.tick).room[R.entities]
+    end
+    local direct = delivered(false)
+    local reduced = delivered(true)
+    assert(codec.encode(direct) == codec.encode(delivered(false)))
+    assert(codec.encode(reduced) == codec.encode(delivered(true)))
+    assert(codec.encode(reduced) ~= codec.encode(direct))
+    assert(codec.encode(direct[1]) == codec.encode(friend))
+    shared = { [body] = false }
+    assert(codec.encode(reduced) == codec.encode(delivered(true)))
+    assert(codec.encode(direct) == codec.encode(delivered(false)))
+    for _, key in ipairs({ E.position, E.velocity }) do
+        local scale = key == E.position and 64 or 1024
+        for axis = 1, 2 do
+            local exact, quantized = friend[key][axis], reduced[1][key][axis]
+            assert(math.abs(exact - quantized) <= 0.5 / scale and quantized * scale % 1 == 0)
+        end
+        reduced[1][key] = direct[1][key]
+    end
+    assert(
+        codec.encode(direct) == codec.encode(reduced),
+        "Combat rows or pose changed with priority"
+    )
+    assert(friend[E.position][1] == 155.004 and sprite[S.frame] == 1)
+    for key, value in pairs({
+        [E.compatibility] = true,
+        [E.tether] = true,
+        [E.variant] = familiar.INCUBUS,
+    }) do
+        local previous = friend[key]
+        friend[key] = value
+        shared = { [body] = false }
+        assert(codec.encode(delivered(true)) == codec.encode(delivered(false)))
+        friend[key] = previous
+    end
+    local impacts = {}
+    for variant, path in pairs({
+        [effects.BULLET_POOF] = "gfx/1000.011_Bullet Poof.anm2",
+        [effects.TEAR_POOF_A] = "gfx/1000.012_Tear PoofA.anm2",
+        [effects.TEAR_POOF_B] = "gfx/1000.013_Tear PoofB.anm2",
+    }) do
+        local row = particle(100 + variant)
+        row[E.variant], row[E.subtype] = variant, 0
+        row[E.sprite] = { [S.path] = path, [S.animation] = "Poof" }
+        assert(visuals.eligible(object, row))
+        assert(not visuals.eligible({ EntityCollisionClass = 0, CollisionDamage = 1 }, row))
+        row[E.subtype] = 1
+        assert(not visuals.eligible(object, row))
+        row[E.subtype] = 0
+        impacts[row[E.id]], body[#body + 1] = row, row
+    end
+    body[2][E.target] = 100 + effects.TEAR_POOF_A
+    local busy = ids(receive(20, 1, true, impacts))
+    assert(busy[100 + effects.TEAR_POOF_A] and not busy[100 + effects.BULLET_POOF])
+    assert(#receive(20, 2, false, impacts) == #body)
+    assert(not ids(receive(21, 1, false, impacts))[100 + effects.BULLET_POOF])
+    local pinned = classes.mask(effects, effects.BULLET_POOF)
+    assert(ids(receive(22, 1, true, impacts, pinned))[100 + effects.BULLET_POOF])
+    assert(#receive(22, 1, false, impacts, 0, { index = 85, dimension = 0 }) == #body)
+    -- The new class must not spend a direct peer's separate blood budget.
+    for i = 1, 23 do
+        local r = particle(200 + i)
+        impacts[r[E.id]], body[#body + 1] = r, r
+    end
+    assert(visuals.project(body, {}, impacts, 3, 3, location, 23, 512, 0, false) == body)
+    assert(#visuals.project(body, {}, impacts, 4, 3, location, 23, 512, 0, true) < #body)
+    -- An opaque gameplay reference conservatively keeps all particles.
+    body[3][E.compatibility] = { 100 + effects.TEAR_POOF_B }
+    assert(receive(24, 4, true, impacts) == body)
+end
+print("Combat frame fidelity, per-peer budgets, effect eligibility, links and lifecycle passed")

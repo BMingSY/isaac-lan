@@ -170,6 +170,27 @@ static void interruptedDelivery() {
     require(pacing.bytesPerSecond() < before && !pacing.optionalBudget(),
             "Persistent queue growth after a blackout was ignored");
 
+    // Evicting an older view does not imply congestion if newer data
+    // has been decoded. After a true silence, several expirations in
+    // the same service interval must not compound the reduction.
+    WorldPacing stalled;
+    stalled.expiredDelivery(now, 500ms);
+    const auto initial = stalled.bytesPerSecond();
+    require(initial == WorldPacing::initialRate, "Expiry throttled a path before bootstrap");
+    stalled.delivery(0, 0, 70, now);
+    stalled.delivery(3600, 200, 75, now + 200ms);
+    stalled.expiredDelivery(now + 699ms, 500ms);
+    require(stalled.bytesPerSecond() == initial && stalled.optionalBudget() > 0,
+            "A late game thread overruled recent decode feedback");
+    stalled.expiredDelivery(now + 700ms, 500ms);
+    const auto reduced = stalled.bytesPerSecond();
+    stalled.expiredDelivery(now + 720ms, 500ms);
+    require(reduced < initial && stalled.bytesPerSecond() == reduced && !stalled.optionalBudget(),
+            "Expiry did not limit bandwidth once per adjustment interval");
+    stalled.delivery(7200, 750, 75, now + 750ms);
+    stalled.expiredDelivery(now + 1050ms, 500ms);
+    require(stalled.bytesPerSecond() == reduced, "Fresh feedback did not disarm overdue backoff");
+
     // A high base RTT is normal on some paths. Even when the view itself is
     // older than the interruption threshold, an ACK can still be prompt.
     const auto start = Clock::time_point{};

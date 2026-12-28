@@ -1,4 +1,4 @@
--- The authority keeps every entity. Only stock, non-colliding blood effects
+-- The authority keeps every entity. Only stock, non-colliding particles
 -- with no incoming gameplay reference may lose their drawing on a busy peer.
 return function(fields)
     local E, A, S = fields.entity, fields.actor, fields.sprite
@@ -70,6 +70,15 @@ return function(fields)
     local explosionFile = "gfx/1000.002_Blood Explosion.anm2"
     local bloodAnimations =
         { Particle = true, BloodGib01 = true, BloodGib02 = true, BloodGib03 = true }
+    local function impact(variants, variant, sprite)
+        local path = sprite[S.path]
+        return sprite[S.animation] == "Poof"
+            and (
+                variant == variants.BULLET_POOF and path == "gfx/1000.011_Bullet Poof.anm2"
+                or variant == variants.TEAR_POOF_A and path == "gfx/1000.012_Tear PoofA.anm2"
+                or variant == variants.TEAR_POOF_B and path == "gfx/1000.013_Tear PoofB.anm2"
+            )
+    end
     return function(types, variants, noCollision, classes)
         local peers = {}
         local function eligible(entity, row)
@@ -85,9 +94,8 @@ return function(fields)
                     variant == variants.BLOOD_PARTICLE
                         and sprite[S.path] == particleFile
                         and bloodAnimations[sprite[S.animation]]
-                    or variant == variants.BLOOD_EXPLOSION
-                        and sprite[S.path] == explosionFile
-                        and sprite[S.animation] == "Poof"
+                    or variant == variants.BLOOD_EXPLOSION and sprite[S.path] == explosionFile and sprite[S.animation] == "Poof"
+                    or impact(variants, variant, sprite)
                 )
             then
                 return false
@@ -103,7 +111,8 @@ return function(fields)
             location,
             tick,
             detailBudget,
-            required
+            required,
+            limited
         )
             if not candidates then
                 peers[slot] = nil
@@ -137,24 +146,32 @@ return function(fields)
             -- Even a small room can burst into dozens of particles. Keep
             -- isolated effects on a quiet screen, and never drop links or a
             -- particle already admitted for this recipient.
+            local crowded = #rows >= denseRoom
             local pressured = detailBudget == 0 and #rows >= minimumBlood
             if #rows < denseRoom and not pressured and not next(prior) then
                 return complete()
             end
-            local pinned
-            if required ~= 0 then
-                pinned = {}
-                for id, r in pairs(candidates) do
-                    if (required & classes.mask(variants, r[E.variant], r[E.subtype])) ~= 0 then
-                        pinned[id] = true
-                    end
+            -- Explicit Mod claims override every tier. Ordinary impacts keep
+            -- full fidelity outside congested, dense rooms. Do not resurrect
+            -- a previously omitted one just because the bandwidth changed.
+            local pinned = {}
+            for id, r in pairs(candidates) do
+                local mask = classes.mask(variants, r[E.variant], r[E.subtype])
+                local fullImpact = (mask & classes.impacts) ~= 0 and not (limited and crowded)
+                -- Unrestricted impacts must not push an otherwise sparse
+                -- blood group over its own density threshold.
+                if not fullImpact then
+                    count = count + 1
+                end
+                if (required & mask) ~= 0 or (fullImpact and prior[id] ~= false) then
+                    pinned[id] = true
                 end
             end
             local function retain(id)
                 if candidates[id] and not seen[id] then
                     seen[id] = true
                     queue[#queue + 1] = candidates[id]
-                    if not (pinned and pinned[id]) then
+                    if not pinned[id] then
                         selected = selected + 1
                     end
                 end
@@ -188,10 +205,9 @@ return function(fields)
                 if not candidates[id] then
                     links(r)
                 else
-                    count = count + 1
                     local parent, spawner = r[E.parent] or 0, r[E.spawner] or 0
                     if
-                        pinned and pinned[id]
+                        pinned[id]
                         or prior[id]
                         or parent ~= 0 and not candidates[parent]
                         or spawner ~= 0 and not candidates[spawner]

@@ -245,7 +245,7 @@ struct DatagramConnection {
         pipe->incoming.invalidate();
         world.resetSender();
         redundancy = {};
-        pipe->detailBudget.store(0, std::memory_order_relaxed);
+        pipe->captureBudget.store({}, std::memory_order_relaxed);
         world.epoch(generation.epoch);
         publication.reset();
         detail.reset();
@@ -771,7 +771,9 @@ struct DatagramConnection {
             }
             detail.reset();
         }
-        pipe->detailBudget.store(allowance, std::memory_order_relaxed);
+        pipe->captureBudget.store({static_cast<std::uint32_t>(std::min(maxWorldDetail, allowance)),
+                                   world.compactVisuals()},
+                                  std::memory_order_relaxed);
         observe();
         updateCaptureRequest(queued, dependencyQueued);
         if (closingAt) {

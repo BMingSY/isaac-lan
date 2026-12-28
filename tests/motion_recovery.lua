@@ -157,3 +157,63 @@ do
     close(delayed.sample(turned, 62 / 30 + ping / 2000).X, lastShown)
     close(delayed.sample(turned, 4).X, 640)
 end
+
+-- Tick-to-tick acceleration, steering, and an unannounced bounce. Compare
+-- the position actually displayed one half frame after each 150 ms receipt
+-- against the future ground truth, then interrupt the feed.
+do
+    local delayed = dofile(root .. "/src/bridge/presentation/motion.lua")(
+        dofile(root .. "/src/bridge/sync/fields.lua")
+    )({}, {}, {
+        vector = Vector,
+        timeline = dofile(root .. "/src/bridge/presentation/timeline.lua")(),
+        status = function()
+            return { slot = 1, ping1 = 300 }
+        end,
+    })
+    local function flight(velocity)
+        delayed.reset()
+        local positions, velocities = {}, {}
+        local x, y = 140, 330
+        for i = 1, 50 do
+            local vx, vy = velocity(i)
+            x, y = x + vx, y + vy
+            positions[i], velocities[i] = Vector(x, y), Vector(vx, vy)
+        end
+        local prior, errors = nil, {}
+        for i = 1, 45 do
+            local now = 1 + i / 30 + 0.15
+            delayed.observe((1 + i / 30) * 1000, now)
+            prior = delayed.track(prior, positions[i], velocities[i], now, 30 + i, 30, false, true)
+            if i <= 2 then
+                close(prior.horizon, 0.1)
+            end
+            delayed.sample(prior, now)
+            local p = delayed.sample(prior, now + 1 / 60)
+            local actual = positions[i + 5]
+            errors[i] = math.sqrt((p.X - actual.X) ^ 2 + (p.Y - actual.Y) ^ 2)
+        end
+        local frozen, later = delayed.sample(prior, 4), delayed.sample(prior, 5)
+        close(frozen.X, later.X)
+        close(frozen.Y, later.Y)
+        return errors, prior
+    end
+    local fast = flight(function(i)
+        return 3 + (i - 1) * 0.2, 0
+    end)
+    local turn = flight(function(i)
+        return 7 * math.cos(i * 0.05), 7 * math.sin(i * 0.05)
+    end)
+    for i = 12, 32 do
+        assert(fast[i] < 2 and turn[i] < 2, "A verified trajectory stalled before contact")
+    end
+    local bounced = flight(function(i)
+        return i < 23 and 8 or -8, 0
+    end)
+    assert(bounced[26] < 20 and bounced[30] < 1, "The old direction survived a bounce")
+    local _, zigzag = flight(function(i)
+        return 5, i % 2 == 0 and 0.2 or 0
+    end)
+    close(zigzag.horizon, 0.1)
+    assert(not zigzag.curved, "Inconsistent samples invented a turn")
+end
