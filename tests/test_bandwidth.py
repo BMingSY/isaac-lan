@@ -87,6 +87,9 @@ def test_stage_arrival_ages_match_ticks_including_first_busy_view():
     assert quiet["unmatched_ticks"] == 1 and quiet["arrival_age_ms"]["mean"] == 37.5
     assert busy["unmatched_ticks"] == 0 and busy["arrival_age_ms"]["samples"] == 2
     assert busy["arrival_age_ms"]["max"] == 400
+    assert quiet["view_age_ms"] is None
+    assert busy["view_age_ms"]["duration_ms"] == 20
+    assert busy["view_age_ms"]["mean"] == 410
 
 
 def test_same_machine_pipeline_joins_applied_ticks_without_counting_missing_marks():

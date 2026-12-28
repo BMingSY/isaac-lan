@@ -5,7 +5,7 @@ import re
 from statistics import median
 
 from datagram_relay import DATAGRAM_HEADER, IPV4_UDP_HEADERS
-from testing.delivery import bandwidth_readings, distribution
+from testing.delivery import bandwidth_readings, distribution, time_weighted_age
 
 TICKS_PER_SECOND = 30
 PROJECTILES = 96
@@ -142,16 +142,24 @@ def arrival_ages(host_log, guest_log, stages):
     start = 0
     for stage in stages:
         end = stage["finish"]
-        ages = []
+        ages, intervals = [], []
         unmatched = 0
-        for tick, at in guest:
-            if start <= tick < end:
-                if tick not in host or host[tick] > at:
-                    unmatched += 1
-                else:
-                    ages.append(at - host[tick])
+        for i, (tick, at) in enumerate(guest):
+            if not start <= tick < end:
+                continue
+            if tick not in host or host[tick] > at:
+                unmatched += 1
+                continue
+            age = at - host[tick]
+            ages.append(age)
+            # Do not bridge a missing sample or charge a gap across stages.
+            if i + 1 < len(guest):
+                next_tick, next_at = guest[i + 1]
+                if next_tick < end and next_at > at:
+                    intervals.append((age, next_at - at))
         yield {
             "arrival_age_ms": distribution(ages),
+            "view_age_ms": time_weighted_age(intervals) if intervals and not unmatched else None,
             "unmatched_ticks": unmatched,
             **_pipeline(capture, applied, start, end),
         }

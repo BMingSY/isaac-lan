@@ -16,6 +16,23 @@ DEFAULT_BURST = 65536
 DATAGRAM_HEADER = struct.Struct("!dBH")
 
 
+class PacketLoss:
+    """Draw once at the start of a loss run. Keep the two directions independent."""
+
+    def __init__(self, probability, packets):
+        self.probability, self.packets = probability, packets
+        self.remaining = [0, 0]
+
+    def drop(self, direction, rng):
+        if self.remaining[direction]:
+            self.remaining[direction] -= 1
+        elif rng.random() < self.probability:
+            self.remaining[direction] = self.packets - 1
+        else:
+            return False
+        return True
+
+
 class DatagramRelay:
     def __init__(self, listen_port, target_port, delay_ms, record_path=None, *, lane=0, lanes=1):
         if not 0 <= lane < lanes:
@@ -26,7 +43,7 @@ class DatagramRelay:
         self.listener.setblocking(False)
         self.target = ("127.0.0.1", target_port)
         self.delay, self.jitter = delay_ms / 1000, 0
-        self.loss, self.duplicate = 0, 0
+        self.loss, self.duplicate = PacketLoss(0, 1), 0
         self.downstream_bytes_per_second = self.upstream_bytes_per_second = 0
         self.ipv4_link = False
         self.stall = (0, 0)
@@ -46,6 +63,9 @@ class DatagramRelay:
         delay = settings.get("delay_ms", default_delay_ms)
         jitter = settings.get("jitter_ms", 0)
         loss = settings.get("loss_percent", 0)
+        packets = settings.get("loss_burst_packets", 1)
+        if type(packets) is not int or not 1 <= packets <= 64:
+            raise ValueError("Invalid packet burst length")
         duplicate = settings.get("duplicate_percent", 0)
         rates = [settings.get(name + "_bytes_per_second", 0) for name in ("downstream", "upstream")]
         ipv4_link = settings.get("ipv4_link", False)
@@ -62,7 +82,10 @@ class DatagramRelay:
         if bool(interval) != bool(duration) or duration and duration >= interval:
             raise ValueError("Invalid UDP burst-loss interval")
         self.delay, self.jitter = delay / 1000, jitter / 1000
-        self.loss, self.duplicate = loss / 100, duplicate / 100
+        # The control file may be republished at every stage boundary.
+        if (self.loss.probability, self.loss.packets) != (loss / 100, packets):
+            self.loss = PacketLoss(loss / 100, packets)
+        self.duplicate = duplicate / 100
         self.ipv4_link = ipv4_link
         self.downstream_bytes_per_second, self.upstream_bytes_per_second = rates
         self.stall = (interval / 1000, duration / 1000)
@@ -73,7 +96,8 @@ class DatagramRelay:
             "ipv4_link": self.ipv4_link,
             "delay_ms": self.delay * 1000,
             "jitter_ms": self.jitter * 1000,
-            "loss_percent": self.loss * 100,
+            "loss_percent": self.loss.probability * 100,
+            "loss_burst_packets": self.loss.packets,
             "duplicate_percent": self.duplicate * 100,
             "downstream_bytes_per_second": self.downstream_bytes_per_second,
             "upstream_bytes_per_second": self.upstream_bytes_per_second,
@@ -138,7 +162,7 @@ class DatagramRelay:
                                 self.resume_times.append(end)
                         if (
                             end is not None
-                            or rng.random() < self.loss
+                            or self.loss.drop(direction, rng)
                             or queued + len(data) > 524288
                         ):
                             self.dropped += 1

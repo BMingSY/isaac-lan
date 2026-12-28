@@ -1,0 +1,10 @@
+{
+  "delay_ms": 45,
+  "jitter_ms": 35,
+  "loss_percent": 5,
+  "duplicate_percent": 2,
+  "downstream_bytes_per_second": 32768,
+  "upstream_bytes_per_second": 8192,
+  "stall_every_ms": 0,
+  "stall_ms": 0
+}
