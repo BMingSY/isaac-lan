@@ -431,7 +431,7 @@ return function(fields)
                 deps.roomPresentation.reset()
             end
         end
-        local function apply(bytes, tick, ack, betweenUpdates, stable)
+        local function apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
             performance.resources()
             if floor.waiting() then
                 pendingBytes, pendingTick, pendingValue = nil, nil, nil
@@ -494,7 +494,7 @@ return function(fields)
             assert(native.net_progress(value.progress))
             local now = deps.now()
             if motionPresentation.observe then
-                motionPresentation.observe(value.captured, now)
+                motionPresentation.observe(value.captured, now, waitUs)
             end
             restoreActors(value, now, tick)
             local cursesChanged = restoreShared(value, level)

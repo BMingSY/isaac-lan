@@ -242,7 +242,7 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
         **_recovery(host, guest, resumes, errors),
         **update_gaps(guest),
     }
-    if not report["first_fresh_view_ms"]:
+    if stall_ms != 0 and not report["first_fresh_view_ms"]:
         raise ValueError("No complete recovery window in the mixed run")
     if stall_ms is not None:
         report.update(_outside_stalls(guest, resumes, errors, stall_ms))

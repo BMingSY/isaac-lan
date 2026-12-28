@@ -153,7 +153,7 @@ function _IsaacLanRoomEntered(door)
     )
 end
 local worldSchema = assert(modules["sync/world_schema"])
-local combatFrame = modules["sync/combat_frame"](fields, EntityType)
+local combatFrame = modules["sync/combat_frame"](fields, EntityType, FamiliarVariant)
 local combatVisuals = component("sync/combat_visuals")(
     EntityType,
     EffectVariant,
@@ -378,9 +378,9 @@ function state.capture(slot, tick)
     performance.resources()
     return captureState.capture(slot, tick)
 end
-function state.captureTransfer(slot, tick, detailBudget)
+function state.captureTransfer(slot, tick, detailBudget, compactVisuals)
     performance.resources()
-    return captureState.capture(slot, tick, true, detailBudget)
+    return captureState.capture(slot, tick, true, detailBudget, compactVisuals)
 end
 local home = assert(modules["compat/routes/home"])(LevelStage, StageType)
 local floor = assert(modules["runtime/floor"])(native, home)
@@ -471,8 +471,9 @@ end, function(animation, same, departureAnimations)
         actorsPresentation.departFloor(Isaac.GetPlayer(index), animation, same, departureAnimations)
     end))
 end)
-function state.apply(bytes, tick, ack, betweenUpdates, stable)
-    local applied, modStates, invalidated = replica.apply(bytes, tick, ack, betweenUpdates, stable)
+function state.apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
+    local applied, modStates, invalidated =
+        replica.apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
     if not applied then
         if invalidated then
             state.lastTick, state.modStates = nil, nil

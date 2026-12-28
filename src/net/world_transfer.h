@@ -136,11 +136,16 @@ class WorldTransfer {
         constexpr auto interval = std::chrono::milliseconds(30);
         // Count the same single trailing repair as in roomForWorldBytes.
         // Its bytes were already charged by permitDatagram.
-        constexpr auto smallViewBytes = 2 * datagram::mtu;
+        // Keep the two-MTU allowance on slow links. A larger first delta
+        // qualifies only if its data fits one congestion interval. The
+        // initial burst, token debt and total in-flight limit still apply.
+        const auto sustainable = static_cast<std::size_t>(
+            pacing.bytesPerSecond() * std::chrono::duration<double>(congestedInterval).count());
+        const auto dataBudget = std::clamp(sustainable, 2 * datagram::mtu, 3 * datagram::mtu);
         return first.afterInterruption && awaitingDelivery(first) && lastInput &&
                *lastInput > first.transmitted && now - first.transmitted >= interval &&
                now - first.transmitted < congestedInterval &&
-               first.wireBytes <= smallViewBytes + first.tailRepairBytes;
+               first.wireBytes <= dataBudget + first.tailRepairBytes;
     }
     bool throttled(int latency, Clock::time_point now) const {
         // After a blackout the decode receipt can beat the application ACK
@@ -227,6 +232,12 @@ class WorldTransfer {
     std::size_t inFlightStates() const {
         return flight.size();
     }
+    // Use delivered realtime traffic, not the initial reliable bootstrap or
+    // a lost quality report, to decide if full cadence fits this recipient.
+    bool compactVisuals() const {
+        return baseline && !baseline->reliable && baseline->wireBytes > datagram::mtu &&
+               baseline->wireBytes * WorldPacing::publicationsPerSecond > pacing.bytesPerSecond();
+    }
     std::size_t optionalBudget() const {
         // Reserve a full cadence of core views before spending spare capacity.
         // A quiet window between two large emissions is not spare bandwidth.
@@ -289,9 +300,21 @@ class WorldTransfer {
         auto rtt = roundTrip(latency);
         // A reliable retry can leave ENet's smoothed RTT inflated long
         // after input and transport receipts are moving normally again.
-        if (lastInput && *lastInput > last && now - *lastInput < congestedInterval)
+        const bool live = lastInput && *lastInput > last && now - *lastInput < congestedInterval;
+        if (live)
             rtt = pacing.probeRtt(rtt, latency, now);
-        const auto delay = std::max(congestedInterval, rtt + receiptSlack);
+        auto delay = std::max(congestedInterval, rtt + receiptSlack);
+        // One large, undecodable group can occupy the entire path. If two
+        // independent decode RTTs and fresh input confirm a live path, try
+        // one new paced view after the slower measured round trip. The
+        // probe itself cannot open another slot.
+        if (live && !hasProbe && active.size() == 1 &&
+            active.back().wireBytes > 2 * datagram::mtu + active.back().tailRepairBytes) {
+            if (const auto recent = pacing.recentDeliveryRtt(now); recent >= 0)
+                delay =
+                    std::min(delay, std::max(congestedInterval,
+                                             std::chrono::milliseconds(std::max(recent, latency))));
+        }
         if ((hasProbe || now - last < delay) && !resumeDue(now) && !followUpDue(now))
             return false;
         if (probe)
@@ -462,6 +485,15 @@ class WorldTransfer {
             const bool ready = pacing.ready(datagram::mtu, now) &&
                                roomForWorldBytes(active, minimumLatency, now, &probing) &&
                                cachedBytes(active) + pending->bytes.capacity() <= maxCachedBytes;
+            // Apply backoff to subsequent admissions. The current view
+            // was already authorized by canCapture at the previous rate.
+            // Fresh input proves that the reverse path is still alive.
+            if (active.begin() != flight.cbegin() && baseline && now - baselineAt >= lostStateAge &&
+                lastInput && now - *lastInput < congestedInterval &&
+                std::any_of(flight.cbegin(), active.begin(), [&](const Cached& view) {
+                    return awaitingDelivery(view) && *lastInput > view.transmitted;
+                }))
+                pacing.expiredDelivery(now, lostStateAge);
             if (active.begin() != flight.cbegin())
                 flight.erase(flight.cbegin(), active.begin());
             if (!ready)
@@ -494,8 +526,17 @@ class WorldTransfer {
             sendingDelta = false;
             sendingBase = 0;
             prefixMs = 0;
-            const bool keyframe =
-                now - fullAt >= lostStateAge && (!baseline || now - baselineAt >= lostStateAge);
+            // During a bidirectional blackout even the first new delta may
+            // be a full RTT away from its game ACK when the old prefix ages
+            // out. Give just its successor one last use of that prefix. Never
+            // extend the timer on a silent path, at bootstrap or indefinitely.
+            const bool recovering =
+                baseline && !flight.empty() && flight.back().afterInterruption &&
+                awaitingDelivery(flight.back()) && lastInput &&
+                *lastInput > flight.back().transmitted && now - *lastInput < congestedInterval &&
+                now - baselineAt < lostStateAge + congestedInterval + receiptSlack;
+            const bool keyframe = now - fullAt >= lostStateAge &&
+                                  (!baseline || (now - baselineAt >= lostStateAge && !recovering));
             if (baseline && !keyframe) {
                 const auto prefixBegan = Clock::now();
                 // A fragmented view competes with the next publication on a

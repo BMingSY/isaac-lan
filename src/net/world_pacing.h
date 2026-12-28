@@ -228,6 +228,18 @@ class WorldPacing {
             floor = std::min(floor, Ms(pair) * 2);
         return std::min(estimate, std::max(floor, Ms(baseRtt) * 2));
     }
+    // A full downstream queue can outlive the sender's cache. Once
+    // receipts arrive too late to match a view, delivery() cannot see its
+    // growing RTT. Expiry still provides a bounded congestion signal.
+    void expiredDelivery(Clock::time_point now, Clock::duration lifetime) {
+        if (lastReceipt && now - confirmedThrough >= lifetime) {
+            congested(now);
+            detailAllowance = 0;
+        }
+    }
+    int recentDeliveryRtt(Clock::time_point now) const {
+        return deliveryPath.recentPair(now);
+    }
     std::size_t flightBudget(int fallbackRtt) const {
         const auto latency = baseRtt >= 0 ? baseRtt : fallbackRtt;
         const auto interval = (std::max(latency, 0) + queueAllowanceMs) / 1000.0;

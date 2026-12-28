@@ -2692,11 +2692,10 @@ bool Session::captureRequested(unsigned slot) const {
     return peer && peer->ready && !peer->pending && peer->pipe &&
            peer->pipe->captureRequested.load(std::memory_order_acquire);
 }
-std::size_t Session::detailBudget(unsigned slot) const {
+WorldCaptureBudget Session::captureBudget(unsigned slot) const {
     if (!slot || slot >= impl->playerCount || !impl->peers[slot] || !impl->peers[slot]->pipe)
-        return 0;
-    return std::min(maxWorldDetail,
-                    impl->peers[slot]->pipe->detailBudget.load(std::memory_order_relaxed));
+        return {};
+    return impl->peers[slot]->pipe->captureBudget.load(std::memory_order_relaxed);
 }
 bool Session::hasPendingState(std::uint32_t epoch) const {
     return impl->state == Phase::running && impl->localReady && impl->receivedState &&

@@ -6,6 +6,9 @@ return function(fields)
     local STRAIGHT_LIMIT, STRAIGHT_DISTANCE = 5 / WORLD_RATE, 12
     local PROJECTILE_LIMIT, PROJECTILE_DISTANCE = 7 / WORLD_RATE, 28
     local STRAIGHT_SAMPLES, POSITION_TOLERANCE = 2, 0.25
+    local MAX_SHOT_ACCELERATION = 0.5 * WORLD_RATE ^ 2
+    local ACCELERATION_TOLERANCE = 0.05 * WORLD_RATE ^ 2
+    local SHOT_RECOVERY_SCALE = 3
     local TELEPORT_DISTANCE = 96
     local CORRECTION_TIME, BRAKING_CORRECTION_TIME = 1 / 30, 1 / 60
     local BRAKING_SPEED_RATIO = 0.85
@@ -39,6 +42,36 @@ return function(fields)
             local travel = math.min(math.max(0, age), horizon)
             return damping > 0 and (1 - math.exp(-damping * travel)) / damping or travel
         end
+        -- Only extrapolate a gentle turn or acceleration if two consecutive
+        -- intervals agree with both measured displacement and velocity.
+        -- A projectile moves once per tick with the newly sampled velocity.
+        local function acceleration(prior, x, y, vx, vy, interval)
+            if interval > STRAIGHT_LIMIT or vx * prior.vx + vy * prior.vy <= 0 then
+                return
+            end
+            local ax, ay = (vx - prior.vx) / interval, (vy - prior.vy) / interval
+            local magnitude = ax * ax + ay * ay
+            if magnitude > MAX_SHOT_ACCELERATION ^ 2 then
+                return
+            end
+            local factor = interval * (interval + 1 / WORLD_RATE) / 2
+            local dx = x - prior.x - prior.vx * interval - ax * factor
+            local dy = y - prior.y - prior.vy * interval - ay * factor
+            if dx * dx + dy * dy > POSITION_TOLERANCE ^ 2 then
+                return
+            end
+            local consistent = prior.ax
+                and (ax - prior.ax) ^ 2 + (ay - prior.ay) ^ 2 <= ACCELERATION_TOLERANCE ^ 2 + magnitude / 4
+            return ax, ay, consistent
+        end
+        local function projected(x, y, vx, vy, travel, ax, ay)
+            x, y = x + vx * travel, y + vy * travel
+            if ax then
+                local factor = travel * (travel + 1 / WORLD_RATE) / 2
+                return x + ax * factor, y + ay * factor
+            end
+            return x, y
+        end
         local function coordinates(track, now)
             local age = math.max(0, now - track.at)
             local travel = travelTime(age, track.damping, track.horizon)
@@ -51,8 +84,16 @@ return function(fields)
                 decay =
                     math.max(decay, 1 - elapsed * track.correctionSpeed / track.correctionDistance)
             end
-            return track.x + track.vx * travel + track.cx * decay,
-                track.y + track.vy * travel + track.cy * decay
+            local x, y = projected(
+                track.x,
+                track.y,
+                track.vx,
+                track.vy,
+                travel,
+                track.curved and track.ax,
+                track.ay
+            )
+            return x + track.cx * decay, y + track.cy * decay
         end
         local function sample(track, now)
             local value = track.stationary and track.target or Vector(coordinates(track, now))
@@ -116,6 +157,32 @@ return function(fields)
                     end
                 end
             end
+            local ax, ay, curved
+            if projectile and prior and prior.projectile and (vx ~= prior.vx or vy ~= prior.vy) then
+                local interval = (tick - prior.tick) / WORLD_RATE
+                ax, ay, curved = acceleration(prior, x, y, vx, vy, interval)
+                if curved and now - at + interval > MAX_EXTRAPOLATION then
+                    local speed = math.sqrt(vx * vx + vy * vy)
+                    local change = math.sqrt(ax * ax + ay * ay)
+                    -- Do not predict a reversal or extend the existing distance
+                    -- limit. Drop the curve on a long silence or inconsistent turn.
+                    curved = speed > change * PROJECTILE_LIMIT
+                    if curved then
+                        local extra = PROJECTILE_DISTANCE
+                            - change
+                                * PROJECTILE_LIMIT
+                                * (PROJECTILE_LIMIT + 1 / WORLD_RATE)
+                                / 2
+                        horizon = math.min(
+                            PROJECTILE_LIMIT,
+                            now - at + interval,
+                            MAX_EXTRAPOLATION + extra / speed
+                        )
+                    end
+                else
+                    curved = false
+                end
+            end
             local travel = travelTime(now - at, damping, horizon)
             local cx, cy = 0, 0
             local recovering = false
@@ -125,7 +192,7 @@ return function(fields)
                     or prior.correctionSpeed ~= nil
                 local px, py = coordinates(prior, now)
                 local reversed = projectile
-                    and prior.straight == STRAIGHT_SAMPLES
+                    and (prior.straight == STRAIGHT_SAMPLES or prior.curved)
                     and vx * prior.vx + vy * prior.vy <= 0
                 if
                     (braking or reversed)
@@ -138,11 +205,13 @@ return function(fields)
                     px, py = prior.presented.X, prior.presented.Y
                     braking = true
                 end
-                cx, cy = px - (x + vx * travel), py - (y + vy * travel)
+                local tx, ty = projected(x, y, vx, vy, travel, curved and ax, ay)
+                cx, cy = px - tx, py - ty
                 if cx * cx + cy * cy >= TELEPORT_DISTANCE ^ 2 then
                     cx, cy = 0, 0
                     damping, braking = 0, false
                     straight, horizon = 0, MAX_EXTRAPOLATION
+                    ax, ay, curved = nil, nil, false
                     recovering = false
                 end
             end
@@ -151,6 +220,7 @@ return function(fields)
             result.x, result.y, result.cx, result.cy = x, y, cx, cy
             result.vx, result.vy = vx, vy
             result.npc, result.damping = npc, damping
+            result.projectile, result.ax, result.ay, result.curved = projectile, ax, ay, curved
             result.straight, result.horizon = straight, horizon
             result.correctionTime = braking and BRAKING_CORRECTION_TIME or CORRECTION_TIME
             result.correctionDistance = math.sqrt(cx * cx + cy * cy)
@@ -158,7 +228,8 @@ return function(fields)
                     and result.correctionDistance > RECOVERY_SETTLED_DISTANCE
                     and math.max(
                         MIN_RECOVERY_SPEED,
-                        math.sqrt(vx * vx + vy * vy) * RECOVERY_SPEED_SCALE
+                        math.sqrt(vx * vx + vy * vy)
+                            * (projectile and SHOT_RECOVERY_SCALE or RECOVERY_SPEED_SCALE)
                     )
                 or nil
             result.stationary = result.vx == 0 and result.vy == 0 and cx == 0 and cy == 0
@@ -217,6 +288,7 @@ return function(fields)
                     m.track.x, m.track.y = m.target.X, m.target.Y
                     m.track.vx, m.track.vy, m.track.cx, m.track.cy = 0, 0, 0, 0
                     m.track.stationary = true
+                    m.track.ax, m.track.ay, m.track.curved = nil, nil, false
                     m.track.straight, m.track.horizon = 0, MAX_EXTRAPOLATION
                 end
                 return
@@ -442,14 +514,15 @@ return function(fields)
             end,
             sample = sample,
             present = present,
-            observe = function(sourceMs, now)
+            observe = function(sourceMs, now, waitUs)
                 obstacles = nil
                 if view.timeline then
                     local status = view.status()
                     captured = view.timeline.observe(
                         sourceMs,
                         now,
-                        status.slot and status["ping" .. status.slot]
+                        status.slot and status["ping" .. status.slot],
+                        waitUs
                     )
                     if view.metrics and view.metrics.enabled then
                         view.metrics.sample("view.age", math.max(0, now - captured) * 1000)

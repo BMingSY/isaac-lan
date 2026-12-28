@@ -54,7 +54,7 @@ struct ConnectionPipe {
     std::atomic<std::uint64_t> coalescedInputs{0};
     std::atomic<int> minimumLatency{-1};
     std::atomic<bool> captureRequested{true};
-    std::atomic<std::size_t> detailBudget{0};
+    std::atomic<WorldCaptureBudget> captureBudget{};
     WorldObservation world;
     std::atomic<State> state;
     std::atomic<bool> closing{false}, answerPing{false};

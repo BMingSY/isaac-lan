@@ -5,7 +5,7 @@ import threading
 import time
 import unittest
 
-from datagram_relay import DatagramRelay
+from datagram_relay import DatagramRelay, PacketLoss
 
 
 class DatagramRelayTest(unittest.TestCase):
@@ -146,12 +146,27 @@ class DatagramRelayTest(unittest.TestCase):
             worker.join(timeout=2)
             server.close()
 
+    def test_loss_runs_stop_at_the_configured_count_and_do_not_cross_directions(self):
+        from unittest.mock import Mock
+
+        loss = PacketLoss(0.05, 3)
+        rng = Mock()
+        rng.random.side_effect = [0.01, 0.5, 0.8]
+        self.assertTrue(loss.drop(1, rng))
+        self.assertFalse(loss.drop(0, rng))
+        self.assertTrue(loss.drop(1, rng))
+        self.assertTrue(loss.drop(1, rng))
+        self.assertFalse(loss.drop(1, rng))
+
     def test_invalid_profile_does_not_partially_apply(self):
         relay = DatagramRelay(0, 1, 10)
         try:
             before = relay.settings()
             for profile in (
                 {"loss_percent": 101},
+                {"loss_burst_packets": False},
+                {"loss_burst_packets": 0},
+                {"loss_burst_packets": 65},
                 {"jitter_ms": float("nan")},
                 {"upstream_bytes_per_second": -1},
                 {"stall_ms": 100},

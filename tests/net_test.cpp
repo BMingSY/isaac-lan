@@ -4630,6 +4630,56 @@ void worldLossProbe() {
         sender.accountWire(tick, bytes);
         sender.transmitted(tick, when);
     };
+    // With a saturated downstream queue, even valid decode receipts
+    // can arrive after their 500 ms cache entry has been discarded.
+    // Steady input on the reverse path must not sustain the old send rate.
+    offer(1, start, 800);
+    require(sender.delivered(1, 800, 70, start + 70ms) && sender.acknowledge(1, 1, start + 75ms),
+            "Missing pre-queue baseline");
+    sender.observeLatency(550);
+    const auto prior = sender.bytesPerSecond();
+    for (unsigned i = 1; i <= 16; ++i) {
+        const auto when = start + 120ms * i;
+        sender.observeInput(when - 5ms);
+        if (sender.canCapture(70, false, when))
+            offer(i + 1, when, 5200);
+        if (i <= 5)
+            require(sender.bytesPerSecond() == prior, "A short receipt gap reduced capacity");
+        if (i == 6)
+            require(!sender.delivered(2, 6000, 660, when + 5ms) &&
+                        sender.acknowledgedRevision() == 1,
+                    "An expired receipt changed the compression baseline");
+    }
+    require(sender.bytesPerSecond() < prior / 2,
+            "Expiring congested views kept refilling the path at the initial rate");
+    sender.resetSender();
+    sender.epoch(1);
+    sender.observeLatency(119);
+    // A large first delta following an input gap just misses the old two-MTU
+    // cut. It fits a single congestion interval on this healthy path. Its
+    // predecessor keeps the flight window full until the next receipt.
+    offer(1, start, 800);
+    require(sender.delivered(1, 800, 70, start + 70ms) && sender.acknowledge(1, 1, start + 75ms),
+            "Missing healthy capture baseline");
+    sender.observeInput(start + 90ms);
+    offer(2, start + 135ms, 30000);
+    sender.observeInput(start + 255ms);
+    offer(3, start + 260ms, 4010);
+    sender.transmitted(3, start + 260ms, 940);
+    sender.observeInput(start + 280ms);
+    require(!sender.canCapture(70, false, start + 285ms) &&
+                sender.canCapture(70, false, start + 298ms),
+            "A sustainable three-MTU delta stalled recovery or skipped the initial grace");
+    auto oversized = sender;
+    oversized.accountWire(3, 4600);
+    require(!oversized.canCapture(70, false, start + 298ms),
+            "Recovery budget exceeded the three-MTU ceiling");
+    offer(4, start + 298ms, 1200);
+    sender.observeInput(start + 335ms);
+    require(!sender.canCapture(70, false, start + 340ms) && sender.acknowledgedRevision() == 1,
+            "A third publication overtook an unconfirmed recovery");
+    sender.resetSender();
+    sender.epoch(1);
     // Sustained queuing after a 70 ms base RTT lowers the path budget to two MTUs.
     for (unsigned sample = 0; sample <= 12; ++sample) {
         const auto time = start + sample * 150ms;
@@ -4639,6 +4689,10 @@ void worldLossProbe() {
         require(sender.acknowledge(1, tick), "Missing applied view");
     }
     require(sender.bytesPerSecond() == WorldPacing::minimumRate, "Link did not reach its floor");
+    require(sender.compactVisuals(), "Oversubscribed recipient retained full visual precision");
+    auto cleared = sender;
+    cleared.resetSender();
+    require(!cleared.compactVisuals(), "A new peer inherited visual pressure");
     // A final ACK retired the pre-gap view. The first ordinary publication
     // during the silence filled the window, without ever being marked a probe.
     auto previous = sender;
@@ -4686,8 +4740,22 @@ void worldLossProbe() {
                 !sender.canCapture(70, false, since + 305ms),
             "One trailing repair suppressed or extended the follow-up");
     sender = previous;
-    // Both data shards were lost. The parity shard alone cannot yield a receipt.
     const auto sent = start + 2s;
+    // Two of three data shards are erased. There is no decode receipt,
+    // but input and two preceding independent path samples are fresh.
+    offer(719, sent, 3506);
+    sender.transmitted(719, sent, 877);
+    sender.observeInput(sent + 80ms);
+    require(!sender.canCapture(70, false, sent + 110ms) &&
+                sender.canCapture(70, false, sent + 121ms) &&
+                !sender.canCapture(210, false, sent + 121ms),
+            "A lost group ignored recent delivery timing or minimum RTT");
+    offer(722, sent + 121ms, 3506);
+    sender.observeInput(sent + 225ms);
+    require(!sender.canCapture(70, false, sent + 243ms),
+            "An outstanding loss probe admitted another probe");
+    sender = previous;
+    // Both data shards were lost. The parity shard alone cannot yield a receipt.
     offer(719, sent - 20ms, 2903);
     sender.transmitted(719, sent, 970);
     require(!sender.acknowledge(1, 715) && !sender.canCapture(70, false, sent + 140ms),
@@ -4958,6 +5026,25 @@ void worldRecoveryWindow() {
     emit(1, 0ms);
     require(sender.delivered(1, 900, 60, start + 60ms) && sender.acknowledge(1, 1, start + 65ms),
             "Could not establish the pre-gap baseline");
+    const auto healthy = sender;
+    require(!sender.compactVisuals(), "A healthy session started with reduced visual precision");
+    // A blackout ends after a delta goes missing. A new input stream reaches
+    // the host before the ACK of the first resumed delta. It may use the
+    // applied prefix one more time even as its 500 ms timer expires.
+    sender.observeInput(start + 200ms);
+    emit(2, 330ms);
+    sender.observeInput(start + 490ms);
+    emit(3, 500ms);
+    sender.accountWire(3, 4010);
+    sender.transmitted(3, start + 500ms, 940);
+    sender.observeInput(start + 570ms);
+    emit(4, 600ms);
+    require(sender.trace.delta && sender.trace.base == 1,
+            "A resumed view immediately competed with reliable multi-fragment recovery");
+    sender.observeInput(start + 625ms);
+    emit(5, 640ms);
+    require(!sender.trace.delta, "Fresh input indefinitely suppressed independent recovery");
+    sender = healthy;
     emit(2, 465ms);
     emit(3, 498ms);
     require(sender.delivered(2, 1800, 570, start + 570ms) &&

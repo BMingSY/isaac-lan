@@ -94,6 +94,9 @@ def test_mixed_recovery_ignores_backlog_and_uses_windows_clock_wrap():
     assert "outside_stall_gap_ms" not in result
     with pytest.raises(ValueError):
         mixed_delivery(host, guest, [], (0, 7, 1000))
+    continuous = mixed_delivery(host, guest, [], (0, 7, 1000), stall_ms=0)
+    assert continuous["first_fresh_view_ms"] is None
+    assert continuous["outside_stall_gap_ms"] == continuous["update_gap_ms"]
 
 
 def test_mixed_delivery_separates_injected_stalls_from_other_gaps():

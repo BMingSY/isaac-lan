@@ -201,7 +201,7 @@ end)
 
 ## 房间特效
 
-需要逐个读取某种房间特效的 Mod 可在绑定时声明 `lan:RequireEffectSync(variant, subtype?)`。两个参数均接受非负整数，省略子类型表示该变体的所有子类型。普通说明、界面和道具 Mod 可直接沿用默认同步。
+需要逐个读取某种房间特效的 Mod 可在绑定时声明 `lan:RequireEffectSync(variant, subtype?)`。两个参数均接受非负整数，省略子类型表示该变体的所有子类型。普通说明、界面和道具 Mod 可直接沿用默认同步。低优先级消散特效包括原版的 `BULLET_POOF`、`TEAR_POOF_A` 和 `TEAR_POOF_B`（子类型 0），均可按相应的 `EffectVariant` 申请保留。
 
 ```lua
 local release = lan:RequireEffectSync(EffectVariant.BLOOD_PARTICLE, 99)

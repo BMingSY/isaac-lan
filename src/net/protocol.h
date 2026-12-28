@@ -339,6 +339,12 @@ struct RoomRequest {
     bool operator==(const RoomRequest&) const = default;
 };
 
+// Local capture advice for a single recipient. Never serialized.
+struct WorldCaptureBudget {
+    std::uint32_t detailBytes = 0;
+    bool compactVisuals = false;
+};
+
 // A complete authoritative view. Input sequence numbers acknowledge controls,
 // not deterministic simulation frames. Older unsent views may be replaced.
 struct WorldState {

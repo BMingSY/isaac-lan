@@ -109,7 +109,7 @@ class Session {
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;
-    std::size_t detailBudget(unsigned slot) const;
+    WorldCaptureBudget captureBudget(unsigned slot) const;
     bool hasPendingState(std::uint32_t epoch) const;
     std::optional<WorldState> takeState();
     std::unique_ptr<WorldDetail> takeDetail(const WorldState& applied);

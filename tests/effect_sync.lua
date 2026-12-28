@@ -35,6 +35,18 @@ assert(#guest.sent == 0 and #other.sent == 0)
 for _, args in ipairs({ {}, { -1 }, { 5.5 }, { particle, -1 }, { particle, false } }) do
     assert(not pcall(integration.RequireEffectSync, integration, table.unpack(args)))
 end
+-- Each stock impact can be retained independently. Unknown subtypes stay
+-- fully replicated and require no remote registration.
+local impact = variants.TEAR_POOF_A
+local releaseImpact = integration:RequireEffectSync(impact, 0)
+integration:RequireEffectSync(variants.BULLET_POOF, 1)
+heartbeat()
+local mask = classes.mask(variants, impact)
+assert(mask ~= 0 and (mask & classes.mask(variants, variants.TEAR_POOF_B)) == 0)
+claims(mask, 0)
+releaseImpact()
+heartbeat()
+claims(0, 0)
 local release = integration:RequireEffectSync(particle, 99)
 poll(guest)
 assert(#host.inbox == 1)

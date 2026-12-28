@@ -1,6 +1,7 @@
 #include "net/steam_rooms.h"
 #include "test_support.h"
 #include <isteamnetworkingsockets.h>
+#include <isteamnetworkingutils.h>
 #include <chrono>
 #include <cstring>
 
@@ -34,6 +35,42 @@ struct SteamClient {
     }
 };
 } // namespace
+// Measures only the local user's route to Valve's network. A loopback
+// ConnectP2P is no evidence of a relay crossing between two accounts.
+void steamRelayAccess() {
+    SteamClient client;
+    Api api;
+    require(api.bind(), "Steam interfaces unavailable");
+    auto& utils = *api.networkingUtils;
+    api.initRelay(&utils);
+    SteamRelayNetworkStatus_t status{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    do {
+        client.pump();
+        if (utils.GetRelayNetworkStatus(&status) == k_ESteamNetworkingAvailability_Current &&
+            !status.m_bPingMeasurementInProgress)
+            break;
+        Sleep(50);
+    } while (std::chrono::steady_clock::now() < deadline);
+    require(status.m_eAvail == k_ESteamNetworkingAvailability_Current &&
+                status.m_eAvailAnyRelay == k_ESteamNetworkingAvailability_Current &&
+                !status.m_bPingMeasurementInProgress,
+            "Steam relay measurements unavailable");
+    const auto count = utils.GetPOPCount();
+    require(count > 0, "Steam returned an empty network map");
+    std::vector<SteamNetworkingPOPID> pops(count);
+    const auto listed = utils.GetPOPList(pops.data(), count);
+    require(listed > 0 && listed <= count, "Steam network map changed during measurement");
+    int measured = 0;
+    for (int i = 0; i < listed; ++i) {
+        if (const auto ping = utils.GetDirectPingToPOP(pops[i]); ping >= 0) {
+            std::printf("Steam relay POP %s local ping %d ms\n",
+                        SteamNetworkingPOPIDRender(pops[i]).c_str(), ping);
+            ++measured;
+        }
+    }
+    require(measured > 0, "No local Steam relay ping samples");
+}
 void singleAccount() {
     SteamClient client;
     Api api;

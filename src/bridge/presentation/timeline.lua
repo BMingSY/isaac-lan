@@ -6,11 +6,17 @@ return function()
     local function reset()
         window, cursor, lastSource, offset, captured = {}, 0, nil, nil, nil
     end
-    local function observe(sourceMs, received, rttMs)
+    local maxLocalWait, microsPerSecond = 1 / 60, 1000000
+    local function observe(sourceMs, applied, rttMs, waitUs)
         if not sourceMs or sourceMs <= 0 then
-            captured = received
-            return received
+            captured = applied
+            return applied
         end
+        -- Remove the measured decode-to-apply wait before estimating clock
+        -- offset. Otherwise a fixed render phase is indistinguishable from a
+        -- difference in clocks. Never extrapolate a long load or pause.
+        local wait = math.max(0, math.min(maxLocalWait, (waitUs or 0) / microsPerSecond))
+        local received = applied - wait
         local source = sourceMs / 1000
         if lastSource and source < lastSource then
             reset()

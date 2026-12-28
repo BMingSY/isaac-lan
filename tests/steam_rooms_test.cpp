@@ -661,7 +661,10 @@ void browserLatency() {
 }
 } // namespace
 void singleAccount();
+void steamRelayAccess();
 int main(int argc, char** argv) {
+    if (argc == 2 && std::string_view(argv[1]) == "relay-access")
+        return runTests(argc, argv, {{"relay-access", steamRelayAccess}});
     if (argc == 2 && std::string_view(argv[1]) == "single-account")
         return runTests(argc, argv, {{"single-account", singleAccount}});
     return runTests(argc, argv,

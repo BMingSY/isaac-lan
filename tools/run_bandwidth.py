@@ -29,6 +29,11 @@ def main():
         action="store_true",
         help="First guest on the weak UDP profile by default, other guests on loopback",
     )
+    parser.add_argument(
+        "--impairment",
+        choices=("weak", "jitter", "burst"),
+        help="Mixed link profile. Defaults to the periodic weak-network baseline.",
+    )
     parser.add_argument("--weak-guests", type=int, default=1, help="Independent links in --mixed")
     parser.add_argument(
         "--loaded",
@@ -60,6 +65,8 @@ def main():
         not args.mixed or not 1 < args.weak_guests <= len(args.extra_client)
     ):
         parser.error("--weak-guests requires --mixed and at least one direct guest")
+    if args.impairment and not args.mixed:
+        parser.error("--impairment requires --mixed")
     if args.loaded and not args.mixed:
         parser.error("--loaded requires --mixed")
     if args.split_party:
@@ -80,8 +87,9 @@ def main():
         or any(s["host_kbps"] or s["guests_kbps"] for s in stages)
     ):
         parser.error("--mixed uses state mode, extra guests and the fixed weak network limits")
+    impairment = args.impairment or "weak"
     weak = (
-        json.loads((ROOT / "tests/fixtures/udp_weak_network.json").read_text())
+        json.loads((ROOT / f"tests/fixtures/udp_{impairment}_network.json").read_text())
         if args.mixed
         else {}
     )
@@ -186,6 +194,7 @@ def main():
             if set(links) != set(peer_links):
                 raise ValueError("Unexpected relay assignment")
             report["weak_links"] = links
+            report["impairment"] = impairment
             report["measured_profile"] = weak
             report["delivery"] = {}
             sources = (engine / "host/log.txt").read_text(errors="replace")
@@ -213,6 +222,9 @@ def main():
                     delivery.bandwidth_readings(log)
                 )
             if args.mixed and role != "host":
+                # A direct peer shares the baseline's recovery observation
+                # windows but has no artificial stalls to exclude.
+                stall = weak["stall_ms"]
                 report["delivery"][role] = delivery.mixed_delivery(
                     sources,
                     log,
@@ -220,7 +232,7 @@ def main():
                     anchor,
                     # The final phase releases the caps. The relay's exit
                     # settings no longer describe the measured blackout.
-                    stall_ms=weak["stall_ms"] if role in links else None,
+                    stall_ms=stall if role in links or not stall else None,
                 )
             observations = bandwidth.observations(log, stages, split=args.split_party)
             if args.mixed and role != "host":
