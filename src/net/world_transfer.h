@@ -5,6 +5,7 @@
 #include <chrono>
 #include <deque>
 #include <optional>
+#include <ranges>
 
 namespace isaac::lan {
 // Entirely network-thread owned. A completed decode is published as a value;
@@ -39,7 +40,9 @@ class WorldTransfer {
 
   private:
     std::optional<Cached> baseline, recovery;
-    std::deque<Cached> flight, decoded;
+    using Flight = std::deque<Cached>;
+    using FlightWindow = std::ranges::subrange<Flight::const_iterator>;
+    Flight flight, decoded;
     struct Receipt {
         std::uint32_t epoch, tick;
     };
@@ -86,7 +89,7 @@ class WorldTransfer {
                 std::chrono::duration<double, std::milli>(now - baseline->dataSent).count(),
                 networkLatency, now);
         else if (baseline->tick > *transportReceipt)
-            pacing.applied(now);
+            pacing.applied(baseline->dataSent, now);
     }
     // A lost realtime view needs no retransmission. Keep the longer timeout for
     // bootstrap, reliable recovery and views the network has already decoded.
@@ -98,6 +101,14 @@ class WorldTransfer {
         return awaitingDelivery(view) &&
                now - view.transmitted >=
                    std::clamp(2 * roundTrip(latency) + receiptSlack, minimumWait, lostStateAge);
+    }
+    // Preview exactly the prefix next() will retire. Until a send attempt,
+    // the entries remain eligible for a late application ACK.
+    FlightWindow activeFlight(int latency, Clock::time_point now) const {
+        auto first = flight.begin();
+        while (first != flight.end() && expired(*first, latency, now))
+            ++first;
+        return {first, flight.end()};
     }
     // An input after a bidirectional outage can arrive before the next
     // receipt timer. Allow one paced view, even if the previous probe was
@@ -205,13 +216,7 @@ class WorldTransfer {
         return baseline ? baseline->revision : 0;
     }
     std::size_t cachedBytes() const {
-        std::size_t size = baseline ? baseline->bytes->capacity() : 0;
-        if (recovery)
-            size += recovery->bytes->capacity();
-        for (const auto* values : {&flight, &decoded})
-            for (const auto& value : *values)
-                size += value.bytes->capacity();
-        return size;
+        return cachedBytes({flight.begin(), flight.end()});
     }
     std::size_t inFlightBytes() const {
         std::size_t size = 0;
@@ -232,10 +237,25 @@ class WorldTransfer {
             static_cast<std::size_t>(pacing.bytesPerSecond() / WorldPacing::publicationsPerSecond);
         return std::min(pacing.optionalBudget(), budget - std::min(required, budget));
     }
-    bool roomForWorldBytes(int latency, Clock::time_point now, bool* probe = nullptr) const {
+
+  private:
+    std::size_t cachedBytes(FlightWindow active) const {
+        std::size_t size = baseline ? baseline->bytes->capacity() : 0;
+        if (recovery)
+            size += recovery->bytes->capacity();
+        for (const auto& value : active)
+            size += value.bytes->capacity();
+        for (const auto& value : decoded)
+            size += value.bytes->capacity();
+        return size;
+    }
+    bool roomForWorldBytes(FlightWindow active, int latency, Clock::time_point now,
+                           bool* probe = nullptr) const {
+        if (active.size() >= window(latency))
+            return false;
         std::size_t total = 0, onPath = 0;
         bool replaceable = true, hasProbe = false;
-        for (const auto& view : flight) {
+        for (const auto& view : active) {
             total += view.wireBytes;
             if (!transportReceipt || view.tick > *transportReceipt) {
                 onPath += view.wireBytes;
@@ -251,8 +271,8 @@ class WorldTransfer {
         // Decoding normally needs the last data shard, not the repair that
         // follows it. Allow at most one trailing packet of overlap. All
         // bytes still pay the pacer and the hard in-flight limit.
-        if (replaceable && !hasProbe && !flight.empty()) {
-            const auto& view = flight.back();
+        if (replaceable && !hasProbe && !active.empty()) {
+            const auto& view = active.back();
             const auto coreBudget =
                 pacing.bytesPerSecond() * std::chrono::duration<double>(congestedInterval).count();
             if (view.wireBytes <= coreBudget + view.tailRepairBytes)
@@ -263,9 +283,9 @@ class WorldTransfer {
         // A burst of lost realtime views can fill the path budget. Permit
         // one fresh probe after the newest view has had a full round trip.
         // Never probe past a reliable transfer.
-        if (!replaceable || flight.empty())
+        if (!replaceable || active.empty())
             return false;
-        const auto last = flight.back().transmitted;
+        const auto last = active.back().transmitted;
         auto rtt = roundTrip(latency);
         // A reliable retry can leave ENet's smoothed RTT inflated long
         // after input and transport receipts are moving normally again.
@@ -278,6 +298,8 @@ class WorldTransfer {
             *probe = true;
         return true;
     }
+
+  public:
     bool permitDatagram(std::size_t bytes, bool inInitialBurst,
                         Clock::time_point now = Clock::now()) {
         if (!inInitialBurst)
@@ -359,10 +381,8 @@ class WorldTransfer {
         // congestion interval sitting in pending. Sample when the send can run.
         if (!pacing.canCapture(now) || throttled(latency, now))
             return false;
-        if (!flight.empty() && expired(flight.front(), latency, now))
-            return true;
-        return flight.size() < window(latency) && roomForWorldBytes(latency, now) &&
-               cachedBytes() < maxCachedBytes;
+        const auto active = activeFlight(latency, now);
+        return roomForWorldBytes(active, latency, now) && cachedBytes(active) < maxCachedBytes;
     }
     std::optional<double> delivered(std::uint32_t tick, std::uint64_t bytes,
                                     std::uint64_t milliseconds,
@@ -437,12 +457,14 @@ class WorldTransfer {
             // Bound outstanding work even on a lossy link. Dropping a receipt
             // must not hold this window forever, but retiring every old frame
             // immediately would flood a congested path with newer snapshots.
-            while (!flight.empty() && expired(flight.front(), minimumLatency, now))
-                flight.pop_front();
+            const auto active = activeFlight(minimumLatency, now);
             bool probing = false;
-            if (!pacing.ready(datagram::mtu, now) || flight.size() >= window(minimumLatency) ||
-                !roomForWorldBytes(minimumLatency, now, &probing) ||
-                cachedBytes() + pending->bytes.capacity() > maxCachedBytes)
+            const bool ready = pacing.ready(datagram::mtu, now) &&
+                               roomForWorldBytes(active, minimumLatency, now, &probing) &&
+                               cachedBytes(active) + pending->bytes.capacity() <= maxCachedBytes;
+            if (active.begin() != flight.cbegin())
+                flight.erase(flight.cbegin(), active.begin());
+            if (!ready)
                 return {};
             const bool afterInterruption = resumed && now - *resumed < congestedInterval;
             resumed.reset();

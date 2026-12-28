@@ -5,6 +5,9 @@ import json
 import math
 import re
 
+TICK_WRAP = 1 << 32
+TICK_RESOLUTION_MS = 16
+
 
 def distribution(values):
     ordered = sorted(values)
@@ -168,11 +171,29 @@ def windows_clock():
             start = time.monotonic()
             process.stdin.write("sample\n")
             process.stdin.flush()
-            tick = int(process.stdout.readline()) % (1 << 32)
+            tick = int(process.stdout.readline()) % TICK_WRAP
             end = time.monotonic()
             samples.append((end - start, (start + end) / 2, tick))
         process.stdin.close()
     return min(samples)
+
+
+def check_clock(report, end):
+    """Reject cross-clock stall attribution when the two clocks diverged."""
+    report["clock_anchor_end"] = end
+    start_rtt, start_relay, start_tick = report["clock_anchor"]
+    end_rtt, end_relay, end_tick = end
+    # Both ticks round down. Their difference is uncertain by one timer
+    # quantum, plus half of each synchronization round trip.
+    tolerance = TICK_RESOLUTION_MS + math.ceil((start_rtt + end_rtt) * 500)
+    elapsed = (end_relay - start_relay) * 1000
+    drift = (end_tick - start_tick) % TICK_WRAP - elapsed
+    report["clock_drift_ms"] = round(drift, 3)
+    if abs(drift) > tolerance:
+        raise ValueError(
+            f"Windows and relay clock drift {drift:.1f} ms exceeds {tolerance} ms. "
+            "Repeat the measurement before attributing stalls."
+        )
 
 
 def bandwidth_readings(text):
@@ -230,11 +251,10 @@ def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
 
 def _resumes(first, resume_times, anchor):
     rtt, relay, tick = anchor
-    wrap = 1 << 32
-    tick += round((first - tick) / wrap) * wrap
+    tick += round((first - tick) / TICK_WRAP) * TICK_WRAP
     # GetTickCount is quantized to the Windows timer resolution. Round the
     # boundary upwards before matching so a previous tick cannot claim recovery.
-    errors = 16 + math.ceil(rtt * 500)
+    errors = TICK_RESOLUTION_MS + math.ceil(rtt * 500)
     resumes = sorted(tick + (stamp - relay) * 1000 for stamp in resume_times)
     return resumes, errors
 

@@ -1,6 +1,25 @@
 import pytest
 
 from testing.delivery import analyze_delivery, assess_delivery, time_weighted_age
+from testing import delivery
+
+
+def test_relay_clock_check_accounts_for_tick_wrap_resolution_and_round_trips():
+    report = {"clock_anchor": (0.002, 7, 2**32 - 500)}
+    end = (0.004, 8, 519)
+    delivery.check_clock(report, end)
+    assert report["clock_anchor_end"] == end
+    assert report["clock_drift_ms"] == 19
+
+
+@pytest.mark.parametrize("drift", [-548, 40])
+def test_relay_clock_change_rejects_misclassified_stalls_and_preserves_evidence(drift):
+    report = {"clock_anchor": (0.001, 7, 1000)}
+    end = (0.001, 157, 151000 + drift)
+    with pytest.raises(ValueError, match="clock"):
+        delivery.check_clock(report, end)
+    assert report["clock_anchor_end"] == end
+    assert report["clock_drift_ms"] == drift
 
 
 def test_time_weighted_age_includes_stalled_delivery():

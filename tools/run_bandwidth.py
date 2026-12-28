@@ -181,6 +181,7 @@ def main():
         report["relay"] = result["relay_profile"]
         peer_links = roles[1 : args.weak_guests + 1]
         if args.mixed:
+            delivery.check_clock(report, delivery.windows_clock())
             links = result.get("relay_profiles", {"client": report["relay"]})
             if set(links) != set(peer_links):
                 raise ValueError("Unexpected relay assignment")

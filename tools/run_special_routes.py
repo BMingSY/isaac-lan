@@ -20,6 +20,7 @@ from testing.lockstep import check_lockstep
 from testing.delivery import (
     analyze_delivery,
     assess_delivery,
+    check_clock,
     delivery_costs,
     validate_delivery_limits,
     windows_clock,
@@ -393,6 +394,8 @@ def main():
             profile = json.loads((engine / "result.json").read_text()).get("relay_profile")
             if args.relay_control and not profile:
                 raise ValueError("Missing weak-network relay evidence")
+            if anchor and profile.get("stall_ms"):
+                check_clock(report, windows_clock())
             report["delivery"] = analyze_delivery(
                 (output / "engine/host/log.txt").read_text(errors="replace"),
                 (output / "engine/client/log.txt").read_text(errors="replace"),

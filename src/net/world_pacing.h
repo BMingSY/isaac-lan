@@ -115,11 +115,14 @@ class WorldPacing {
         credit = std::min(credit, burst());
         detailAllowance = 0;
     }
-    // An advancing application ACK also proves delivery. It cannot supply a
-    // network RTT or throughput sample, or bridge a gap that already elapsed.
-    void applied(Clock::time_point now) {
-        if (lastReceipt && now > confirmedThrough && now - confirmedThrough < interruption)
-            confirmedThrough = now;
+    // An advancing ACK may be a repeat of one lost before a blackout. Credit
+    // the last data shard plus the path's normal round trip, never the extra
+    // time spent rendering or repeating the ACK. Only decode receipts sample RTT.
+    void applied(Clock::time_point dataSent, Clock::time_point now) {
+        if (!lastReceipt || baseRtt < 0 || now - confirmedThrough >= interruption)
+            return;
+        const auto evidence = std::min(now, dataSent + std::chrono::milliseconds(baseRtt));
+        confirmedThrough = std::max(confirmedThrough, evidence);
     }
     void delivery(std::uint64_t bytes, std::uint64_t milliseconds, int rtt, Clock::time_point now) {
         constexpr std::uint64_t windowMs = 150;
