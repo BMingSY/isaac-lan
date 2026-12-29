@@ -416,6 +416,8 @@ Seeds 含游戏管理的容器；传值调用由原生入口消费一次，扩�
 
 ## 房间进入与混乱诅咒边界
 
+《忏悔》的 `Room::UpdateRedKey` 入口为 RVA `0x3e1e60`，采用无栈参数的 `thiscall`，启动时校验入口签名。[房间调度](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#实体引用与房间数据)仅在该房间的完整在场名单生效时借用房间，轮廓由原版创建和回收。
+
 [房间边界绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/room_routing.cpp) 连接[共享回调组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/room_routing.cpp)。`Level::ChangeRoom` 的 RVA `0x30d7fe` 位于最终索引、维度与入口确定之后，原生混乱诅咒的临时容器已经销毁，目的房间尚未初始化。回调读取 `Game+0x18194/+0x1819c/+0x181ac`；原生改送标志来自当前 `EBP+0xf`，不能使用忏悔＋的 `EBP+0xb`，也不能由标准房间索引变化推断。
 
 回调只在当前主线程的同步调用中借用，返回 true 继续原生初始化；false 跳至 `0x30db01`，由原生公共尾部恢复 SEH 栈并清理两个栈参数。已加载房间的进入效果由调用方负责。缺失边界、缺失 Game 和回调异常在原生调用退出后报告；不跨原生帧展开 C++ 异常，不保留回调或游戏对象。拦截保存通用寄存器、标志、SSE／x87 状态及控制字。

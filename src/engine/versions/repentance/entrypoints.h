@@ -184,6 +184,7 @@ inline constexpr std::uint32_t roomUpdateAmbience = 0x3bcfe0;
 inline constexpr std::uint32_t musicPlay = 0x3a2070;
 inline constexpr std::uint32_t musicCrossfade = 0x3a2170;
 inline constexpr std::uint32_t roomUpdateMusic = 0x3a9f20;
+inline constexpr std::uint32_t roomUpdateRedKey = 0x3e1e60;
 inline constexpr std::uint32_t generatedItemCreate = 0x532980;
 inline constexpr std::uint32_t generatedItemRestoreCall = 0x535cbb;
 inline constexpr std::uint32_t generatedInventoryQuery = 0x33afcf;

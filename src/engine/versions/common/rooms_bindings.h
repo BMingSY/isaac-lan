@@ -95,6 +95,7 @@ struct Bindings {
         unsigned roomTransitionUpdate;
         unsigned roomTrySpawnDevilRoomDoor;
         unsigned roomUpdateMusic;
+        unsigned roomUpdateRedKey;
         unsigned spriteIsFinished;
         unsigned spritePlay;
         unsigned spriteUpdate;

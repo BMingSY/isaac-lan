@@ -272,6 +272,7 @@ inline constexpr std::uint32_t playerManagerSetControlsEnabled = 0x5de560;
 inline constexpr std::uint32_t roomAssignLightTexture = 0x4370c0;
 inline constexpr std::uint32_t hUDShowItemText = 0x5c2050;
 inline constexpr std::uint32_t roomUpdateMusic = 0x3f9a90;
+inline constexpr std::uint32_t roomUpdateRedKey = 0x435e40;
 inline constexpr std::uint32_t aNM2Construct = 0x8750;
 inline constexpr std::uint32_t itemOverlayConfigConstruct = 0x5cb090;
 inline constexpr std::uint32_t itemOverlayDestruct = 0x5cb120;
