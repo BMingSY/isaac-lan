@@ -172,6 +172,7 @@ struct Room {
     // A guest retains remote actors for the vanilla multiplayer HUD, without
     // loading their rooms, running their entry logic, or allocating backdrops.
     bool replicaShell = false;
+    bool redKeyRefreshPending = false;
     bool graphicsRefresh = true;
     unsigned char sceneSnapshot = 0;
     unsigned updates = 0, halves = 0;
@@ -2845,6 +2846,13 @@ bool update(void* pointer, RoomCall original) {
                                 at<int>(room->pointer, layout.room.enteredFrame));
             if (paused)
                 continue;
+            // Resident rooms skip native Init. Refresh once with everyone who
+            // stayed or arrived, never with just the actors in a transfer.
+            if (room->redKeyRefreshPending) {
+                room->redKeyRefreshPending = false;
+                engine<RoomCall>(bindings.entry.roomUpdateRedKey)(
+                    reinterpret_cast<void*>(room->pointer));
+            }
         }
         restorePositions(room->pointer);
         // Game::Update decrements this before Room::Update, outside our room
@@ -3133,6 +3141,7 @@ void setConnected(unsigned mask, unsigned assisted) {
                 std::erase(all, actor);
             assign(roster(), all);
             dormant.emplace(slot, std::move(parked));
+            from->redKeyRefreshPending = true;
             participants = logicalPlayers();
             changed = true;
             logger("player_dormant slot=" + std::to_string(slot));
@@ -3163,6 +3172,7 @@ void setConnected(unsigned mask, unsigned assisted) {
             participants = logicalPlayers();
             destroy(*parked.room);
             dormant.erase(slot);
+            root->redKeyRefreshPending = true;
             changed = true;
             logger("player_returned slot=" + std::to_string(slot));
         }
@@ -3419,6 +3429,9 @@ struct RoomTransfer {
         }
         if (from == to)
             return;
+        from->redKeyRefreshPending = true;
+        if (!created)
+            to->redKeyRefreshPending = true;
         // A Shadow belongs to the shaft. When parties reunite, the destination's
         // resident pursuer keeps its state and target.
         if (from->key.dimension == compat::ids::dimension::minesEscape) {

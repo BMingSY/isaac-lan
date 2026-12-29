@@ -117,6 +117,7 @@ const Bindings bindings{
         .roomTransitionUpdate = repentance_plus::entry::roomTransitionUpdate,
         .roomTrySpawnDevilRoomDoor = repentance_plus::entry::roomTrySpawnDevilRoomDoor,
         .roomUpdateMusic = repentance_plus::entry::roomUpdateMusic,
+        .roomUpdateRedKey = repentance_plus::entry::roomUpdateRedKey,
         .spriteIsFinished = repentance_plus::entry::spriteIsFinished,
         .spritePlay = repentance_plus::entry::spritePlay,
         .spriteUpdate = repentance_plus::entry::spriteUpdate,
