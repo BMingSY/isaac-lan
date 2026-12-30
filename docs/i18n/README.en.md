@@ -9,7 +9,6 @@ Play *The Binding of Isaac* with friends on Steam, join a public room, or connec
 - Explore and fight in separate rooms on the same floor. Use the minimap to find your teammates and regroup.
 - Play with other mods enabled and use the game's built-in multiplayer interface.
 - Check connection latency and reconnect after a disconnect.
-- As a ghost, type `/watch 2p` in chat to follow player two or `/watch off` to resume automatic following.
 
 ## Install or update
 
@@ -35,23 +34,16 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 
 ## Host or join a game
 
-All players need matching builds of the game and Isaac LAN. Launch through Steam, select a save slot, then open **Online**, the third item on the main menu. Repentance+ shows Isaac LAN's menu labels in Chinese. Its **Online Play** (官方联机) option opens the game's built-in multiplayer.
+All players need matching builds of the game and Isaac LAN. Launch through Steam, select a save slot, then open **Online**, the third item on the main menu. Repentance+ shows Isaac LAN's menu labels in Chinese. Its **Online Play** (官方联机) option opens the game's built-in multiplayer. Once everyone in an Isaac LAN lobby has chosen a character and is ready, the host selects **Start Game** (开始游戏).
 
 ### Steam Co-op
 
 - **Invite friends.** The host selects **Steam Co-op → Create Private Room** (Steam 联机 → 创建私人房间), then opens **Steam Room → Invite Steam Friends** (Steam 房间 → 邀请 Steam 好友) in the lobby.
-- **Public rooms.** In **Steam Room**, the host sets visibility to **Public** (可见性：公开). Guests open **Steam Co-op → Public Rooms** (Steam 联机 → 公开房间) and use **Filter** (筛选) to narrow the list by maximum ping, player count, sync mode and game type.
+- **Public rooms.** In **Steam Room**, the host sets visibility to **Public** (可见性：公开). Guests choose a room under **Steam Co-op → Public Rooms** (Steam 联机 → 公开房间).
 
 ### LAN Co-op
 
 Open **LAN Co-op** (局域网联机). The host checks the port (UDP 29506 by default), selects **Create Room** (创建房间) and shares the address and port. Each guest enters the host's IPv4 address, IPv6 address or domain name, along with the port, then selects **Join Room** (加入房间). Repentance opens the LAN page directly when Steam Co-op is unavailable.
-
-### Start or continue a run
-
-- **Start a game.** Select the lobby row showing the sync mode and rules to open [Room Rules](https://github.com/BMingSY/isaac-lan/blob/main/docs/room-rules.md) (房间规则). The host can choose **Rule presets** (规则预设) or adjust individual rules. Once everyone has chosen a character and readied up, the host selects **Start Game** (开始游戏).
-- **Continue a saved run.** The original host creates a room using the same save slot and connection method. Once the original players have joined and readied up, the host selects **Continue Saved Run** (继续上次联机). The saved sync mode and room rules are restored automatically.
-
-Before starting a new co-op run that can be saved, Isaac LAN backs up the last valid co-op save for that slot. The single-player save from the main menu stays separate. [Saving and reconnecting FAQ (Chinese)](https://github.com/BMingSY/isaac-lan/blob/main/docs/faq.md)
 
 ## Uninstall
 
@@ -61,8 +53,6 @@ Close the game first. The uninstaller keeps your settings, multiplayer saves and
 - **Linux or Steam Deck** — Run the installation command with `--mode Uninstall` appended. Remove the Steam launch option you added for Isaac LAN.
 
 ## Settings and logs
-
-On the LAN or Steam hosting page, open **Settings → Host mode** (设置 → 建房同步模式) to choose state sync or lockstep for the next room. Guests follow the host. **Settings** is also available in the character lobby for player opacity, movement prediction, chat and logging.
 
 The first launch creates `isaac-lan/config.ini` in the game directory. On later launches, Isaac LAN adds missing settings and keeps your existing values. Restart the game after editing the file manually.
 
