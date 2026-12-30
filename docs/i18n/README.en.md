@@ -2,7 +2,7 @@
 
 [简体中文](https://github.com/BMingSY/isaac-lan/blob/main/README.md) · English
 
-Play *The Binding of Isaac* with 2–8 players. Invite Steam friends, join a public room, or connect directly over a LAN. One installation supports both Windows game builds, **Repentance v1.7.9b.J835** and **Repentance+ v1.9.7.22.J527**. [Download Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
+Play *The Binding of Isaac* with friends on Steam, join a public room, or connect directly over a LAN. One installation supports both Windows game builds, **Repentance v1.7.9b.J835** and **Repentance+ v1.9.7.22.J527**. [Download Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
 
 ## Features
 
@@ -54,12 +54,11 @@ Close the game first. The uninstaller keeps your settings, multiplayer saves and
 
 ## Settings and logs
 
-The first launch creates `isaac-lan/config.ini` in the game directory. On later launches, Isaac LAN adds missing settings and keeps your existing values. Restart the game after editing the file.
+The first launch creates `isaac-lan/config.ini` in the game directory. On later launches, Isaac LAN adds missing settings and keeps your existing values. Restart the game after editing the file manually.
 
 ```ini
 [network]
-; The host chooses state sync (state) or frame sync (lockstep). Guests follow automatically.
-; Both modes share one co-op save per slot. Resume in the original mode.
+; Host mode for new rooms. Use state for state sync or lockstep for frame sync.
 sync_mode = state
 ; Guest input updates per second. Each player can choose 30 or 60 (default).
 ; At 30, input uses less bandwidth and can take one extra render frame.
@@ -100,6 +99,10 @@ text_color = E8DFCB
 
 Isaac LAN saves logs alongside the game's `log.txt`, grouped by launch and run. `startup.log` covers startup and shutdown. `runtime.log` records events during a run. You can delete old logs manually.
 
+## Technical documentation
+
+The technical documentation and third-party mod integration guide are available in Chinese. [Architecture and development](https://github.com/BMingSY/isaac-lan/tree/main/docs) · [Third-party mod API](https://github.com/BMingSY/isaac-lan/blob/main/docs/third-party-mod-integration.md)
+
 ## Build from source
 
 You need CMake, Ninja, 32-bit MinGW-w64, and the sources for Dear ImGui v1.92.6 and MinHook v1.3.4. Set `ISAAC_IMGUI_SOURCE` and `ISAAC_MINHOOK_SOURCE` to their source directories, then run the following from the repository root.
@@ -118,15 +121,13 @@ cmake --build build-repentance_plus --target isaac_lan_loader
 python3 tools/build_package.py --build build-repentance --build build-repentance_plus --output dist/Isaac-LAN
 ```
 
-The technical documentation and third-party mod integration guide are available in Chinese. [Architecture and development](https://github.com/BMingSY/isaac-lan/tree/main/docs) · [Third-party mod API](https://github.com/BMingSY/isaac-lan/blob/main/docs/third-party-mod-integration.md)
-
 ## Report a problem
 
 In lobby or in-game chat, enter `/feedback` followed by a description. After a crash, you can restart the game and submit from a multiplayer lobby. On success, the game shows a feedback ID. If the upload fails, it shows where the feedback package was saved locally.
 
 The package includes the game and extension versions, multiplayer logs from the last two launches, the game's `log.txt` and the extension's `config.ini`. If a matching crash record is available, it also includes the crash text or exception summary. It goes to the author's server and only the author can view the upload. Windows usernames in paths are redacted. [Feedback collection details (Chinese)](https://github.com/BMingSY/isaac-lan/blob/main/docs/feedback.md)
 
-For GitHub reports, include the game and extension versions, host or guest role, reproduction steps and enabled mods. If you have a feedback ID, include it so the author can find the logs. [Open an issue](https://github.com/BMingSY/isaac-lan/issues/new/choose)
+For GitHub reports, include the game and extension versions, host or guest role, reproduction steps and enabled mods. Include your feedback ID or relevant logs if available. [Open an issue](https://github.com/BMingSY/isaac-lan/issues/new/choose)
 
 ## Contributing and license
 

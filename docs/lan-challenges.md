@@ -130,6 +130,6 @@
 
 地图策略可通过 `maps[id]` 提供 `onLayoutReady(info, level)` 与 `canEnter(ctx)`。前者在模拟端的布局准备后调用，后者在迁移入队前验证来源／目标和传送类型。1001 和 1002 不配置地图策略，1003 通过这些回调展开红房间并限制 Boss 入口。回调只协调游戏 API，状态同步传输房间布局，帧同步在各端生成布局。
 
-状态同步通过世界字段 `challenge` 传输动态进度，包括规则编号、规则版本和组件载荷。帧同步将同一份进度纳入摘要校验，HUD 读取本机模拟结果。1003 的规则版本为 6，载荷包含轮次、阶段、已用生存帧、胜者、八个栏位的胜场、存活掩码、四个安全区的左上角网格索引和可选传送门位置。整轮缩圈位置在开局时确定，按 13、9、5、1 的边长验证边界与逐级包含关系；字段位置由可移植规则模块定义，玩法状态由挑战组件统一清理。[个人地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/sync/map_visibility.lua)按玩家投影显示／探索字段，不改变权威房间的清场、掉落或布局。
+状态同步通过世界字段 `challenge` 传输动态进度，包括规则编号、规则版本和组件载荷。帧同步将同一份进度纳入摘要校验，HUD 读取本机模拟结果。1003 的规则版本为 7，载荷包含轮次、阶段、已用生存帧、胜者、八个栏位的胜场、存活掩码、四个安全区的左上角网格索引和可选传送门位置。整轮缩圈位置在开局时确定，按 13、9、5、1 的边长验证边界与逐级包含关系；字段位置由可移植规则模块定义，玩法状态由挑战组件统一清理。[个人地图组件](https://github.com/BMingSY/isaac-lan/blob/main/src/bridge/sync/map_visibility.lua)按玩家投影显示／探索字段，不改变权威房间的清场、掉落或布局。
 
 规则变更更新定义版本；启动与恢复均校验规则。恶魔形态专项入口为 [run_lan_challenges.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_lan_challenges.py)，运气游戏专项入口为 [run_luck_game.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/run_luck_game.py)。使用方法和执行范围见[开发与测试](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md#开发专项入口)。

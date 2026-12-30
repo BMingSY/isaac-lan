@@ -2,7 +2,7 @@
 
 简体中文 · [English](https://github.com/BMingSY/isaac-lan/blob/main/docs/i18n/README.en.md)
 
-《以撒的结合》的 2–8 人联机扩展。你可以邀请 Steam 好友、加入公开房间，或通过局域网地址直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.22.J527** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
+《以撒的结合》联机扩展，支持 Steam 好友邀请、公开房间和局域网直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.22.J527** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
 
 ## 功能
 
@@ -54,13 +54,12 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 
 ## 配置与日志
 
-首次启动时，扩展会在游戏目录生成 `isaac-lan/config.ini`。已有配置会自动补齐缺项，保留原有设置。修改后重启游戏生效。
+首次启动时，扩展会在游戏目录生成 `isaac-lan/config.ini`。已有配置会自动补齐缺项，保留原有设置。手动修改文件后请重启游戏。
 
 ```ini
 ; Isaac LAN：修改后重启游戏生效。
 [network]
-; 房主可选状态同步（state）或帧同步（lockstep），客机自动跟随。
-; 两种模式共用联机存档，续玩时请选择原来的模式。
+; 建房同步模式：state 状态同步，lockstep 帧同步。
 sync_mode = state
 ; 客机输入发送频率：30 / 60，默认 60；各端可以不同。
 ; 30 减少输入流量，但可能多等一个渲染帧；主机模拟和本机显示频率不变。
@@ -109,9 +108,7 @@ text_color = E8DFCB
 
 ## 源码构建
 
-需要 CMake、Ninja、32 位 MinGW-w64，以及 Dear ImGui v1.92.6、MinHook v1.3.4 的源码。
-
-将 `ISAAC_IMGUI_SOURCE` 和 `ISAAC_MINHOOK_SOURCE` 设为对应依赖源码位置后执行：
+需要 CMake、Ninja、32 位 MinGW-w64，以及 Dear ImGui v1.92.6、MinHook v1.3.4 的源码。将 `ISAAC_IMGUI_SOURCE` 和 `ISAAC_MINHOOK_SOURCE` 设为对应依赖源码位置后，在仓库根目录执行以下命令。
 
 ```sh
 for backend in repentance repentance_plus
@@ -133,7 +130,7 @@ python3 tools/build_package.py --build build-repentance --build build-repentance
 
 反馈包包含游戏和扩展版本、最近两次启动的联机日志、游戏的 `log.txt` 和扩展的 `config.ini`。有匹配的崩溃记录时，还会附上崩溃文本或异常摘要。日志上传到作者服务器，仅作者可见。路径中的 Windows 用户名会隐去。[反馈收集范围](https://github.com/BMingSY/isaac-lan/blob/main/docs/feedback.md)
 
-在 GitHub 报告问题时，请写明游戏版本、你是房主还是客机、复现步骤和使用的 Mod，并附上已有的反馈编号或相关日志。[提交 Issue](https://github.com/BMingSY/isaac-lan/issues)
+在 GitHub 报告问题时，请写明游戏和扩展版本、你是房主还是客机、复现步骤和使用的 Mod，并附上已有的反馈编号或相关日志。[提交 Issue](https://github.com/BMingSY/isaac-lan/issues/new/choose)
 
 ## 贡献与许可
 
