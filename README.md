@@ -2,13 +2,14 @@
 
 简体中文 · [English](https://github.com/BMingSY/isaac-lan/blob/main/docs/i18n/README.en.md)
 
-《以撒的结合》的 2–8 人联机扩展。你可以邀请 Steam 好友、加入公开房间，或通过局域网地址直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.22.J527** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
+《以撒的结合》联机扩展，支持 Steam 好友邀请、公开房间和局域网直连。一次安装即可在 Windows 版 **忏悔 v1.7.9b.J835** 和 **忏悔＋ v1.9.7.22.J527** 中使用。[下载 Isaac LAN](https://github.com/BMingSY/isaac-lan/releases/latest)
 
 ## 功能
 
 - 玩家可以在同一楼层分头探索和战斗，通过小地图找到队友并汇合。
 - 联机时可以加载其他 Mod，使用原版多人界面。
 - 显示网络延迟，支持断线重连。
+- 变成幽灵后，在联机聊天输入 `/watch 2p` 可观战 2P，输入 `/watch off` 恢复自动跟随。
 
 ## 安装与更新
 
@@ -34,16 +35,23 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 
 ## 创建与加入
 
-所有玩家需使用相同的游戏版本和 Isaac LAN 构建。从 Steam 启动游戏，选择存档栏，打开主菜单第三项「联机模式（Online）」。忏悔＋的扩展菜单使用中文，其中「官方联机」通往游戏自带的多人模式。进入 Isaac LAN 大厅后，全员选好角色并准备，由房主选择「开始游戏」。
+所有玩家需使用相同的游戏版本和 Isaac LAN 构建。从 Steam 启动游戏，选择存档栏，打开主菜单第三项「联机模式（Online）」。忏悔＋的扩展菜单使用中文，其中「官方联机」通往游戏自带的多人模式。
 
 ### Steam 联机
 
 - **邀请好友**　房主选择「Steam 联机 → 创建私人房间」，在大厅打开「Steam 房间 → 邀请 Steam 好友」。
-- **公开房间**　房主在「Steam 房间」把可见性切换为「公开」。队友从「Steam 联机 → 公开房间」选择房间。
+- **公开房间**　房主在「Steam 房间」把可见性切换为「公开」。队友进入「Steam 联机 → 公开房间」，可按延迟上限、房间人数、同步模式和房间类型筛选。
 
 ### 局域网联机
 
 打开「局域网联机」。房主确认端口（默认 UDP 29506），选择「创建房间」，把地址和端口发给队友。队友输入房主的 IPv4 地址、IPv6 地址或域名及端口，选择「加入房间」。忏悔在 Steam 联机不可用时会直接打开局域网页面。
+
+### 开局与续玩
+
+- **开始游戏**　房主可选择大厅中显示同步模式和规则的一行，打开[房间规则](https://github.com/BMingSY/isaac-lan/blob/main/docs/room-rules.md)并选择「规则预设」或逐项调整。全员选好角色并准备后，房主选择「开始游戏」。
+- **继续上次联机**　原房主使用原存档栏和相同的联机方式建房。原队员到齐并准备后，房主选择「继续上次联机」，自动恢复上次的同步模式和房间规则。
+
+新开可保存的联机对局前，扩展会备份当前存档栏上一份有效的联机进度。游戏主菜单的单人存档独立保留。[存档与重连常见问题](https://github.com/BMingSY/isaac-lan/blob/main/docs/faq.md)
 
 ## 卸载
 
@@ -54,13 +62,14 @@ WINEDLLOVERRIDES="winmm=n,b" %command%
 
 ## 配置与日志
 
-首次启动时，扩展会在游戏目录生成 `isaac-lan/config.ini`。已有配置会自动补齐缺项，保留原有设置。修改后重启游戏生效。
+在局域网或 Steam 建房页打开「设置 → 建房同步模式」，可为下次建房选择状态同步或帧同步。客机自动跟随房主。建房页和选角大厅的「设置」也可调整队友不透明度、移动预测、聊天和日志选项。
+
+首次启动时，扩展会在游戏目录生成 `isaac-lan/config.ini`。已有配置会自动补齐缺项，保留原有设置。手动修改文件后请重启游戏。
 
 ```ini
 ; Isaac LAN：修改后重启游戏生效。
 [network]
-; 房主可选状态同步（state）或帧同步（lockstep），客机自动跟随。
-; 两种模式共用联机存档，续玩时自动恢复存档中的同步模式。
+; 建房同步模式：state 状态同步，lockstep 帧同步。
 sync_mode = state
 ; 客机输入发送频率：30 / 60，默认 60；各端可以不同。
 ; 30 减少输入流量，但可能多等一个渲染帧；主机模拟和本机显示频率不变。
@@ -109,9 +118,7 @@ text_color = E8DFCB
 
 ## 源码构建
 
-需要 CMake、Ninja、32 位 MinGW-w64，以及 Dear ImGui v1.92.6、MinHook v1.3.4 的源码。
-
-将 `ISAAC_IMGUI_SOURCE` 和 `ISAAC_MINHOOK_SOURCE` 设为对应依赖源码位置后执行：
+需要 CMake、Ninja、32 位 MinGW-w64，以及 Dear ImGui v1.92.6、MinHook v1.3.4 的源码。将 `ISAAC_IMGUI_SOURCE` 和 `ISAAC_MINHOOK_SOURCE` 设为对应依赖源码位置后，在仓库根目录执行以下命令。
 
 ```sh
 for backend in repentance repentance_plus
@@ -133,7 +140,7 @@ python3 tools/build_package.py --build build-repentance --build build-repentance
 
 反馈包包含游戏和扩展版本、最近两次启动的联机日志、游戏的 `log.txt` 和扩展的 `config.ini`。有匹配的崩溃记录时，还会附上崩溃文本或异常摘要。日志上传到作者服务器，仅作者可见。路径中的 Windows 用户名会隐去。[反馈收集范围](https://github.com/BMingSY/isaac-lan/blob/main/docs/feedback.md)
 
-在 GitHub 报告问题时，请写明游戏版本、你是房主还是客机、复现步骤和使用的 Mod，并附上已有的反馈编号或相关日志。[提交 Issue](https://github.com/BMingSY/isaac-lan/issues)
+在 GitHub 报告问题时，请写明游戏和扩展版本、你是房主还是客机、复现步骤和使用的 Mod，并附上已有的反馈编号或相关日志。[提交 Issue](https://github.com/BMingSY/isaac-lan/issues/new/choose)
 
 ## 贡献与许可
 
