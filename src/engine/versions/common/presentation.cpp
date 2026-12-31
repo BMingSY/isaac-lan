@@ -29,7 +29,7 @@ namespace {
 const auto& bindings = native::bindings;
 std::uintptr_t image = 0;
 bool installed = false;
-constexpr unsigned maxIntroEvents = 32, introEventBytes = 32, introLifetime = 90;
+constexpr unsigned maxIntroEvents = 32, introEventBytes = 32;
 constexpr int enterPhase = 2, exitPhase = 3;
 constexpr unsigned specialIntro = 99, specialStage = 35, shopType = 1, specialShop = 1000;
 constexpr unsigned clearedRoom = 1;
@@ -69,6 +69,10 @@ IntroBarrier waiting;
 bool simulatingIntro = false;
 using StartIntro = void(__attribute__((thiscall)) *)(void*, unsigned, unsigned);
 StartIntro originalIntro;
+unsigned introPeers() {
+    // Room actors include LANBots. Only peers with a screen can acknowledge it.
+    return rooms::connected() & runtime::simulatedPeers();
+}
 void finishIntro() {
     if (const auto game = currentGame())
         bindings.finishIntro(image, game + bindings.layout.game.transition);
@@ -136,17 +140,19 @@ void __attribute__((fastcall)) startIntro(void* transition, void*, unsigned firs
             }))
             return;
     }
-    intros.push_back({++serial, runtime::tick(), audience,
-                      at<int>(game, bindings.layout.game.stage),
+    const auto viewers = audience & introPeers();
+    if (!viewers)
+        return;
+    intros.push_back({++serial, runtime::tick(), viewers, at<int>(game, bindings.layout.game.stage),
                       at<int>(game, bindings.layout.game.stageType),
                       at<int>(game, bindings.layout.game.dimension),
                       at<int>(game, bindings.layout.game.roomIndex), first, second});
     const auto& event = intros.back();
     waiting.start({event.stage, event.type, event.dimension, event.room}, event.serial, event.tick,
-                  audience);
+                  viewers);
     while (intros.size() > maxIntroEvents)
         intros.pop_front();
-    playForAudience(event, audience, transition);
+    playForAudience(event, viewers, transition);
 }
 isaac::lua::API lua{};
 int minimap(lua_State* L) {
@@ -449,9 +455,9 @@ std::vector<std::pair<unsigned, unsigned>> introAudiences() {
     std::vector<std::pair<unsigned, unsigned>> result;
     if (runtime::replica())
         return result;
+    const auto peers = introPeers();
     for (const auto& event : intros)
-        if (const auto audience =
-                waiting.audience(event.serial, runtime::tick(), rooms::connected()))
+        if (const auto audience = waiting.audience(event.serial, runtime::tick(), peers))
             result.emplace_back(event.serial, audience);
     return result;
 }
@@ -462,7 +468,7 @@ bool skipIntro(unsigned id) {
         rooms::withView(finishIntro, true);
         return true;
     }
-    const auto audience = waiting.audience(id, runtime::tick(), rooms::connected());
+    const auto audience = waiting.audience(id, runtime::tick(), introPeers());
     if (!audience)
         return false;
     if (!runtime::lockstep())
@@ -505,7 +511,7 @@ bool roomPaused() {
                          at<int>(game, bindings.layout.game.roomIndex)};
     // A missing acknowledgement must not leave a room frozen after a player
     // disconnects or fails to render. Normal completion is event-specific.
-    return waiting.paused(key, runtime::tick(), rooms::connected() & rooms::soundAudience());
+    return waiting.paused(key, runtime::tick(), introPeers() & rooms::soundAudience());
 }
 void roomEntered(std::uintptr_t room, bool created) {
     if (runtime::replica() || !room || !currentGame())
@@ -523,7 +529,7 @@ void roomEntered(std::uintptr_t room, bool created) {
             // occupants to the existing screen without restarting anyone who
             // has already played it or extending the original timeout.
             const auto added = waiting.join(key, event.serial, runtime::tick(),
-                                            rooms::soundAudience() & rooms::connected());
+                                            rooms::soundAudience() & introPeers());
             event.audience |= added;
             playForAudience(event, added,
                             reinterpret_cast<void*>(game + bindings.layout.game.transition));

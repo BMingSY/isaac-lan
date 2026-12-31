@@ -46,7 +46,7 @@ std::vector<unsigned char> manager(0x2b000);
 std::array<std::array<unsigned char, 0x1700>, 5> players{};
 std::array<Address, 5> roster{};
 std::array<int, 5> playerRooms{10, 20, 10, 20, 10};
-unsigned tick = 100, audience = 1, connected = 3;
+unsigned tick = 100, audience = 1, connected = 3, assisted = 0;
 int localSlot = 0;
 bool lockstepMode = false, replica = false, ending = false, ready = true, virtualized = true,
      finalCombat = false;
@@ -219,6 +219,7 @@ void reset() {
     playerRooms = {10, 20, 10, 20};
     audience = 1;
     connected = 3;
+    assisted = 0;
     tick = 100;
     localSlot = 0;
     lockstepMode = replica = ending = finalCombat = failSelector = false;
@@ -227,6 +228,55 @@ void reset() {
     starts = updates = restores = queries = assignments = 0;
     lastError.clear();
     setRoster(15);
+}
+void followerIntro(bool lockstep, bool skip) {
+    reset();
+    lockstepMode = lockstep;
+    assisted = 2;
+    start();
+    // A follower enters a few frames behind the host.
+    ++tick;
+    playerRooms[1] = 10;
+    audience = 3;
+    presentation::roomEntered(reinterpret_cast<Address>(room.data()), false);
+    require(starts == 1 && presentation::roomPaused() && collect(1).empty(),
+            "Follower interrupted the intro or received a pending screen");
+    if (skip)
+        require(presentation::skipIntro(1), "Host could not skip with a follower");
+    else {
+        // Run both native phases.
+        for (int phase = 0; phase < 2; ++phase) {
+            presentation::IntroSimulationScope step(true);
+        }
+    }
+    require(!presentation::introActive(), "Host screen did not finish");
+    if (lockstep) {
+        require(presentation::roomPaused(), "Lockstep released before the host's confirmed frame");
+        presentation::observeIntro(0, 1, false);
+    }
+    require(!presentation::roomPaused(), "Boss room waited for a LANBot after the host finished");
+}
+void assistedIntros() {
+    reset();
+    audience = assisted = 2;
+    field<int>(game.data(), roomIndexOffset) = 20;
+    start();
+    require(!starts && collect(1).empty() && !presentation::roomPaused() &&
+                presentation::introAudiences().empty(),
+            "A LANBot entering alone left a screen for a nonexistent viewer");
+
+    reset();
+    audience = connected = 7;
+    assisted = 4;
+    playerRooms[1] = 10;
+    isaac::rooms::withRoomPlayers(0, [] { start(); });
+    require(observedRoster == 7 && !collect(1).empty() && collect(2).empty(),
+            "Mixed-party intro lost a room actor or included a bot viewer");
+    require(presentation::skipIntro(1) && presentation::roomPaused(),
+            "Mixed-party skip ignored the guest screen");
+    assisted |= 2;
+    ++tick;
+    require(!presentation::roomPaused(), "Taking over a disconnected viewer kept the room paused");
 }
 } // namespace
 namespace isaac::runtime {
@@ -244,6 +294,9 @@ unsigned tick() {
 }
 int localViewSlot() {
     return localSlot;
+}
+unsigned simulatedPeers() {
+    return connected & ~assisted;
 }
 void abort(const std::string& reason) {
     lastError = reason;
@@ -433,6 +486,11 @@ int main() {
                 "Intro completion restored the wrong players or retained its room barrier");
         presentation::observeIntro(1, 1, false);
         require(restores == 1, "Duplicate intro completion restored controls again");
+        for (bool lockstep : {false, true}) {
+            followerIntro(lockstep, true);
+            followerIntro(lockstep, false);
+        }
+        assistedIntros();
         for (int local : {0, 1}) {
             reset();
             lockstepMode = true;

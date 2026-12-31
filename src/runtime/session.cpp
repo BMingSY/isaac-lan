@@ -2868,6 +2868,13 @@ std::uint32_t tick() {
 int localViewSlot() {
     return view.gated && session ? static_cast<int>(session->slot()) : -1;
 }
+unsigned simulatedPeers() {
+    // Restoring saved rooms can precede the first frame. Once simulation starts,
+    // use the confirmed roster even while replaying or reconnecting.
+    if (view.simulatedPeers)
+        return view.simulatedPeers;
+    return session ? session->connectedMask() : 0;
+}
 void requestWindowClose() {
     if (!view.gated || !session)
         return;

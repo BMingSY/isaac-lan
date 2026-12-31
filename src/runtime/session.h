@@ -26,6 +26,8 @@ bool bind(lua_State* state, HMODULE luaModule, isaac::lua::Version version);
 bool halfAllowed();
 void halfStep(const std::function<void()>& update);
 int localViewSlot();
+// Human seats in the simulation frame, excluding bots and temporary stand-ins.
+unsigned simulatedPeers();
 bool replica();
 bool challengeActive();
 bool christmasChallenge();
