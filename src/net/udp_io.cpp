@@ -9,6 +9,7 @@
 #include "net/world_emission.h"
 #include <enet/enet.h>
 #include <algorithm>
+#include <bit>
 #include <map>
 
 namespace isaac::lan {
@@ -32,6 +33,38 @@ void ENET_CALLBACK releasePacket(ENetPacket* packet) {
         account->completed->store(true, std::memory_order_release);
     delete account;
 }
+// ENet orders a generation fence behind earlier reliable commands. A small
+// command lost in a blackout can have seconds of backoff left even while
+// later packets are being acknowledged. Only advance the queue head's timer;
+// ENet keeps ownership, ordering, attempt counts and disconnect decisions.
+void retryBlockedControl(ENetPeer& peer, enet_uint32 now) {
+    if (enet_list_empty(&peer.sentReliableCommands))
+        return;
+    auto& head =
+        *reinterpret_cast<ENetOutgoingCommand*>(enet_list_front(&peer.sentReliableCommands));
+    if (head.sendAttempts < 2 || head.sendAttempts > std::bit_width(peer.timeoutLimit))
+        return;
+    const auto command = head.command.header.command & ENET_PROTOCOL_COMMAND_MASK;
+    const bool control = head.command.header.channelID == reliableChannel &&
+                         command == ENET_PROTOCOL_COMMAND_SEND_RELIABLE;
+    // ENet checks every channel's deadlines only when the head timer fires.
+    // Its own backed-off ping can also hold up later reliable traffic.
+    const bool blockingPing =
+        command == ENET_PROTOCOL_COMMAND_PING &&
+        enet_list_next(&head.outgoingCommandList) != enet_list_end(&peer.sentReliableCommands);
+    if (!control && !blockingPing)
+        return;
+    // Preserve at least ENet's current RTO and a half-second of spacing.
+    // The ACK must postdate this attempt by a full measured round trip.
+    const auto retry = std::max<enet_uint32>(ENET_PEER_DEFAULT_ROUND_TRIP_TIME,
+                                             peer.roundTripTime + 4 * peer.roundTripTimeVariance);
+    const auto age = now - head.sentTime;
+    if (age < retry || age >= head.roundTripTimeout ||
+        now - peer.lastReceiveTime + peer.roundTripTime > age)
+        return;
+    head.roundTripTimeout = retry;
+    peer.nextTimeout = head.sentTime + retry;
+}
 } // namespace
 
 // ENet measures a timed-out command from its own last attempt, even
@@ -39,7 +72,10 @@ void ENET_CALLBACK releasePacket(ENetPacket* packet) {
 // exponential retry on a live path without extending the hard deadline.
 void refreshPeerTimeout(ENetPeer& peer) {
     constexpr enet_uint32 freshAckMs = 4 * pingIntervalMs;
-    const bool active = peer.lastReceiveTime && enet_time_get() - peer.lastReceiveTime < freshAckMs;
+    const auto now = enet_time_get();
+    const bool active = peer.lastReceiveTime && now - peer.lastReceiveTime < freshAckMs;
+    if (active)
+        retryBlockedControl(peer, now);
     const enet_uint32 minimum = active ? 2 * ENET_PEER_TIMEOUT_MINIMUM : ENET_PEER_TIMEOUT_MINIMUM;
     if (peer.timeoutMinimum != minimum)
         enet_peer_timeout(&peer, ENET_PEER_TIMEOUT_LIMIT, minimum, ENET_PEER_TIMEOUT_MAXIMUM);
@@ -140,7 +176,7 @@ struct DatagramConnection {
     Envelope outgoingKind = Envelope::shard;
     std::optional<WorldState> publication;
     std::optional<WorldDetail> detail;
-    std::optional<std::uint32_t> lastDetail;
+    std::optional<std::uint32_t> lastDetail, lastMotion;
     StateCompression detailCodec{maxWorldDetail};
     std::uint64_t deliveredBytes = 0;
 
@@ -246,6 +282,7 @@ struct DatagramConnection {
         world.resetSender();
         redundancy = {};
         pipe->captureBudget.store({}, std::memory_order_relaxed);
+        pipe->motionRequested.store(false, std::memory_order_release);
         world.epoch(generation.epoch);
         publication.reset();
         detail.reset();
@@ -300,6 +337,8 @@ struct DatagramConnection {
                 throw std::runtime_error("Invalid UDP generation fence");
             fence = context;
             lastDetail.reset();
+            lastMotion.reset();
+            pipe->motion.take();
             deliveredBytes = 0;
             pipe->detail.take();
             pipe->incoming.invalidate();
@@ -338,6 +377,7 @@ struct DatagramConnection {
                 throw std::runtime_error("Invalid UDP world message");
             incoming.world = world.receive(r, worldCodec);
             if (incoming.world) {
+                shards.decoded(incoming.world->tick);
                 incoming.world->queuedAt = Clock::now();
                 Writer receipt(Message::world);
                 receipt.u32(incoming.world->tick);
@@ -350,6 +390,14 @@ struct DatagramConnection {
                 pipe->samples.push({"decompress", world.expandMs});
                 incoming.world = dependencies.receive(std::move(*incoming.world));
             }
+        } else if (kind == Envelope::incomplete) {
+            if (channel != inputChannel || !authority)
+                throw std::runtime_error("Invalid incomplete view channel");
+            const auto tick = envelope.u32();
+            envelope.finish();
+            if (world.incomplete(tick))
+                reconsiderCapture();
+            return;
         } else if (kind == Envelope::delivered) {
             if (channel != inputChannel || !authority)
                 throw std::runtime_error("Invalid transport receipt channel");
@@ -359,6 +407,29 @@ struct DatagramConnection {
             if (const auto elapsed = world.delivered(tick, bytes, milliseconds)) {
                 pipe->samples.push({"world.receipt_rtt", *elapsed});
                 reconsiderCapture();
+            }
+            return;
+        } else if (kind == Envelope::motion) {
+            if (channel != detailChannel || authority)
+                throw std::runtime_error("Invalid motion channel");
+            deliveredBytes += datagramCost(packet.size() - 5);
+            const auto tick = envelope.u32(), sequence = envelope.u32();
+            const auto connected = envelope.u8();
+            const auto cadence = InputCadence::decode(envelope.u8());
+            if (!(connected & 1) || connected > allPlayersMask)
+                throw std::runtime_error("Invalid motion header");
+            const auto bytes = envelope.blobView(maxWorldMotion);
+            envelope.finish();
+            if (!bytes.empty() && (!lastMotion || tick > *lastMotion)) {
+                pipe->motion.publish(
+                    std::make_unique<WorldMotion>(WorldMotion{fence,
+                                                              tick,
+                                                              sequence,
+                                                              connected,
+                                                              cadence,
+                                                              {bytes.begin(), bytes.end()},
+                                                              Clock::now()}));
+                lastMotion = tick;
             }
             return;
         } else if (kind == Envelope::detail) {
@@ -435,14 +506,42 @@ struct DatagramConnection {
         const auto now = Clock::now();
         const bool refresh =
             !outgoingShards.empty() && emission.refreshDue(world.bytesPerSecond(), now);
-        pipe->captureRequested.store(
-            !closingAt && bulk.empty() && !publication &&
-                queued - std::min(queued, dependencyQueued) < bulkChunkSize &&
-                (world.hasBaseline() ||
-                 (recoveryComplete->load() && now - recoveryAt >= WorldTransfer::lostStateAge)) &&
-                world.canCapture(pipe->minimumLatency.load(), refresh, now) &&
-                (outgoingShards.empty() || emission.finishing(world.bytesPerSecond()) || refresh),
+        const bool open = !closingAt && bulk.empty() && !publication &&
+                          queued - std::min(queued, dependencyQueued) < bulkChunkSize;
+        const bool full =
+            open &&
+            (world.hasBaseline() ||
+             (recoveryComplete->load() && now - recoveryAt >= WorldTransfer::lostStateAge)) &&
+            world.canCapture(pipe->minimumLatency.load(), refresh, now) &&
+            (outgoingShards.empty() || emission.finishing(world.bytesPerSecond()) || refresh);
+        pipe->captureRequested.store(full, std::memory_order_release);
+        // These permissions are independent. A receipt may open the full
+        // slot while another guest is being captured, too late to revisit
+        // this guest in the full pass. Keep its affordable fallback alive.
+        pipe->motionRequested.store(
+            authority && open && outgoingShards.empty() &&
+                world.motionDue(datagramCost(WorldMotion::header + maxWorldMotion), now),
             std::memory_order_release);
+    }
+    void sendMotion(std::size_t queued) {
+        auto sample = pipe->motion.take();
+        if (!sample || sample->fence != generation.revision || sample->tick <= world.trace.tick ||
+            closingAt || !outgoingShards.empty() || !bulk.empty() || publication ||
+            !pipe->publication.empty() || queued >= bulkChunkSize)
+            return;
+        const auto now = Clock::now();
+        const auto wire = datagramCost(WorldMotion::header + sample->bytes.size());
+        if (now - sample->queuedAt >= WorldMotion::lifetime || !world.motionDue(wire, now))
+            return;
+        Writer message(Message::world, 1 + WorldMotion::header + sample->bytes.size());
+        message.u32(sample->tick);
+        message.u32(sample->inputSequence);
+        message.u8(sample->connected);
+        message.u8(sample->inputCadence.encode());
+        message.blob(sample->bytes);
+        world.accountMotion(wire, now);
+        send(std::span(message.bytes).subspan(1), detailChannel, Envelope::motion, 0, nullptr,
+             true);
     }
     void reconsiderCapture() {
         // service() runs before ENet dispatch. A receipt or returning input can
@@ -470,10 +569,10 @@ struct DatagramConnection {
         pipe->receiveCapacity.store(peer->totalWaitingData + pipe->incoming.queuedBytes());
     }
     std::size_t datagramCost(std::size_t bytes) const {
-        constexpr std::size_t ipv4Header = 20, ipv6Header = 40, udpHeader = 8, envelopeHeader = 5;
+        constexpr std::size_t udpHeader = 8, envelopeHeader = 5;
         return bytes + envelopeHeader + sizeof(ENetProtocolSendUnsequenced) +
                sizeof(ENetProtocolHeader) + sizeof(enet_uint32) + udpHeader +
-               (peer->address.family == ENET_ADDRESS_IPV6 ? ipv6Header : ipv4Header);
+               datagramHeaderBytes(peer->address);
     }
     bool service(StateCompression& codec, StateCompression& worldCodec,
                  core::record_delta::RowCache* cache) {
@@ -528,6 +627,14 @@ struct DatagramConnection {
         if (input)
             message(std::move(*input), codec);
         constexpr auto qualityInterval = WorldRedundancy::feedbackInterval;
+        if (!authority && !closingAt) {
+            if (const auto tick = shards.incomplete(Clock::now())) {
+                Writer report(Message::world);
+                report.u32(*tick);
+                send(std::span(report.bytes).subspan(1), inputChannel, Envelope::incomplete, 0,
+                     nullptr, true);
+            }
+        }
         if (!authority && !closingAt && (shards.quality.completed || shards.quality.discarded) &&
             Clock::now() - qualityAt >= qualityInterval) {
             Writer quality(Message::world);
@@ -669,8 +776,8 @@ struct DatagramConnection {
                                                   Clock::now())
                         : WorldShards::redundancy(state->bytes.size());
                 const bool compact =
-                    parity == 1 &&
-                    redundancy.splitPair(state->bytes.size(), world.bytesPerSecond(), Clock::now());
+                    parity == 1 && redundancy.splitGroup(state->bytes.size(),
+                                                         world.bytesPerSecond(), Clock::now());
                 const auto shardCount =
                     WorldShards::packetCount(state->bytes.size(), parity, compact);
                 if (!recovery && state->bytes.size() > fragmentLimit &&
@@ -709,13 +816,23 @@ struct DatagramConnection {
                     const auto wire =
                         state->bytes.size() +
                         fragments * (datagramCost(0) + sizeof(ENetProtocolSendFragment));
-                    world.accountWire(world.trace.tick, wire, true);
+                    world.accountWire(world.trace.tick, wire, WorldTransfer::Emission::reliable);
                     send(state->bytes, recovery ? recoveryChannel : worldChannel, Envelope::world);
                     world.transmitted(world.trace.tick);
                 } else {
                     outgoingTick = world.trace.tick;
                     outgoingKind = Envelope::world;
-                    world.accountWire(outgoingTick, datagramCost(state->bytes.size()));
+                    const auto cost = datagramCost(state->bytes.size());
+                    const bool protect = world.protectSingle(cost, Clock::now());
+                    world.accountWire(outgoingTick, protect ? 2 * cost : cost,
+                                      protect ? WorldTransfer::Emission::repeated
+                                              : WorldTransfer::Emission::realTime);
+                    if (protect) {
+                        redundancyWire += state->bytes.size();
+                        outgoingShardBytes += state->bytes.size();
+                        outgoingShards.push_back(state->bytes);
+                        initialBurst = 2;
+                    }
                     outgoingShardBytes += state->bytes.size();
                     outgoingShards.push_back(std::move(state->bytes));
                     emission.begin(outgoingShardBytes, Clock::now());
@@ -738,14 +855,16 @@ struct DatagramConnection {
             if (!world.permitDatagram(cost, part < initialBurst))
                 break;
             send(shard, worldChannel, outgoingKind);
-            if (outgoingKind == Envelope::shard && outgoingShards.size() > 1 &&
-                WorldShards::needsBoundary(shard.size()))
+            if (outgoingShards.size() > 1 &&
+                (outgoingKind == Envelope::world || WorldShards::needsBoundary(shard.size())))
                 enet_host_flush(peer->host);
             world.transmitted(outgoingTick, Clock::now(), repair ? cost : 0);
             outgoingShardBytes -= shard.size();
             emission.sent(shard.size());
             outgoingShards.pop_front();
         }
+        if (authority && !pipe->motion.empty())
+            sendMotion(queued);
         // Detail is replaceable and never holds a capture slot or gameplay receipt.
         // Admit it only after its own gameplay bytes and parity, within a small
         // fraction of one update's link budget. Otherwise leave the complete core alone.

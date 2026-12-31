@@ -28,13 +28,13 @@
 
 ## 实体字段批量读写
 
-[`entity_fields_plan(type, template)`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_fields.cpp)将 Lua 同步组件提供的嵌套字段名数组编译为 userdata。仅支持泪弹、跟班、掉落物和效果实体的具名属性白名单；`false` 为由 Lua 填充的占位，其他实体类型返回 `false`。模板最多 128 个节点、三层深度，不接受地址或偏移。计划只持有字段描述符，不持有游戏对象；线上的字段顺序仍由 Lua schema 决定。
+[`entity_fields_plan(type, template)`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_fields.cpp)将 Lua 同步组件提供的嵌套字段名数组编译为 userdata。仅支持泪弹、跟班、掉落物、效果实体和敌弹通用字段的具名属性白名单；`false` 为由 Lua 填充的占位，其他实体类型返回 `false`。模板最多 128 个节点、三层深度，不接受地址或偏移。计划只持有字段描述符，不持有游戏对象；线上的字段顺序仍由 Lua schema 决定。
 
 `entity_fields_capture(entity:GetSprite(), plan, memo?)`返回同形数组。可选 `memo` 必须由调用方创建为空表并独占维护；接口按实时读取的原生浮点位模式共享向量和颜色叶数组，保留浮点类型及零的符号，最多缓存 256 个数组，满后仍正常采集。调用方不得修改缓存条目或返回的共享叶数组。根数组及字段容器始终新建，占位始终为 `false`；不提供 `memo` 时数组独立。`entity_fields_apply(sprite, plan, value)`只允许客机调用；一次遍历校验数组形状以及可写字段的类型、有限数值与整数范围，跳过由其他组件处理的占位字段，将普通值保存在固定大小的栈缓冲后，再按模板顺序写入。两者要求活动实体的借用 Sprite 与计划类型相符；版本后端不跨调用保存 Sprite、实体或数组引用。对象分配、回收和实体身份仍由原有生命周期管理。
 
-`entity_fields_encode(sprite, plan)` 将数值计划直接编码为与 `state_encode` 相同的数组字节，不生成中间 Lua 表；`entity_fields_apply` 也接受这种字节串。此路径仅支持上述四类实体的数值字段，最多 4864 字节，使用固定栈缓冲；解码按计划核对每个数组、数值范围和结束位置，完整校验后才写入该计划的字段。身份、位置、速度及引用仍单独供 Lua 同步组件使用。编码占位只能为 `false`，不接受精灵名称字段或任意内存数据。
+`entity_fields_encode(sprite, plan)` 将数值计划直接编码为与 `state_encode` 相同的数组字节，不生成中间 Lua 表；`entity_fields_apply` 也接受这种字节串。此路径仅支持白名单中的数值字段，最多 4864 字节，使用固定栈缓冲；解码按计划核对每个数组、数值范围和结束位置，完整校验后才写入该计划的字段。身份、位置、速度及引用仍单独供 Lua 同步组件使用。编码占位只能为 `false`，不接受精灵名称字段或任意内存数据。
 
-`sprite_fields_plan(template)`／`sprite_fields_capture(sprite, plan, memo?)`／`sprite_fields_apply(sprite, plan, value)`使用同一模板边界和只读叶数组复用规则处理精灵字段。支持文件名、动画名、帧、翻转、旋转、缩放、偏移及七个颜色通道；字符串与动画字段只读，动画切换、加载和完整层状态继续使用原有接口。接受借用或 Lua 自有 Sprite，不能将实体计划用于精灵。主动画帧按原版取 floor，叠加帧截断；无动画返回空名称与 `-1`。颜色写入与七参数 Lua `Color` 一致，完整 colorize 状态随后由 `sprite_state` 恢复。
+`sprite_fields_plan(template)`／`sprite_fields_capture(sprite, plan, memo?)`／`sprite_fields_apply(sprite, plan, value, requireMatch?)`使用同一模板边界和只读叶数组复用规则处理精灵字段。支持文件名、动画名、帧、翻转、旋转、缩放、偏移及七个颜色通道；字符串与动画字段只读，动画切换、加载和完整层状态继续使用原有接口。传入 `requireMatch=true` 时，在校验字段时还要比对当前精灵的文件名和动画名。计划内任一名称不符时返回 `false`，不写入任何数值，调用方按通常流程加载资源或切换动画后再恢复。接受借用或 Lua 自有 Sprite，不能将实体计划用于精灵。主动画帧按原版取 floor，叠加帧截断；无动画返回空名称与 `-1`。颜色写入与七参数 Lua `Color` 一致，完整 colorize 状态随后由 `sprite_state` 恢复。
 
 字段计划、校验及编解码由两版后端共用。忏悔＋属性布局集中在 [`layout.h`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/layout.h)，属性与读写策略在 [`entity_fields.h`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_fields.h)。`Size` 使用下述尺寸恢复能力；`Color` 构造 44 字节临时颜色值并调用原 setter（cdecl，RVA `0x4823f0`），保留其虚方法及精灵颜色处理，不保留该临时指针；`CollisionDamage` 使用实体虚表 `+0x40`；泪弹 `Height`／`Scale` 调用原 thiscall setter（RVA `0x281ca0`／`0x281e00`），保留游戏副作用。掉落物 `Price` 调用原 thiscall setter（RVA `0x2ed8b0`），保留商店显示和特殊价格行为；`ShopItemId` 按原 Lua setter 限制在 -2 至 7。`SortingLayer`（`Entity+0x35c`）和 `RenderZOffset`（`+0x354`）按原 Lua 属性读写有符号 32 位整数，与 `DepthOffset`（`+0x358`）共同参与原生排序，不改变实体所属列表。其余白名单字段采用相同的属性存储，身份、帧计数和实体标志只读；标志、引用、外观与兼容规则仍通过所属适配器应用。入口受版本签名校验，不能用于其他游戏版本。
 
@@ -63,6 +63,8 @@
 主机房间占格索引逐次比较对应维度的 169 个原生格子值，变化时重建，仅缓存复制值。地图掉落物每房最多 4096 项，每项仅接受原生类型 5／6 的六个元数据字段；相同已校验字节复用本机地图缓存向量。该向量只在地图缓存调用期间借给描述符，随后恢复原有保存向量，楼层与会话清理时释放。缓存不延后读取主机字段，不改变同步格式或原生对象所有权。
 
 [精灵状态组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/sprite_state.cpp)通过 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/sprite_state.cpp)实现 `sprite_state(sprite)`，返回精灵状态的字节串。客机调用 `sprite_state(sprite, bytes)` 恢复状态，返回需要替换的贴图层数组，贴图相同时返回 `true`。客机使用本地替代动画时调用 `sprite_state(sprite, bytes, true)`，校验完整载荷后只恢复精灵颜色和播放速度，图层、阴影层与动画游标由本地 ANM2 管理。
+
+每个线程可复用最近一次成功解码的精灵状态。缓存只持有不超过 1024 字节的自有副本和对应的解析结果，不保留 Lua 字符串或原生对象。仅在长度与内容完全一致且没有嵌套借用时命中。写入前仍核对当前精灵和图层，外部替换或重建的图层必须恢复。
 
 `sprite_has_shadow_layer(sprite)` 读取当前精灵的阴影层 ID，按 ID 核对本机图层表，并返回布尔值。借用和 Lua 自有 Sprite 均可查询。
 
@@ -104,6 +106,7 @@ Lua 绘制组件按权威实体 ID 维护实际绳索记录，以 `EntityPtr` �
 | --- | --- | --- |
 | [持有炸弹](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/held_bombs.h) `boss_held_bombs` | Lua API 不暴露 NPC `+0xbf0` 的持有容器；Hornfel 为两槽，Horny Boys 为三槽 | 读取本机实体索引，由兼容组件转换为同步 ID；客机写入校验 Boss、炸弹类型和槽数，使用游戏 resize 与 `EntityPtr.Assign`，容器仍由游戏析构 |
 | [矿车引用](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_links.h) `entity_minecart` | 乘坐者 Entity `+0x3d4` 的反向引用不由矿车 `Child` 表达 | 仅接受矿车 Sprite／空值，使用原生引用注册与撤销；不调用会生成新矿车的玩法方法 |
+| [空引用检查](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_links.h) `entity_links_empty` | 接收实体 Sprite，只读当前活动标志、类型及父、子、生成者、矿车四个引用槽 | 仅在活动实体的四个槽均为空且目标状态也无引用时跳过恢复。接口不追踪引用目标，不保存指针，不改变所有权 |
 | [角色持有引用](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/entity_links.h) `actor_held_entity` | Player `+0x1414` 的 `EntityPtr` 供原生抱起渲染使用，独立于 `Parent`／`Child`；赋值位置 RVA `0x3e14de` 受签名校验 | 读取返回本机实体索引，无对象时为 `-1`；同步组件转换为稳定 ID。写入仅限客机，接受角色和目标的借用 Sprite 或 `false`，拒绝非角色持有者和自引用；使用原生 `EntityPtr.Assign` 注册、替换和清空，目标释放时由游戏撤销引用，不调用拾取／投掷玩法 |
 | [轨道布局](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/rails.h) `room_rails` | `Room:GetGridEntity` 不包含 RailManager；房间 `+0x7488` 为 448 字节数组 | 客机整体验证长度、值、尺寸与所有者后写入；空轨道也恢复，Sprite 仍由房间持有 |
 | 客机实体回收 | `Remove()` 不保证立即释放池槽位；忏悔＋跟班池为 64 槽 | 在房间作用域内通过原生更新完成回收，更新前须启用客机 AI 拦截；不扩容原生池，不手工释放对象 |

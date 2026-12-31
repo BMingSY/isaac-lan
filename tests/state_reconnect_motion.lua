@@ -102,7 +102,7 @@ function _IsaacLanFrame()
     native.test_gamepad(buttons)
     return status
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     gates = gates + 1
     return gate(
         capture,
@@ -130,7 +130,8 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             sample(_IsaacLanStatus().verified)
             return table.unpack(result, 1, result.n)
         end,
-        beginFloor
+        beginFloor,
+        ...
     )
 end
 return {

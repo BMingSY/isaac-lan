@@ -410,6 +410,28 @@ do
         "Combat rows or pose changed with priority"
     )
     assert(friend[E.position][1] == 155.004 and sprite[S.frame] == 1)
+    for _, name in ipairs({ "ShootDown", "A\0B\0", string.rep("x", 16), string.rep("x", 17) }) do
+        sprite[S.animation] = name
+        shared = { [body] = false }
+        assert(delivered(true)[1][E.sprite][S.animation] == name)
+    end
+    sprite[S.animation] = "FloatUp"
+    local projectile = body[2][E.sprite]
+    for frameIndex = 0, 5 do
+        local source =
+            string.pack(">BBfBI4I4I2I2i4", 2, 1, frameIndex, 1, 0, 0, 1, 0, frameIndex // 2)
+        for _, bytes in ipairs({ source .. "\0\1payload", source:sub(1, -2) .. "\255payload" }) do
+            projectile[S.native], projectile[S.frame] = bytes, frameIndex
+            shared = { [body] = false }
+            local before = codec.encode(projectile)
+            local result = delivered(true)[2][E.sprite]
+            assert(
+                codec.encode(result) == before and codec.encode(projectile) == before,
+                "Projectile animation phase or native cursor changed"
+            )
+            assert(codec.encode(delivered(false)[2][E.sprite]) == before)
+        end
+    end
     for key, value in pairs({
         [E.compatibility] = true,
         [E.tether] = true,

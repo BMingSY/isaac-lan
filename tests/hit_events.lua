@@ -332,22 +332,28 @@ hits.suspend(ref)
 -- A fast volley pushes the target away from a locally predicted hit.
 -- At 350 ms the authority tear is still approaching. Its contact arrives
 -- a tick later. Never let it reappear beyond the target between those views.
-local function approach(start, x, y, speed, lastTick)
+local function predictContact(start, speed, verticalSpeed)
     hits.suspend(ref)
     hits.reset(true)
     value.combat = emptyCombat
     live[E.position], moved[E.position] = { -70, 0 }, { 0, 0 }
-    live[E.velocity] = { speed, 0 }
+    live[E.velocity] = { speed, verticalSpeed or 0 }
     projectile.Position, projectile.Visible = vector(-70, 0), true
     hits.confirm(value, 60, start, ref)
     projectile.Position = vector(30, 0)
     hits.present(nil, ref, start + 0.01, nil, nil, { pause = 0 })
     assert(not projectile.Visible and active[3])
-    for _, tick in ipairs({ 66, lastTick or 70 }) do
-        live[E.position], moved[E.position] = { x, 0 }, { 0, y }
-        projectile.Visible = true
-        hits.confirm(value, tick, start + (tick - 60) / 30, ref)
-    end
+end
+local function shotView(start, tick, x, y, vx, vy)
+    live[E.position], moved[E.position] = { x, 0 }, { 0, y }
+    live[E.velocity] = { vx, vy or 0 }
+    projectile.Visible = true
+    hits.confirm(value, tick, start + (tick - 60) / 30, ref)
+end
+local function approach(start, x, y, speed, lastTick, verticalSpeed)
+    predictContact(start, speed, verticalSpeed)
+    shotView(start, 66, x, y, speed, verticalSpeed)
+    shotView(start, lastTick or 70, x, y, speed, verticalSpeed)
     hits.present(nil, ref, start + 0.37, nil, nil, { pause = 0 })
     assert(not active[3], "Waiting for a contact extended the hurt flash")
 end
@@ -373,5 +379,45 @@ approach(45, -60, 6, 10)
 assert(projectile.Visible, "A distant shot was held past its normal timeout")
 approach(46, -20, 6, 10, 68)
 assert(projectile.Visible, "An old view extended projectile hiding")
+-- A J835 volley knocked the enemy away before the hit record arrived.
+-- The outgoing tear still overlaps the target, so its positive radial
+-- velocity alone cannot establish a miss.
+local beforeOverlap = feedback["hit.confirmed"]
+near.Size, projectile.Size = 13, 7.11
+approach(47, -2.07, 19.85, 9.7, nil, -2.64)
+assert(not projectile.Visible, "A deflected tear reappeared while still touching the target")
+value.combat = string.pack(">I4I4I4I4i4i4I4I4BB", 1, 4, 71, 1, 0, 85, 2, 3, 1, 3)
+hits.confirm(value, 71, 47.39, ref)
+hits.present(nil, ref, 47.40, nil, nil, { pause = 0 })
+assert(feedback["hit.confirmed"] == beforeOverlap + 1)
+assert(not active[3] and feedback["hit.played"] == played, "Overlap replayed a flash")
+approach(48, -2.07, 21, 9.7, nil, -2.64)
+assert(projectile.Visible, "A deflected tear clear of the target was held past timeout")
+-- The tear touches the enemy, is deflected clear as the 350 ms
+-- timeout elapses, then the next view carries the damage event.
+local function deflection(start, overlapTick)
+    predictContact(start, 10)
+    shotView(start, 66, -34.10, 12, 10)
+    shotView(start, overlapTick, -4.10, 18.95, 10)
+    shotView(start, 70, 6.11, 24.46, 10.09, -2.54)
+    hits.present(nil, ref, start + 0.361, nil, nil, { pause = 0 })
+    assert(not active[3], "Deflection extended the hurt flash")
+end
+deflection(49, 69)
+local beforeStrike = feedback["hit.expired"]
+assert(not projectile.Visible, "Tear flashed back after impact, before the damage event")
+value.combat = string.pack(">I4I4I4I4i4i4I4I4BB", 1, 5, 70, 1, 0, 85, 2, 3, 1, 3)
+hits.confirm(value, 71, 49.39, ref)
+hits.present(nil, ref, 49.40, nil, nil, { pause = 0 })
+assert(feedback["hit.confirmed"] == beforeOverlap + 2 and feedback["hit.expired"] == beforeStrike)
+assert(not active[3] and feedback["hit.played"] == played, "Delayed hit flashed twice")
+deflection(50, 68)
+assert(projectile.Visible, "A skipped contact view extended the timeout")
+deflection(51, 69)
+local beforeMiss = feedback["hit.missed"]
+live[E.position], projectile.Visible = { 16.2, -2.54 }, true
+hits.confirm(value, 71, 51.39, ref)
+hits.present(nil, ref, 51.40, nil, nil, { pause = 0 })
+assert(projectile.Visible and feedback["hit.missed"] == beforeMiss + 1)
 hits.suspend(ref)
 print("PASS actual projectile policy, nearest contact, blocked line, pause and room cleanup")

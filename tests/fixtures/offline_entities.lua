@@ -37,6 +37,9 @@ return function(root)
         function e:GetData()
             return self.data
         end
+        function e:GetSprite()
+            return self
+        end
         allocations[#allocations + 1] = e
         return e
     end
@@ -70,6 +73,8 @@ return function(root)
         room = selectedRoom
         reconcile(values, {
             ref = ref,
+            linksEmpty = fixture.linksEmpty,
+            link = fixture.link,
             key = function(e)
                 return e
             end,

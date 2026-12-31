@@ -27,6 +27,29 @@ local prediction =
     assert(_IsaacLanPrediction, "Native prediction bootstrap did not publish its API")
 local right, left, stop = Vector(1, 0), Vector(-1, 0), Vector(0, 0)
 local origin, speed, dt = Vector(100, 200), 1, 1 / 60
+do
+    local function replay(paired, first, last, elapsed)
+        local p = prediction.new(origin)
+        p:confirm(origin, 19, stop, 1)
+        p:step(first, 21, speed, elapsed or dt)
+        p:step(right, last, speed, dt)
+        p:confirm(origin, 20, stop, 2, nil, paired)
+        p:step(stop, last + 1, speed, 0)
+        return p
+    end
+    -- The host uses sequence 22 for both half-steps, never the unconsumed
+    -- reversal at 21. An irregular stream retains the physical history.
+    local exact = replay(false, right, 22)
+    local aligned = replay(true, left, 22)
+    close(aligned.position, exact.position)
+    close(aligned.velocity, exact.velocity)
+    assert(aligned.pending[1].direction.X == -1, "Rebuild altered input history")
+    assert(replay(false, left, 22).position.X < origin.X)
+    assert(replay(true, left, 23).position.X < origin.X, "Missing sample paired across a gap")
+    close(replay(true, left, 22, 0.05).position, replay(false, left, 22, 0.05).position)
+    aligned:reset(origin, 0)
+    assert(not aligned.paired)
+end
 -- A stream of fresh local samples does not prove the host is still accepting
 -- them. A sustained blackout must stop speculative travel, not just evict history.
 local stalled = prediction.new(origin)
@@ -182,7 +205,11 @@ do
     -- A delayed walking correction of two units per frame used to exactly
     -- mask a two-unit recoil until the actor had already slowed down.
     local ahead = origin + Vector(30, 0)
-    model:confirm(ahead, 0, Vector(-120, 0), 1, true)
+    model:confirm(origin, 0, stop, 0, 6)
+    model:confirm(ahead, 0, Vector(-120, 0), 2, 5, true)
+    assert(not model.paired and model.impactAxis, "Motion sample missed the first recoil")
+    model:confirm(origin, 0, stop, 1, 6)
+    assert(model.health == 5, "Late full view rolled back the health comparison")
     local first = model:step(stop, 1, speed, dt)
     assert(first.X < origin.X - 1.99, "Late walking correction hid a confirmed hit")
     assert(model:step(stop, 2, speed, dt).X < first.X)
@@ -190,7 +217,7 @@ do
     assert(model:step(stop, 3, speed, dt).X < second.X, "Correction reversed an active recoil")
     assert(model.correctionStep > 0, "Impact deferred later correction")
     model:reset(origin, 0)
-    model:confirm(ahead, 0, Vector(-120, 0), 1, false)
+    model:confirm(ahead, 0, Vector(-120, 0), 1, 4)
     close(model:step(stop, 1, speed, dt), origin)
 end
 -- A release on a delayed link can preview deceleration, without changing
@@ -258,7 +285,8 @@ for _, hz in ipairs({ 30, 60, 90, 120, 144 }) do
         end
     end
     local model = prediction.new(origin)
-    model:confirm(origin + right * 30, 0, left * 120, 1, true)
+    model:confirm(origin, 0, stop, 0, 4)
+    model:confirm(origin + right * 30, 0, left * 120, 1, 3)
     for frame = 1, math.floor(5 * hz / 60) do
         local prior = model.display
         local position = model:step(stop, frame, 1, step)
@@ -271,6 +299,44 @@ for _, hz in ipairs({ 30, 60, 90, 120, 144 }) do
     assert((model.display - model.position):LengthSquared() < 0.001, "Recoil never settled")
 end
 print("PASS blocked turns, sustained reversals and recoil across render rates")
+-- The first two steps of a delayed reversal carry most of the old momentum.
+-- The extra braking preview must not leak into either prediction history or
+-- a forward pull when the input replay horizon is exhausted.
+do
+    local model = prediction.new(origin)
+    -- Twelve samples reach the measured pre-turn speed of about 207 units/s.
+    local turnAt = 12
+    for frame = 1, turnAt do
+        model:step(right, frame, speed, dt)
+    end
+    local start = model.display
+    for frame = turnAt + 1, turnAt + 4 do
+        local point = model:step(left, frame, speed, dt)
+        assert(point.X - start.X < 1, "Delayed turn carried the old heading too far")
+        close(model.pending[#model.pending].position, model.position)
+    end
+    for _, hz in ipairs({ 30, 50, 60, 90, 120, 144 }) do
+        local held = prediction.new(origin)
+        local lateTurn = math.ceil(hz / 3)
+        for frame = 1, lateTurn do
+            held:step(right, frame, 0.6, 1 / hz)
+        end
+        local reversed = false
+        for frame = lateTurn + 1, hz do
+            local previous = held.display.X
+            local nextX = held:step(left, frame, 0.6, 1 / hz).X
+            assert(not reversed or nextX <= previous + 0.001, "Silence pulled a reversal back")
+            reversed = reversed or nextX < previous - 0.01
+        end
+        assert(reversed)
+        local target = held.display + right * 12
+        held:confirm(target, hz, stop, hz)
+        for _ = 1, hz do
+            held:step(stop, hz, speed, 1 / hz)
+        end
+        assert(math.abs(held.display.X - target.X) < 0.001, "Resumed motion kept a stale turn")
+    end
+end
 -- Measured J510 web half tick: friction precedes both movement and walking.
 local web = prediction.new(Vector(310.66775512695, 280))
 web:reset(web.position, 0, Vector(2.4830493927002 * 60, 0))
@@ -306,7 +372,7 @@ do
         model:step(right, sequence, speed, dt)
     end
     local sample = model.pending[5]
-    model:confirm(sample.position + Vector(20, 0), 5, sample.velocity, 1)
+    model:confirm(sample.position + Vector(20, 0), 5, sample.velocity, 1, 4)
     model:step(stop, 17, speed, dt)
     model:step(stop, 18, speed, dt)
     assert(model.correctionStep < 0.00001, "Delayed confirmation accelerated a stop")
@@ -316,7 +382,7 @@ do
         model.display.X - before < model.position.X - model.pending[#model.pending - 1].position.X,
         "Brief key release lost reversal preview"
     )
-    model:confirm(model.position, 19, Vector(-360, 0), 2, true)
+    model:confirm(model.position, 19, Vector(-360, 0), 2, 3)
     local last = model.display.X
     assert(
         model:step(stop, 20, speed, dt).X < last and model.correctionStep <= 120 * dt + 0.00001,
@@ -450,6 +516,67 @@ for sequence = 3, 300 do
 end
 assert(#p.pending <= 120, "Missing acknowledgements grew unbounded history")
 print("PASS same-ack host ticks, stale ticks, authoritative velocity and bounded input replay")
+
+-- A blackout left input 1852 active for six more host ticks. Their motion
+-- is already in the pose at 935, even if the intervening views were lost.
+-- Only the six later preview steps should remain ahead of that pose.
+for _, interval in ipairs({ 1, 2 }) do
+    local held = prediction.new(origin)
+    local first = 1852
+    held:confirm(origin, first, Vector(240, 0), 929)
+    for frame = 1, 18 do
+        held:step(right, first + math.ceil(frame / interval), speed, dt)
+    end
+    local before, budget = held.position, held.pendingTime
+    local consumed = held.pending[12]
+    held:confirm(consumed.position, first, consumed.velocity, 935, nil, false, 6)
+    held:confirm(origin, first, stop, 934)
+    held:step(right, first + math.ceil(19 / interval), speed, 0)
+    assert(
+        (held.position - before):LengthSquared() < 0.001,
+        "Replayed motion already simulated by the host"
+    )
+    assert(held.pendingTime == budget and #held.pending == 18 and held.acknowledged == first)
+    assert(held.errorSquared < 0.001, "Held input manufactured a visible correction")
+    local last = held.pending[#held.pending]
+    held:confirm(before, last.sequence, last.velocity, 937)
+    assert(held.pendingTime == 0 and #held.pending == 0)
+    held:step(left, last.sequence + 1, speed, dt)
+    assert(held.velocity.X < last.velocity.X, "A new turn inherited held time")
+end
+
+-- A simulation step can end part-way through an uneven preview. The
+-- uncovered tail of a reversal must still affect the new trajectory.
+do
+    local held = prediction.new(origin)
+    held:confirm(origin, 30, stop, 10)
+    held:step(right, 31, speed, 1.5 * dt)
+    held:step(left, 32, speed, 1.5 * dt)
+    held:confirm(origin, 30, stop, 11, nil, false, 1)
+    held:step(left, 33, speed, 0)
+    local fresh = prediction.new(origin)
+    fresh:step(left, 32, speed, dt)
+    close(held.position, fresh.position)
+    close(held.velocity, fresh.velocity)
+    assert(math.abs(held.pendingTime - 3 * dt) < 0.00001)
+end
+
+-- An unusually fast render clock can evict previews before the 500 ms
+-- budget is exhausted. Do not subtract the evicted time a second time.
+do
+    local held = prediction.new(origin)
+    held:confirm(origin, 1, stop, 0)
+    for sequence = 2, 161 do
+        held:step(right, sequence, speed, 1 / 600)
+    end
+    assert(#held.pending == 120)
+    local expected = held.position
+    local consumed = held.pending[20] -- 40 evicted and 20 retained steps = 100 ms
+    held:confirm(consumed.position, 1, consumed.velocity, 3, nil, false, 3)
+    held:step(right, 162, speed, 0)
+    close(held.position, expected)
+    assert(math.abs(held.pendingTime - 160 / 600) < 0.00001)
+end
 
 -- A delayed packet may cover more than the teleport threshold while the guest
 -- has already predicted that ordinary walk. Keep the still-unacknowledged path

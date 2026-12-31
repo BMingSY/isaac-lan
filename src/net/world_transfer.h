@@ -17,16 +17,18 @@ class WorldTransfer {
     static constexpr std::size_t maxInFlightBytes = 65536;
     static constexpr std::size_t maxInFlightStates = 16;
     static constexpr auto lostStateAge = std::chrono::milliseconds(500);
+    enum class Emission { realTime, reliable, repeated };
     struct Cached {
         std::uint32_t tick;
         std::shared_ptr<const std::vector<std::uint8_t>> bytes;
         std::size_t wireBytes = 0;
         std::size_t tailRepairBytes = 0;
-        bool complete = false, reliable = false;
+        bool complete = false;
+        Emission emission = Emission::realTime;
         Clock::time_point started = Clock::now();
         std::uint32_t revision = 0;
         Clock::time_point transmitted = started, dataSent = started;
-        bool probe = false, afterInterruption = false;
+        bool probe = false, afterInterruption = false, incomplete = false;
     };
     struct Totals {
         std::uint64_t snapshots = 0, deltas = 0, raw = 0, wire = 0, full = 0, compared = 0;
@@ -39,6 +41,7 @@ class WorldTransfer {
     } trace;
 
   private:
+    static constexpr std::uint8_t deltaFlag = 1, stableFlag = 2, cadenceShift = 2;
     std::optional<Cached> baseline, recovery;
     using Flight = std::deque<Cached>;
     using FlightWindow = std::ranges::subrange<Flight::const_iterator>;
@@ -54,35 +57,43 @@ class WorldTransfer {
     bool sendingDelta = false, receivingDelta = false, sendingStable = false,
          receivingStable = false;
     Clock::time_point fullAt{}, baselineAt{}, sentAt{};
-    std::optional<Clock::time_point> lastInput, resumed, decodedAfterGap;
+    std::optional<Clock::time_point> lastInput, resumed, applicationDue, lastMotion;
     WorldPacing pacing;
     int networkLatency = -1;
     unsigned sinceComparison = 0;
     RecordPreference preference;
     std::optional<std::uint32_t> transportReceipt;
+    std::uint64_t receivedBytes = 0;
+    std::optional<Clock::time_point> singleLoss, protectUntil;
 
     static constexpr auto receiptSlack = std::chrono::milliseconds(34);
     static constexpr auto congestedInterval = std::chrono::milliseconds(100);
+    static constexpr auto interruption = std::chrono::milliseconds(150);
+    static constexpr auto anchorLifetime = std::chrono::milliseconds(350);
+    bool recentAnchor(Clock::time_point now) const {
+        return baseline && transportReceipt && lastInput && now - *lastInput < anchorLifetime &&
+               now - baselineAt < anchorLifetime;
+    }
     std::chrono::milliseconds roundTrip(int latency) const {
         return std::chrono::milliseconds(std::max({0, latency, networkLatency}));
     }
     bool awaitingDelivery(const Cached& view) const {
-        return baseline && !view.reliable && view.complete && transportReceipt &&
-               view.tick > *transportReceipt;
+        return baseline && view.emission != Emission::reliable && view.complete &&
+               transportReceipt && view.tick > *transportReceipt;
     }
     // A view filling the flight window blocks the next one until an ACK
     // or expiry. Compare consecutive views against the recent applied size
     // as well as throughput, since the sender cannot sustain 30 such views/s.
     std::size_t priorLargeViewBytes(const Cached& view) const {
-        if (view.wireBytes < maxInFlightBytes || !baseline || baseline->reliable ||
-            baseline->wireBytes < maxInFlightBytes ||
+        if (view.wireBytes < maxInFlightBytes || !baseline ||
+            baseline->emission == Emission::reliable || baseline->wireBytes < maxInFlightBytes ||
             view.started - baseline->started >= lostStateAge)
             return 0;
         return baseline->wireBytes;
     }
     void baselineAdvanced(Clock::time_point now) {
         baselineAt = now;
-        decodedAfterGap.reset();
+        applicationDue.reset();
         if (!transportReceipt)
             pacing.acknowledge(
                 baseline->wireBytes,
@@ -147,24 +158,38 @@ class WorldTransfer {
                now - first.transmitted < congestedInterval &&
                first.wireBytes <= dataBudget + first.tailRepairBytes;
     }
+    // During return-path silence the last small view may already be
+    // stale by the time the first input comes back. Charge the largest
+    // recent datagram against elapsed time at the minimum rate. A view
+    // that fits every other tick need not wait the full congestion timer.
+    bool smallStream(Clock::time_point now) const {
+        if (!recentAnchor(now) || now - *lastInput < interruption ||
+            now - baselineAt < interruption || !awaitingDelivery(flight.back()))
+            return false;
+        const auto elapsed = std::chrono::duration<double>(now - flight.back().transmitted).count();
+        const auto interval = std::max(1 / WorldPacing::publicationsPerSecond, elapsed);
+        const auto budget = std::min(double(datagram::mtu), interval * WorldPacing::minimumRate);
+        const auto fits = [budget](const Cached& view) {
+            return view.complete && view.emission != Emission::reliable && view.wireBytes <= budget;
+        };
+        return fits(*baseline) && std::ranges::all_of(flight, fits);
+    }
     bool throttled(int latency, Clock::time_point now) const {
-        // After a blackout the decode receipt can beat the application ACK
-        // by a single frame. Avoid starting a large reliable recovery in that
-        // gap. Only the first such receipt buys time for this baseline.
-        if (decodedAfterGap && now - *decodedAfterGap < receiptSlack &&
-            now - baselineAt >= lostStateAge && now - fullAt >= lostStateAge)
+        // An ACK can still promote the decoded delta and avoid a large
+        // reliable recovery. The first such receipt fixes the deadline.
+        if (applicationDue && now < *applicationDue && now - baselineAt >= lostStateAge &&
+            now - fullAt >= lostStateAge)
             return true;
         if (flight.empty())
             return false;
         constexpr auto receiptFloor = std::chrono::milliseconds(200);
         const auto wait = std::max(receiptFloor, 2 * std::chrono::milliseconds(latency));
         return now - flight.front().started > wait && now - sentAt < congestedInterval &&
-               !resumeDue(now) && !followUpDue(now);
+               !resumeDue(now) && !followUpDue(now) && !smallStream(now);
     }
 
   public:
     void observeInput(Clock::time_point now) {
-        constexpr auto interruption = std::chrono::milliseconds(150);
         if (lastInput && now - *lastInput >= interruption && !flight.empty()) {
             const auto& oldest = flight.front();
             const auto& latest = flight.back();
@@ -189,13 +214,17 @@ class WorldTransfer {
         pending.reset();
         sending.reset();
         sentAt = {};
+        lastMotion.reset();
         lastInput.reset();
         resumed.reset();
-        decodedAfterGap.reset();
+        applicationDue.reset();
         pacing = {};
         sinceComparison = 0;
         preference = {};
         transportReceipt.reset();
+        receivedBytes = 0;
+        singleLoss.reset();
+        protectUntil.reset();
     }
     void resetReceiver() {
         decoded.clear();
@@ -235,7 +264,8 @@ class WorldTransfer {
     // Use delivered realtime traffic, not the initial reliable bootstrap or
     // a lost quality report, to decide if full cadence fits this recipient.
     bool compactVisuals() const {
-        return baseline && !baseline->reliable && baseline->wireBytes > datagram::mtu &&
+        return baseline && baseline->emission != Emission::reliable &&
+               baseline->wireBytes > datagram::mtu &&
                baseline->wireBytes * WorldPacing::publicationsPerSecond > pacing.bytesPerSecond();
     }
     std::size_t optionalBudget() const {
@@ -315,7 +345,22 @@ class WorldTransfer {
                     std::min(delay, std::max(congestedInterval,
                                              std::chrono::milliseconds(std::max(recent, latency))));
         }
-        if ((hasProbe || now - last < delay) && !resumeDue(now) && !followUpDue(now))
+        // A gap report can cross one regular publication on its return.
+        // It must never open a second slot behind an outstanding probe.
+        // Only a report for that probe itself can confirm another loss.
+        bool crossed = false;
+        if (!hasProbe && active.size() > 1 && active[active.size() - 2].incomplete &&
+            awaitingDelivery(active[active.size() - 2])) {
+            // A reliable ping may have been retried. Two independent
+            // datagram trips can show that the successor has already had
+            // time to arrive even while that ping is still outstanding.
+            const auto recent = pacing.recentDeliveryRtt(now);
+            const auto wait = recent >= 0 ? std::min(recent, latency) : latency;
+            crossed = now - last >= std::chrono::milliseconds(wait);
+        }
+        const bool reported =
+            live && (active.back().incomplete || crossed) && now - last >= congestedInterval;
+        if ((hasProbe || now - last < delay) && !reported && !resumeDue(now) && !followUpDue(now))
             return false;
         if (probe)
             *probe = true;
@@ -339,19 +384,43 @@ class WorldTransfer {
         pacing.reserve(bytes, Clock::now());
         totals.wire += bytes;
     }
-    void accountWire(std::uint32_t tick, std::size_t bytes, bool reliable = false) {
+    bool motionDue(std::size_t wire, Clock::time_point now) const {
+        constexpr auto interval = std::chrono::milliseconds(26);
+        constexpr auto separation = std::chrono::milliseconds(20);
+        // The return path can take another one-way delay to signal recovery.
+        // Keep spending only spare tokens while the last anchor is usable by
+        // the renderer. Do not wait for a round trip or extend the ACK cache.
+        return !pending && !sending && recentAnchor(now) && now - sentAt >= separation &&
+               (!lastMotion || now - *lastMotion >= interval) && pacing.canInterleave(wire, now);
+    }
+    void accountMotion(std::size_t wire, Clock::time_point now) {
+        lastMotion = now;
+        pacing.reserve(wire, now);
+        totals.wire += wire;
+    }
+    // A tiny view has no parity. Only offer a second datagram when both
+    // copies at full cadence together fit even the minimum pacing rate.
+    bool protectSingle(std::size_t cost, Clock::time_point now) const {
+        return protectUntil && now < *protectUntil && lastInput &&
+               now - *lastInput < congestedInterval && pacing.spareForRepair(cost, now) &&
+               2 * cost * WorldPacing::publicationsPerSecond <= WorldPacing::minimumRate &&
+               inFlightBytes() + 2 * cost <=
+                   std::min(maxInFlightBytes, pacing.flightBudget(networkLatency));
+    }
+    void accountWire(std::uint32_t tick, std::size_t bytes,
+                     Emission emission = Emission::realTime) {
         for (auto& value : flight)
             if (value.tick == tick) {
                 value.wireBytes = bytes;
-                value.reliable = reliable;
-                if (!reliable)
+                value.emission = emission;
+                if (emission != Emission::reliable)
                     pacing.startView(bytes, value.started, priorLargeViewBytes(value));
             }
         if (recovery && recovery->tick == tick) {
             recovery->wireBytes = bytes;
-            recovery->reliable = reliable;
+            recovery->emission = emission;
         }
-        if (reliable)
+        if (emission == Emission::reliable)
             pacing.reserve(bytes, Clock::now());
     }
     void transmitted(std::uint32_t tick, Clock::time_point now = Clock::now(),
@@ -402,10 +471,42 @@ class WorldTransfer {
             return true;
         // Do not drain per-player events into a snapshot which will spend the
         // congestion interval sitting in pending. Sample when the send can run.
-        if (!pacing.canCapture(now) || throttled(latency, now))
+        if (!pacing.canCapture(now))
             return false;
-        const auto active = activeFlight(latency, now);
-        return roomForWorldBytes(active, latency, now) && cachedBytes(active) < maxCachedBytes;
+        const auto ready = [&](Clock::time_point at) {
+            if (throttled(latency, at))
+                return false;
+            const auto active = activeFlight(latency, at);
+            return roomForWorldBytes(active, latency, at) && cachedBytes(active) < maxCachedBytes;
+        };
+        if (ready(now))
+            return true;
+        // A gap report can set a probe deadline right on a simulation
+        // boundary. Allow one service cycle for posting capture demand and
+        // one for receiving the game thread's result. Only the producer
+        // looks ahead. next() still checks the actual clock and all limits.
+        constexpr auto lead = 2 * WorldPacing::serviceInterval;
+        if (flight.empty() || !lastInput)
+            return false;
+        const auto& last = flight.back();
+        const auto due = last.transmitted + congestedInterval;
+        if (last.probe || now >= due || due - now > lead || *lastInput <= last.transmitted ||
+            !awaitingDelivery(last))
+            return false;
+        const bool reported =
+            last.incomplete || (flight.size() > 1 && flight[flight.size() - 2].incomplete);
+        return reported && ready(due);
+    }
+    bool incomplete(std::uint32_t tick) {
+        if (flight.empty() || !awaitingDelivery(flight.back()))
+            return false;
+        auto* view = &flight.back();
+        if (view->tick != tick && flight.size() > 1 && !view->probe)
+            view = &flight[flight.size() - 2];
+        if (view->tick != tick || view->incomplete || !awaitingDelivery(*view))
+            return false;
+        view->incomplete = true;
+        return true;
     }
     std::optional<double> delivered(std::uint32_t tick, std::uint64_t bytes,
                                     std::uint64_t milliseconds,
@@ -422,14 +523,37 @@ class WorldTransfer {
         if (!view)
             return {};
         const auto ms = std::chrono::duration<double, std::milli>(now - view->dataSent).count();
+        // A skipped ACK alone does not prove loss. The cumulative receiver
+        // count must have advanced by *only* the current datagram despite
+        // another whole view on the path. Exclude stalls and repeated copies.
+        if (found != flight.end() && found != flight.begin() &&
+            view->emission == Emission::realTime && view->wireBytes <= datagram::mtu &&
+            bytes > receivedBytes && bytes - receivedBytes == view->wireBytes) {
+            constexpr auto lossWindow = std::chrono::seconds(2);
+            const auto& previous = *std::prev(found);
+            if (awaitingDelivery(previous) && previous.wireBytes <= datagram::mtu &&
+                now - previous.transmitted < 2 * congestedInterval) {
+                if (singleLoss && now - *singleLoss < lossWindow)
+                    protectUntil = now + lossWindow;
+                singleLoss = now;
+            }
+        }
+        receivedBytes = bytes;
         // Receipt is generated on the network thread before Lua applies the world.
         // A queued relay can delay these probes without changing ENet's smoothed RTT.
         if (!transportReceipt)
             pacing.acknowledge(view->wireBytes, ms, networkLatency, now);
         pacing.delivery(bytes, milliseconds, static_cast<int>(ms), now);
-        if (baseline && tick > baseline->tick && !decodedAfterGap &&
-            now - baselineAt >= lostStateAge - receiptSlack)
-            decodedAfterGap = now;
+        if (baseline && tick > baseline->tick && !applicationDue &&
+            now - baselineAt >= lostStateAge - receiptSlack) {
+            applicationDue = now + receiptSlack;
+            // If input kept moving through the last data shard, the game
+            // can still ACK a large delta even when its first ACK is lost.
+            // Cover the receiver's one early repeat, never the 100 ms timer.
+            if (view->wireBytes > datagram::mtu && lastInput && *lastInput > view->dataSent &&
+                now - *lastInput < congestedInterval)
+                *applicationDue += AppliedReceiptTimer::earlyRepeat;
+        }
         transportReceipt = tick;
         resumed.reset();
         return ms;
@@ -605,7 +729,8 @@ class WorldTransfer {
         w.u32(value.bytes.size());
         if (!sent) {
             w.u32(value.epoch);
-            w.u8((sendingDelta ? 1 : 0) | (sendingStable ? 2 : 0));
+            w.u8((sendingDelta ? deltaFlag : 0) | (sendingStable ? stableFlag : 0) |
+                 (value.inputCadence.encode() << cadenceShift));
             w.u32(sendingBase);
             w.u32(value.revision);
             w.u8(value.connected);
@@ -632,10 +757,11 @@ class WorldTransfer {
             assembling->epoch = r.u32();
             const auto mode = r.u8();
             receivingBase = r.u32();
-            if (mode > 3 || (!(mode & 1) && receivingBase))
+            if (!(mode & deltaFlag) && receivingBase)
                 throw std::runtime_error("Invalid world encoding header");
-            receivingDelta = (mode & 1) != 0;
-            receivingStable = (mode & 2) != 0;
+            receivingDelta = (mode & deltaFlag) != 0;
+            receivingStable = (mode & stableFlag) != 0;
+            assembling->inputCadence = InputCadence::decode(mode >> cadenceShift);
             assembling->revision = r.u32();
             assembling->connected = r.u8();
             assembling->pauseOwner = r.u8();

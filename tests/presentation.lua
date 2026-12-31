@@ -68,3 +68,32 @@ assert(presentation.capture(1)[6] == false)
 presentation.apply(1, value)
 assert(applied[1][2][2] == 14)
 print("PASS complete local item presentation")
+
+-- One overlay in the cumulative native trigger format. Old or partial
+-- batches must stay on the world lane so a later serial cannot mask them.
+local bytes = string.pack(">BI4I4I4BBBI4I4B", 1, 7, 65, 3, 1, 0, 1, 5, 0, 1)
+local seen = 0
+native.item_presentation_events = function(v)
+    if v == 1 then
+        return bytes
+    end
+    if v == bytes then
+        seen = seen + 1
+    end
+    return true
+end
+local context = { tick = 64, slot = 1, epoch = 3 }
+assert(presentation.preview(1, 66, 3) == bytes)
+assert(not presentation.preview(1, 69, 3) and not presentation.preview(1, 66, 2))
+for _, invalid in ipairs({ bytes:sub(2), bytes .. bytes, string.char(2) .. bytes:sub(2) }) do
+    presentation.playPreview(invalid, context, 66)
+end
+assert(seen == 0 and not context.overlay)
+presentation.playPreview(bytes, context, 66)
+assert(seen == 1 and context.overlay == 65)
+order, applied = {}, {}
+presentation.apply(1, value, true)
+assert(#applied == 1 and applied[1][1] == scene and order[1] == "scene")
+context.tick = 65
+presentation.playPreview(bytes, context, 67)
+assert(seen == 1)

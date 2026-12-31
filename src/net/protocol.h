@@ -3,6 +3,7 @@
 #include "core/run_rules.h"
 #include "core/party.h"
 #include "core/input_actions.h"
+#include "net/input_cadence.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -19,7 +20,7 @@
 
 namespace isaac::lan {
 using RunRules = isaac::RunRules;
-constexpr std::uint16_t protocolVersion = 81;
+constexpr std::uint16_t protocolVersion = 82;
 struct ModStatus {
     std::uint8_t different = 0, unchecked = 0;
     bool operator==(const ModStatus&) const = default;
@@ -33,6 +34,7 @@ constexpr std::size_t maxLobbyMessageSize = 16384;
 constexpr std::size_t maxSnapshotSize = 8 * 1024 * 1024;
 constexpr std::size_t maxWorldSize = 2 * 1024 * 1024;
 constexpr std::size_t maxWorldDetail = 64 * 1024;
+constexpr std::size_t maxWorldMotion = 192;
 enum class Message : std::uint8_t {
     hello = 1,
     welcome,
@@ -355,6 +357,7 @@ struct WorldState {
     bool paused = false;
     // Last input from this recipient included in the captured simulation step.
     std::uint32_t inputSequence = 0;
+    InputCadence inputCadence;
     std::vector<std::uint8_t> bytes;
     // Opaque, less frequently changing dependency. The UDP worker assigns its
     // revision and only delivers a view with the exact matching dependency.
@@ -370,6 +373,22 @@ struct WorldState {
 struct WorldDetail {
     std::uint32_t fence, tick;
     std::vector<std::uint8_t> bytes;
+};
+// An independent, replaceable presentation sample. It never enters the
+// compression cache, dependency queue or the applied-world acknowledgement.
+struct WorldMotion {
+    std::uint32_t fence = 0, tick = 0, inputSequence = 0;
+    std::uint8_t connected = 0;
+    InputCadence inputCadence;
+    std::vector<std::uint8_t> bytes;
+    std::chrono::steady_clock::time_point queuedAt{};
+    static constexpr auto lifetime = std::chrono::milliseconds(50);
+    // Tick, consumed input sequence, connected mask, cadence and blob length.
+    static constexpr auto header = 3 * sizeof(std::uint32_t) + 2 * sizeof(std::uint8_t);
+    bool matches(const WorldState& applied, std::chrono::steady_clock::time_point now) const {
+        return !applied.paused && fence == applied.fence && tick > applied.tick &&
+               connected == applied.connected && now - queuedAt < lifetime;
+    }
 };
 
 class Writer {
@@ -424,17 +443,23 @@ class Writer {
     }
     void progress(const std::optional<Progress>& p, bool withEarned = true) {
         u8(p.has_value());
-        if (p) {
-            for (auto n : p->achievements)
-                u8(n);
-            for (auto n : p->counters)
-                u32(n);
-            if (withEarned) {
-                for (auto n : p->earned.achievements)
-                    u8(n);
-                for (auto n : p->earned.counters)
-                    u8(n);
-            }
+        if (!p)
+            return;
+        // Flags and seat masks already have their wire layout. Append each
+        // bounded array as one block. Only the counters require byte swapping.
+        const auto append = [this](std::span<const std::uint8_t> block) {
+            bytes.insert(bytes.end(), block.begin(), block.end());
+        };
+        const auto masks =
+            withEarned ? p->earned.achievements.size() + p->earned.counters.size() : 0;
+        bytes.reserve(bytes.size() + p->achievements.size() +
+                      p->counters.size() * sizeof(std::uint32_t) + masks);
+        append(p->achievements);
+        for (auto n : p->counters)
+            u32(n);
+        if (withEarned) {
+            append(p->earned.achievements);
+            append(p->earned.counters);
         }
     }
     void access(const LobbyAccess& value) {

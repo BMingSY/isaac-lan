@@ -161,7 +161,7 @@ function _IsaacLanFrame()
     return s
 end
 local gate = native.net_gate
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     for i = 0, Game():GetNumPlayers() - 1 do
         local player = Isaac.GetPlayer(i)
         player:SetMinDamageCooldown(10000)
@@ -335,7 +335,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         if corrected % 90 == 0 then
             report("CLIENT corrected=" .. corrected .. " hostTick=" .. t)
         end
-    end, present, beginFloor)
+    end, present, beginFloor, ...)
 end
 
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_RENDER, function()

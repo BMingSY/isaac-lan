@@ -13,6 +13,16 @@ Address entitySprite(lua_State* L, int index) {
         throw std::runtime_error("Invalid entity Sprite wrapper");
     return sample[1] - bindings.sprite;
 }
+int entityLinksEmpty(lua_State* L) {
+    try {
+        lua.pushBoolean(L, runtime::replica() && lua.getTop(L) == 1 &&
+                               native_entity_links::empty(entitySprite(L, 1), bindings.entities));
+    } catch (const std::exception& error) {
+        runtime::abort(error.what());
+        lua.pushBoolean(L, false);
+    }
+    return 1;
+}
 int entityMinecart(lua_State* L) {
     try {
         const auto entity = entitySprite(L, 1);
@@ -90,6 +100,8 @@ bool bind(lua_State* L, HMODULE module, Address base) {
                                     isaac::lua::Symbol::pushClosure, isaac::lua::Symbol::setField}))
         return false;
     image = base;
+    lua.pushClosure(L, entityLinksEmpty, 0);
+    lua.setField(L, -2, "entity_links_empty");
     lua.pushClosure(L, entityMinecart, 0);
     lua.setField(L, -2, "entity_minecart");
     lua.pushClosure(L, actorHeldEntity, 0);

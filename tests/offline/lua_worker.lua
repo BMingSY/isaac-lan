@@ -39,6 +39,8 @@ local function stateEnvironment()
             ["core/contacts"] = dofile(root .. "/src/bridge/core/contacts.lua"),
             ["sync/combat_events"] = dofile(root .. "/src/bridge/sync/combat_events.lua"),
             ["sync/combat_state"] = dofile(root .. "/src/bridge/sync/combat_state.lua"),
+            ["sync/motion_sample"] = dofile(root .. "/src/bridge/sync/motion_sample.lua"),
+            ["presentation/ricochet"] = dofile(root .. "/src/bridge/presentation/ricochet.lua"),
             ["api/public"] = {
                 states = {
                     capture = function()

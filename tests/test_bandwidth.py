@@ -6,6 +6,7 @@ from datagram_relay import DATAGRAM_HEADER
 from testing.bandwidth import (
     arrival_ages,
     capture_cost,
+    motion_updates,
     observations,
     plan,
     profile,
@@ -15,6 +16,46 @@ from testing.bandwidth import (
     verify_split,
 )
 from testing.lockstep import check_lockstep
+
+
+def test_motion_samples_never_double_count_a_frame_or_late_world():
+    log = """BW_STATE tick=60 ms=100
+BW_MOTION tick=62 ms=140 shots=3
+BW_STATE tick=61 ms=150
+BW_STATE tick=63 ms=170
+BW_MOTION tick=64 ms=170 shots=4
+BW_STATE tick=65 ms=200
+BW_STATE tick=66 ms=250
+BW_STATE tick=67 ms=300"""
+    first, second = motion_updates("", log, [{"finish": 66}, {"finish": 68}])
+    assert "view_age_ms" not in first
+    assert first["updates_per_second"] == 30
+    assert first["motion_samples"] == 2
+    assert first["projectile_updates"] == 7
+    assert first["update_gap_ms"]["max"] == 40
+    assert second["updates_per_second"] == 20
+    assert second["motion_samples"] == 0
+
+
+def test_actual_display_callbacks_supersede_all_application_timestamps():
+    log = """BW_STATE tick=60 ms=100
+BW_DISPLAY tick=60 ms=115 motion=0 shots=0
+BW_STATE tick=61 ms=126
+BW_DISPLAY tick=62 ms=150 motion=1 shots=4
+BW_STATE tick=63 ms=164
+BW_STATE tick=64 ms=171
+BW_DISPLAY tick=64 ms=195 motion=0 shots=0"""
+    host = "BW_STATE tick=60 ms=90\nBW_STATE tick=62 ms=130\nBW_STATE tick=64 ms=165"
+    (result,) = motion_updates(host, log, [{"finish": 65}])
+    assert result["updates_per_second"] == 25
+    assert result["motion_samples"] == 1 and result["projectile_updates"] == 4
+    assert result["update_gap_ms"]["max"] == 45
+    assert result["arrival_age_ms"]["mean"] == 25
+    assert result["view_age_ms"]["duration_ms"] == 80
+    assert result["view_age_ms"]["mean"] == 42.5
+    missing = host.replace("tick=62", "tick=61")
+    (partial,) = motion_updates(missing, log, [{"finish": 65}])
+    assert partial["unmatched_ticks"] == 1 and partial["view_age_ms"] is None
 
 
 def test_impaired_link_needs_a_connected_sample_under_the_requested_profile():

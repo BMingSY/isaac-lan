@@ -1,7 +1,7 @@
 -- Motion belongs to the transfer view only. Capture, gameplay, saves and the
 -- client's applied entity tuples continue to use ordinary position and velocity.
 return function(fields, types, familiars)
-    local entityField, E = fields.room.entities, fields.entity
+    local entityField, E, S = fields.room.entities, fields.entity, fields.sprite
     local signature, header = "IRF\2", ">I4I4"
     local denseRows, minimumShots, maximumRows, maximumBytes = 64, 8, 4096, 2 * 1024 * 1024
     local headerBytes = #signature + string.packsize(header)
@@ -19,17 +19,50 @@ return function(fields, types, familiars)
             return math.floor(value + 0.5)
         end
     end
-    -- Ordinary ranged followers can use the same subpixel precision as
-    -- shots under pressure. Retain vector tuples, ownership and the whole
-    -- current pose. Only their displayed motion changes precision.
+    -- Equal-width records keep a usable reference through attack/idle
+    -- transitions. The length byte preserves embedded and trailing zeroes.
+    local labelBytes = 16
+    local function replaceLabel(row, label)
+        local sprite = row[E.sprite]
+        local copy = table.move(sprite, 1, #sprite, 1, {})
+        copy[S.animation] = label
+        row[E.sprite] = copy
+    end
     local function ordinaryFollower(row)
         if row[E.subtype] ~= 0 or row[E.compatibility] or row[E.tether] or not row[E.sprite] then
+            return false
+        end
+        if #row[E.sprite][S.animation] > labelBytes then
             return false
         end
         local variant, path = row[E.variant], row[E.sprite][fields.sprite.path]
         return variant == familiars.BROTHER_BOBBY and path == "gfx/003.001_Brother Bobby.anm2"
             or variant == familiars.SISTER_MAGGY and path == "gfx/003.007_Sister Maggy.anm2"
             or variant == familiars.LITTLE_STEVEN and path == "gfx/003.005_Little Steve.anm2"
+    end
+    -- Predict a common six-frame pose *encoding*, never the actual visual.
+    -- Format 2, running base, no events, one layer (ID 0, two ticks per
+    -- cursor). Check every byte we replace. Irregular poses remain literal.
+    local cycle, poses = 6, {}
+    for frame = 0, cycle - 1 do
+        poses[frame] = string.pack(">BBfBI4I4I2I2i4", 2, 1, frame, 1, 0, 0, 1, 0, frame // 2)
+    end
+    local poseBytes = #poses[0]
+    local function encodePhase(row, tick)
+        local sprite = row[E.sprite]
+        local bytes = sprite and sprite[S.native]
+        local frame = sprite and sprite[S.frame]
+        if
+            type(bytes) == "string"
+            and math.type(frame) == "integer"
+            and poses[frame]
+            and bytes:sub(1, poseBytes) == poses[frame]
+        then
+            local copy = table.move(sprite, 1, #sprite, 1, {})
+            copy[S.frame] = string.char((frame - tick) % cycle)
+            copy[S.native] = bytes:sub(poseBytes + 1)
+            row[E.sprite] = copy
+        end
     end
     local function project(row, tick, reduceTear, actors)
         local p, v = row[E.position], row[E.velocity]
@@ -39,12 +72,18 @@ return function(fields, types, familiars)
             return row
         end
         local result = table.move(row, 1, #row, 1, {})
+        result[E.position], result[E.velocity] = string.pack(motion, x, y, vx, vy), false
         if row[E.type] == types.ENTITY_FAMILIAR then
-            result[E.position] = { x / positionScale, y / positionScale }
-            result[E.velocity] = { vx / velocityScale, vy / velocityScale }
+            local name = row[E.sprite][S.animation]
+            replaceLabel(result, string.pack(">s1", name) .. string.rep("\0", labelBytes - #name))
             return result
         end
-        result[E.position], result[E.velocity] = string.pack(motion, x, y, vx, vy), false
+        -- Keep this lossless layout stable across the fragmentation boundary.
+        -- Switching widths there would invalidate an entire projectile family
+        -- exactly when a peer has just managed to fit one packet.
+        if row[E.type] == types.ENTITY_PROJECTILE then
+            encodePhase(result, tick)
+        end
         -- A normally advancing tear now has a constant birth tick. If the
         -- native age stops or jumps, its changed origin still restores exactly.
         local age = row[E.frame]
@@ -65,13 +104,36 @@ return function(fields, types, familiars)
             )
             return
         end
+        local familiar = row[E.type] == types.ENTITY_FAMILIAR
         assert(
-            shot(row) and row[E.velocity] == false and #bytes == motionBytes,
+            (shot(row) or familiar) and row[E.velocity] == false and #bytes == motionBytes,
             "Invalid motion record"
         )
         local x, y, vx, vy = string.unpack(motion, bytes)
         row[E.position] = { x / positionScale, y / positionScale }
         row[E.velocity] = { vx / velocityScale, vy / velocityScale }
+        if familiar then
+            local label = row[E.sprite][S.animation]
+            assert(
+                #label == labelBytes + 1 and label:byte() <= labelBytes,
+                "Invalid animation label"
+            )
+            row[E.sprite][S.animation] = label:sub(2, label:byte() + 1)
+            return
+        end
+        if row[E.type] == types.ENTITY_PROJECTILE then
+            local sprite = row[E.sprite]
+            local native = sprite and sprite[S.native]
+            if sprite and type(sprite[S.frame]) == "string" then
+                local phase = sprite[S.frame]:byte()
+                assert(
+                    #sprite[S.frame] == 1 and poses[phase] and type(native) == "string",
+                    "Invalid projectile phase"
+                )
+                local frame = (phase + tick) % cycle
+                sprite[S.frame], sprite[S.native] = frame, poses[frame] .. native
+            end
+        end
         if math.type(row[E.frame]) == "integer" then
             row[E.frame] = tick - row[E.frame]
         end

@@ -64,9 +64,16 @@ return function(fields)
                 and (ax - prior.ax) ^ 2 + (ay - prior.ay) ^ 2 <= ACCELERATION_TOLERANCE ^ 2 + magnitude / 4
             return ax, ay, consistent
         end
-        local function projected(x, y, vx, vy, travel, ax, ay)
+        local function projected(x, y, vx, vy, travel, ax, ay, impact)
             x, y = x + vx * travel, y + vy * travel
-            if ax then
+            if impact and travel > impact.at then
+                local back = 2 * (travel - impact.at)
+                local along = math.min(back, 1 / WORLD_RATE)
+                if impact.horizontal then
+                    return x - vx * back, y + vy * along
+                end
+                return x + vx * along, y - vy * back
+            elseif ax then
                 local factor = travel * (travel + 1 / WORLD_RATE) / 2
                 return x + ax * factor, y + ay * factor
             end
@@ -91,7 +98,8 @@ return function(fields)
                 track.vy,
                 travel,
                 track.curved and track.ax,
-                track.ay
+                track.ay,
+                track.impact
             )
             return x + track.cx * decay, y + track.cy * decay
         end
@@ -100,13 +108,24 @@ return function(fields)
             track.presented, track.presentedAt = value, now
             return value
         end
-        local function track(prior, position, velocity, now, tick, rate, npc, projectile)
+        local function track(
+            prior,
+            position,
+            velocity,
+            now,
+            tick,
+            rate,
+            npc,
+            projectile,
+            sampleTime,
+            radius
+        )
             if prior and tick <= prior.tick then
                 return prior
             end
             local x, y = position.X, position.Y
             local vx, vy = velocity.X * (rate or 1), velocity.Y * (rate or 1)
-            local at = captured or now
+            local at = sampleTime or captured or now
             local damping, braking = 0, false
             if npc and prior and prior.npc then
                 local interval = (tick - prior.tick) / (rate or 1)
@@ -133,16 +152,31 @@ return function(fields)
             -- Only extend a remote trajectory after two measured displacements
             -- agree with its velocity. Neither duplicates nor silence renew it.
             local straight, horizon = 0, MAX_EXTRAPOLATION
-            if
-                prior
-                and not braking
-                and vx == prior.vx
-                and vy == prior.vy
-                and (vx ~= 0 or vy ~= 0)
-            then
+            local reflected = false
+            if prior and not braking and (vx ~= 0 or vy ~= 0) then
                 local interval = (tick - prior.tick) / WORLD_RATE
                 local dx, dy = x - prior.x - vx * interval, y - prior.y - vy * interval
-                if interval <= STRAIGHT_LIMIT and dx * dx + dy * dy <= POSITION_TOLERANCE ^ 2 then
+                local hit = projectile and radius and prior.impact
+                if hit and interval > hit.at and interval <= STRAIGHT_LIMIT then
+                    -- Native reflections and quantized motion samples may
+                    -- differ in the last digits even for an axis-aligned
+                    -- bounce. Validate the impact and the entire next horizon.
+                    local px, py =
+                        projected(prior.x, prior.y, prior.vx, prior.vy, interval, nil, nil, hit)
+                    local ux = vx - (hit.horizontal and -prior.vx or prior.vx)
+                    local uy = vy - (hit.horizontal and prior.vy or -prior.vy)
+                    reflected = (px - x) ^ 2 + (py - y) ^ 2 <= POSITION_TOLERANCE ^ 2
+                        and (ux * ux + uy * uy) * PROJECTILE_LIMIT ^ 2 <= POSITION_TOLERANCE ^ 2
+                end
+                if
+                    reflected
+                    or (
+                        vx == prior.vx
+                        and vy == prior.vy
+                        and interval <= STRAIGHT_LIMIT
+                        and dx * dx + dy * dy <= POSITION_TOLERANCE ^ 2
+                    )
+                then
                     straight = math.min(STRAIGHT_SAMPLES, (prior.straight or 0) + 1)
                     if straight == STRAIGHT_SAMPLES and now - at + interval > MAX_EXTRAPOLATION then
                         -- On a delayed link a fast incoming shot can already
@@ -158,7 +192,13 @@ return function(fields)
                 end
             end
             local ax, ay, curved
-            if projectile and prior and prior.projectile and (vx ~= prior.vx or vy ~= prior.vy) then
+            if
+                projectile
+                and prior
+                and prior.projectile
+                and not reflected
+                and (vx ~= prior.vx or vy ~= prior.vy)
+            then
                 local interval = (tick - prior.tick) / WORLD_RATE
                 ax, ay, curved = acceleration(prior, x, y, vx, vy, interval)
                 if curved and now - at + interval > MAX_EXTRAPOLATION then
@@ -183,6 +223,11 @@ return function(fields)
                     curved = false
                 end
             end
+            local impact = projectile
+                and radius
+                and straight == STRAIGHT_SAMPLES
+                and view.ricochet
+                and view.ricochet(view.room(), x, y, vx, vy, radius, WORLD_RATE, PROJECTILE_LIMIT)
             local travel = travelTime(now - at, damping, horizon)
             local cx, cy = 0, 0
             local recovering = false
@@ -192,6 +237,7 @@ return function(fields)
                     or prior.correctionSpeed ~= nil
                 local px, py = coordinates(prior, now)
                 local reversed = projectile
+                    and not reflected
                     and (prior.straight == STRAIGHT_SAMPLES or prior.curved)
                     and vx * prior.vx + vy * prior.vy <= 0
                 if
@@ -205,13 +251,14 @@ return function(fields)
                     px, py = prior.presented.X, prior.presented.Y
                     braking = true
                 end
-                local tx, ty = projected(x, y, vx, vy, travel, curved and ax, ay)
+                local tx, ty = projected(x, y, vx, vy, travel, curved and ax, ay, impact)
                 cx, cy = px - tx, py - ty
                 if cx * cx + cy * cy >= TELEPORT_DISTANCE ^ 2 then
                     cx, cy = 0, 0
                     damping, braking = 0, false
                     straight, horizon = 0, MAX_EXTRAPOLATION
                     ax, ay, curved = nil, nil, false
+                    impact = nil
                     recovering = false
                 end
             end
@@ -221,6 +268,7 @@ return function(fields)
             result.vx, result.vy = vx, vy
             result.npc, result.damping = npc, damping
             result.projectile, result.ax, result.ay, result.curved = projectile, ax, ay, curved
+            result.radius, result.impact = radius, impact
             result.straight, result.horizon = straight, horizon
             result.correctionTime = braking and BRAKING_CORRECTION_TIME or CORRECTION_TIME
             result.correctionDistance = math.sqrt(cx * cx + cy * cy)
@@ -250,7 +298,15 @@ return function(fields)
                 end
             end
         end
-        local function present(input, sequence, actorVisuals, motion, ref, receivedTick)
+        local function present(
+            input,
+            sequence,
+            actorVisuals,
+            motion,
+            ref,
+            receivedTick,
+            walkingSequence
+        )
             if receivedTick < 0 then
                 return
             end
@@ -289,6 +345,7 @@ return function(fields)
                     m.track.vx, m.track.vy, m.track.cx, m.track.cy = 0, 0, 0, 0
                     m.track.stationary = true
                     m.track.ax, m.track.ay, m.track.curved = nil, nil, false
+                    m.track.impact, m.track.radius = nil, nil
                     m.track.straight, m.track.horizon = 0, MAX_EXTRAPOLATION
                 end
                 return
@@ -364,7 +421,7 @@ return function(fields)
                             position = m.prediction
                                     and m.prediction:step(
                                         controls and direction or Vector(0, 0),
-                                        sequence,
+                                        walkingSequence or sequence,
                                         p.MoveSpeed,
                                         dt,
                                             -- A held source-room doorway cannot accumulate a

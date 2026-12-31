@@ -1115,6 +1115,24 @@ void reset(bool preservePixels) {
 } // namespace isaac::presentation::items
 
 namespace isaac::engine::native_item_presentation {
+void* pickupTitlePlayer(Address caller, void* candidate) {
+    using namespace presentation::items;
+    if (!bindings.entry.pickupCardTitleReturn ||
+        caller != image + bindings.entry.pickupCardTitleReturn || !candidate ||
+        !rooms::virtualized())
+        return nullptr;
+    // Register contents are never a source of player fields. Match the
+    // borrowed pointer against the live room roster before resolving a seat.
+    const auto current = game();
+    if (!current)
+        return nullptr;
+    const auto roster = current + layout.game.players;
+    const auto end = at<Address>(roster, sizeof(Address));
+    for (auto entry = at<Address>(roster, 0); entry < end; entry += sizeof(Address))
+        if (at<void*>(entry, 0) == candidate)
+            return candidate;
+    return nullptr;
+}
 void captureCustomText(void* hud, void* actor, const char* title, const char* subtitle,
                        unsigned style) {
     presentation::items::customText(hud, actor, title, subtitle, style);

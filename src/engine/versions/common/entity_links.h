@@ -7,12 +7,20 @@ namespace isaac::engine::native_entity_links {
 using Address = std::uintptr_t;
 static_assert(sizeof(Address) == 4);
 struct Layout {
-    unsigned type, index, minecart, held;
+    unsigned type, index, minecart, held, active, parent, child, spawner;
 };
 inline constexpr unsigned minecartType = compat::ids::entity::minecart;
 inline constexpr unsigned playerType = compat::ids::entity::player;
 template <class T> T& field(Address entity, unsigned offset) {
     return *reinterpret_cast<T*>(entity + offset);
+}
+// Read the current slots together. An earlier view cannot tell whether a
+// native constructor or a later link assignment has changed them since.
+inline bool empty(Address entity, const Layout& layout) {
+    if (!entity || !field<bool>(entity, layout.active) || !field<unsigned>(entity, layout.type))
+        return false;
+    return !field<Address>(entity, layout.parent) && !field<Address>(entity, layout.child) &&
+           !field<Address>(entity, layout.spawner) && !field<Address>(entity, layout.minecart);
 }
 inline void validate(Address entity, const Layout& layout, Address cart) {
     if (!entity || !field<unsigned>(entity, layout.type) ||

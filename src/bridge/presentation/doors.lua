@@ -19,7 +19,10 @@ return function(env)
             if not arrival.at then
                 return arrival.alpha
             end
-            return arrival.alpha * math.max(0, 1 - (t - arrival.at) / arrival.duration)
+            local remaining = math.max(0, 1 - (t - arrival.at) / arrival.duration)
+            -- Reveal the destination first, then ease away the residual shade.
+            -- Cancellation keeps the source-room fade and has no input hold.
+            return arrival.alpha * (arrival.blockMovement and remaining * remaining or remaining)
         end
         if not departure then
             return 0

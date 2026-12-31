@@ -317,7 +317,7 @@ void serializeProgress(const backend::Call& original) {
 }
 lua_State* state = nullptr;
 int captureRef = -2, applyRef = -2, captureStateRef = -2, restoreStateRef = -2, presentRef = -2,
-    stageRef = -2;
+    stageRef = -2, motionRef = -2;
 lan::InputFrame localInput;
 std::optional<lan::InputRoom> lastInputRoom;
 std::uint32_t nextInputTick = 0;
@@ -342,7 +342,7 @@ bool sessionCommand(lan::Command command) {
 }
 std::uint32_t nextTick = 0, currentTick = 0;
 bool applyingFrameAction = false;
-std::array<std::uint32_t, lan::maxPlayers> consumedInputSequences{};
+std::array<InputConsumption, lan::maxPlayers> consumedInputs{};
 struct StateCost {
     unsigned samples = 0;
     double total = 0, maximum = 0;
@@ -503,6 +503,32 @@ void integrationCallback(const char* name, std::optional<int> argument = std::nu
     }
     lua.setTop(state, top);
 }
+bool publishMotion(unsigned slot, std::uint8_t recipients) {
+    const int top = lua.getTop(state);
+    const auto began = InputClock::now();
+    lua.rawGetI(state, registry, motionRef);
+    lua.pushInteger(state, slot);
+    lua.pushInteger(state, currentTick);
+    if (!call(motionRef, 2, 1, top))
+        return false;
+    std::size_t size = 0;
+    if (const auto bytes = lua.toString(state, -1, &size);
+        bytes && size && size <= lan::maxWorldMotion) {
+        lan::WorldMotion sample;
+        sample.tick = currentTick;
+        sample.inputSequence = consumedInputs[slot].sequence();
+        sample.inputCadence = consumedInputs[slot].cadence();
+        sample.connected = recipients;
+        sample.bytes.assign(bytes, bytes + size);
+        session->publishMotion(slot, std::move(sample));
+    }
+    lua.setTop(state, top);
+    if (diagnostics::enabled())
+        diagnostics::sample(
+            "capture.motion",
+            std::chrono::duration<double, std::milli>(InputClock::now() - began).count());
+    return true;
+}
 void publishState() {
     if (!session || !session->isHost() || session->phase() != lan::Phase::running)
         return;
@@ -514,9 +540,11 @@ void publishState() {
     if (diagnostics::enabled())
         view.timing = SessionView::ViewTiming{currentTick, InputClock::now(), {}};
     const auto recipients = view.recipients(rooms::connected(), session->connectedMask());
+    unsigned sampled = 0;
     for (unsigned slot = 1; slot < session->players(); ++slot) {
         if (!(recipients & (1u << slot)) || !session->captureRequested(slot))
             continue;
+        sampled |= 1u << slot;
         const int top = lua.getTop(state);
         const auto began = InputClock::now();
         lua.rawGetI(state, registry, captureStateRef);
@@ -544,7 +572,8 @@ void publishState() {
         packet.connected = recipients;
         packet.paused = backend::pause() != 0;
         packet.pauseOwner = input::menuOwner();
-        packet.inputSequence = consumedInputSequences[slot];
+        packet.inputSequence = consumedInputs[slot].sequence();
+        packet.inputCadence = consumedInputs[slot].cadence();
         packet.bytes.assign(bytes, bytes + size);
         if (stableSize)
             packet.stable.assign(stable, stable + stableSize);
@@ -555,6 +584,13 @@ void publishState() {
             view.timing->end = InputClock::now();
         lua.setTop(state, top);
     }
+    // Capture regular views first. A throttled recipient in the same room
+    // can reuse their immutable motion rows without draining its event queues.
+    if (motionRef >= 0 && backend::pause() == 0)
+        for (unsigned slot = 1; slot < session->players(); ++slot)
+            if ((recipients & ~sampled & (1u << slot)) && session->motionRequested(slot) &&
+                !publishMotion(slot, recipients))
+                return;
     session->poll();
 }
 bool captureNextInput(bool simulationStep = false) {
@@ -648,7 +684,9 @@ bool applyReplicaView(bool betweenUpdates) {
                               ? InputClock::duration::zero()
                               : began - packet->queuedAt;
         lua.pushInteger(state, std::chrono::duration_cast<std::chrono::microseconds>(wait).count());
-        if (!call(restoreStateRef, 6, 2, top))
+        lua.pushBoolean(state, packet->inputCadence.paired);
+        lua.pushInteger(state, packet->inputCadence.heldTicks);
+        if (!call(restoreStateRef, 8, 2, top))
             return false;
         applyCost.sample(began, "apply");
         // A valid new-floor snapshot can arrive while the native transition is
@@ -969,7 +1007,7 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
         if (auto elapsed = inputLatency.confirm(frame.tick))
             session->recordSyncLatency(*elapsed);
     }
-    consumedInputSequences = session->inputSequences();
+    const auto sequences = session->inputSequences();
     view.simulatedPeers = frame.connected;
     const auto simulated = frame.connected | frame.assisted;
     const auto arrivals = simulated & ~rooms::connected();
@@ -994,9 +1032,14 @@ void simulate(lan::Frame& frame, const backend::Call& original) {
     const auto locations = rooms::captureLocations();
     for (unsigned slot = lockstep() ? 0 : 1; slot < frame.players; ++slot) {
         const auto& context = frame.inputRooms[slot];
-        if (!context || context->epoch != view.floorEpoch || slot >= locations.size() ||
-            context->index != locations[slot].index ||
-            context->dimension != locations[slot].dimension)
+        const bool current = context && context->epoch == view.floorEpoch &&
+                             slot < locations.size() && context->index == locations[slot].index &&
+                             context->dimension == locations[slot].dimension;
+        if (!lockstep())
+            consumedInputs[slot].observe(frame.tick, sequences[slot],
+                                         current && (frame.connected & (1u << slot)) &&
+                                             !backend::pause());
+        if (!current)
             frame.inputs[slot] = input::transitionInput(
                 frame.inputs[slot], context && context->epoch == view.floorEpoch);
         else
@@ -2075,6 +2118,10 @@ int gate(lua_State* L) {
     presentRef = lua.ref(L, registry);
     lua.pushValue(L, 6);
     stageRef = lua.ref(L, registry);
+    if (lua.type(L, 7) == 6) {
+        lua.pushValue(L, 7);
+        motionRef = lua.ref(L, registry);
+    }
     nextInputTick = 0;
     nextTick = currentTick = session->settings().firstTick;
     view.authoritative.reset();
@@ -2086,7 +2133,7 @@ int gate(lua_State* L) {
     view.autosaveFloor = std::pair{stage.level, stage.type};
     localInput = {};
     lastInputRoom.reset();
-    consumedInputSequences = {};
+    consumedInputs = {};
     lastAssisted = 0;
     standIns = {};
     inputLatency = {};
@@ -2162,10 +2209,11 @@ int close(lua_State* L) {
     }
     view.stop();
     for (int reference :
-         {captureRef, applyRef, captureStateRef, restoreStateRef, presentRef, stageRef})
+         {captureRef, applyRef, captureStateRef, restoreStateRef, presentRef, stageRef, motionRef})
         if (reference >= 0)
             lua.unref(L, registry, reference);
     captureRef = applyRef = captureStateRef = restoreStateRef = presentRef = stageRef = -2;
+    motionRef = -2;
     view.clearSnapshots();
     inputLatency = {};
     lastInputRoom.reset();
@@ -2681,16 +2729,36 @@ void present() {
     packed.input(preview);
     lua.pushLString(state, reinterpret_cast<const char*>(packed.bytes.data() + 1),
                     packed.bytes.size() - 1);
-    // Movement displayed between network samples belongs to the upcoming
-    // input, not the last sent sample (which the host may already acknowledge).
+    // Attack event correlation uses the upcoming sequence. Walking remembers
+    // which physical sample was actually submitted on this render frame.
     lua.pushInteger(state, nextInputTick);
     int arguments = 2;
-    if (view.authoritative)
+    if (view.authoritative) {
         if (auto detail = session->takeDetail(*view.authoritative)) {
             lua.pushLString(state, reinterpret_cast<const char*>(detail->bytes.data()),
                             detail->bytes.size());
             ++arguments;
         }
+        if (arguments == 2)
+            lua.pushBoolean(state, false);
+        bool matches = true;
+        for (int action : {input::action::moveLeft, input::action::moveRight, input::action::moveUp,
+                           input::action::moveDown, input::action::drop})
+            matches &= preview.values[action] == localInput.values[action];
+        lua.pushInteger(
+            state, inputSchedule.previewSequence(nextInputTick, input::physicalFrame(), matches));
+        arguments = 4;
+        if (auto motion = session->takeMotion(*view.authoritative);
+            motion && !view.replicaPending && backend::pause() == 0) {
+            lua.pushLString(state, reinterpret_cast<const char*>(motion->bytes.data()),
+                            motion->bytes.size());
+            lua.pushInteger(state, motion->tick);
+            lua.pushInteger(state, motion->inputSequence);
+            lua.pushBoolean(state, motion->inputCadence.paired);
+            lua.pushInteger(state, motion->inputCadence.heldTicks);
+            arguments = 9;
+        }
+    }
     if (call(presentRef, arguments, 0, top)) {
         if (diagnostics::enabled() && nextInputTick)
             if (auto elapsed = inputLatency.present(nextInputTick - 1))

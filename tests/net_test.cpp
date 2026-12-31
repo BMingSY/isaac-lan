@@ -2864,10 +2864,10 @@ struct WirePeer {
             }
         }
     }
-    void sendPacket(std::span<const std::uint8_t> bytes) {
+    void sendPacket(std::span<const std::uint8_t> bytes,
+                    enet_uint8 channel = datagram::reliableChannel) {
         auto* packet = enet_packet_create(bytes.data(), bytes.size(), ENET_PACKET_FLAG_RELIABLE);
-        require(packet && enet_peer_send(peer, datagram::reliableChannel, packet) == 0,
-                "Wire fixture send failed");
+        require(packet && enet_peer_send(peer, channel, packet) == 0, "Wire fixture send failed");
         enet_host_flush(endpoint);
     }
     void identify(const BuildIdentity& build) {
@@ -2881,10 +2881,7 @@ struct WirePeer {
     }
 };
 void datagramRetry() {
-    // Reproduce a ping whose exponential retry lands on successive outages.
-    // Age just this sent command; ENet still decides whether to retry or close.
-    const auto survives = [](enet_uint32 ackAge, enet_uint32 retryMs, unsigned attempts) {
-        WirePeer receiver(true), sender;
+    const auto connect = [](WirePeer& receiver, WirePeer& sender) {
         sender.connect(receiver.endpoint->address.port);
         until([&] {
             sender.poll();
@@ -2892,6 +2889,12 @@ void datagramRetry() {
             return receiver.peer && receiver.peer->state == ENET_PEER_STATE_CONNECTED &&
                    sender.peer->state == ENET_PEER_STATE_CONNECTED;
         });
+    };
+    // Reproduce a ping whose exponential retry lands on successive outages.
+    // Age just this sent command; ENet still decides whether to retry or close.
+    const auto survives = [&](enet_uint32 ackAge, enet_uint32 retryMs, unsigned attempts) {
+        WirePeer receiver(true), sender;
+        connect(receiver, sender);
         auto& peer = *sender.peer;
         enet_peer_ping(&peer);
         enet_host_flush(sender.endpoint);
@@ -2922,6 +2925,83 @@ void datagramRetry() {
     require(!survives(silent, lostPing, retries), "A silent link gained an extra retry");
     require(!survives(fresh, 2 * lostPing, retries + 1), "Fresh ACKs masked a stuck transfer");
     require(survives(fresh, lostPing, retries), "One lost ping closed a live connection");
+
+    // A small dependency at the front of the ordered channel can back off
+    // for six seconds even after later reliable datagrams are acknowledged.
+    // Leave it in ENet's own queue and exercise its real retry and de-duplication.
+    enum class Pending { control, recovery, fragments, behindPing, pingOnly };
+    const auto retried = [&](enet_uint32 age, enet_uint32 ackAge, enet_uint32 rtt,
+                             unsigned attempts, Pending kind = Pending::control) {
+        WirePeer receiver(true), sender;
+        connect(receiver, sender);
+        auto& peer = *sender.peer;
+        until([&] {
+            receiver.poll();
+            sender.poll();
+            return enet_list_empty(&peer.sentReliableCommands);
+        });
+        const bool ping = kind == Pending::behindPing || kind == Pending::pingOnly;
+        if (ping)
+            enet_peer_ping(&peer);
+        const auto channel =
+            kind == Pending::recovery ? datagram::recoveryChannel : datagram::reliableChannel;
+        const std::vector<std::uint8_t> payload(kind == Pending::fragments ? 2 * datagram::mtu : 42,
+                                                9);
+        if (kind == Pending::pingOnly)
+            enet_host_flush(sender.endpoint);
+        else
+            sender.sendPacket(payload, channel);
+        require(!enet_list_empty(&peer.sentReliableCommands), "No pending reliable control");
+        auto& head =
+            *reinterpret_cast<ENetOutgoingCommand*>(enet_list_front(&peer.sentReliableCommands));
+        require(ping ? (head.command.header.command & ENET_PROTOCOL_COMMAND_MASK) ==
+                           ENET_PROTOCOL_COMMAND_PING
+                     : head.command.header.channelID == channel && head.packet,
+                "Unexpected reliable head");
+        const auto now = enet_time_get();
+        head.sendAttempts = attempts;
+        head.roundTripTimeout = 6000;
+        head.sentTime = now - age;
+        peer.nextTimeout = head.sentTime + head.roundTripTimeout;
+        peer.roundTripTime = rtt;
+        peer.roundTripTimeVariance = 100;
+        peer.lastReceiveTime = now - ackAge;
+        auto& blocked =
+            *reinterpret_cast<ENetOutgoingCommand*>(enet_list_back(&peer.sentReliableCommands));
+        if (kind == Pending::behindPing) {
+            require(&head != &blocked && blocked.packet, "No pending packet behind ping");
+            blocked.sentTime = head.sentTime;
+            blocked.roundTripTimeout = 500;
+        }
+        refreshPeerTimeout(peer);
+        sender.poll();
+        const bool advanced = kind == Pending::behindPing ? blocked.sendAttempts == 2
+                                                          : head.sendAttempts == attempts + 1;
+        until([&] {
+            receiver.poll();
+            sender.poll();
+            return enet_list_empty(&peer.sentReliableCommands);
+        });
+        require(kind == Pending::pingOnly
+                    ? receiver.received.empty()
+                    : receiver.received.size() == 1 && receiver.received.front() == payload,
+                "Reliable recovery repeated or altered the control");
+        return advanced;
+    };
+    require(!retried(800, silent, 80, 5) && !retried(800, 900, 80, 5),
+            "An old ACK advanced a silent channel");
+    require(!retried(100, 10, 80, 5) && !retried(800, 10, 750, 5),
+            "Reliable recovery raced the delivery window");
+    require(!retried(800, fresh, 80, 1) && !retried(800, fresh, 80, retries),
+            "An initial or exhausted attempt bypassed normal backoff");
+    require(!retried(800, fresh, 80, 5, Pending::recovery) &&
+                !retried(800, fresh, 80, 5, Pending::fragments),
+            "Bulk traffic borrowed the small control retry");
+    require(retried(800, fresh, 80, 6),
+            "A lost control blocked the ordered channel despite newer ACKs");
+    require(!retried(800, fresh, 80, 4, Pending::pingOnly) &&
+                retried(800, fresh, 80, 4, Pending::behindPing),
+            "A backed-off heartbeat masked a later expired reliable timer");
 }
 void simultaneousJoins() {
     NetworkIo io;
@@ -4128,12 +4208,21 @@ void hostNames() {
 void ipv6Addresses() {
     WirePeer winsock;
     constexpr std::uint16_t resolutionPort = 29506;
+    ENetAddress loopback{};
+    require(!enet_address_set_host_ip(&loopback, "127.0.0.1") &&
+                datagramHeaderBytes(loopback) == ipv4HeaderBytes &&
+                datagramHeaderBytes(accountAddress(1)) == ipv6HeaderBytes,
+            "Unexpected datagram accounting for IPv4 or platform routes");
     for (const char* host : {"::1", "2001:db8::abcd", "fe80::1%7", "::ffff:127.0.0.1"}) {
         ENetAddress address{};
         address.port = resolutionPort;
         require(!enet_address_set_host_ip(&address, host) && address.family == ENET_ADDRESS_IPV6 &&
                     address.port == resolutionPort,
                 "IPv6 literal parsing lost its family or port");
+        const bool mapped = std::string_view(host).starts_with("::ffff:");
+        require(datagramHeaderBytes(address) ==
+                    (mapped ? datagramHeaderBytes(loopback) : ipv6HeaderBytes),
+                "A dual-stack listener charged a different IP header than the client");
         char formatted[128]{};
         ENetAddress restored{};
         require(!enet_address_get_host_ip(&address, formatted, sizeof(formatted)) &&
@@ -4636,6 +4725,100 @@ void worldLossProbe() {
     offer(1, start, 800);
     require(sender.delivered(1, 800, 70, start + 70ms) && sender.acknowledge(1, 1, start + 75ms),
             "Missing pre-queue baseline");
+    {
+        // The return path goes silent while the room still fits in a few
+        // hundred bytes. At +430ms a motion packet would already be eligible.
+        const auto initial = sender;
+        constexpr auto tiny = 210u;
+        offer(2, start + 100ms, tiny);
+        require(sender.delivered(2, 800 + tiny, 170, start + 185ms) &&
+                    sender.acknowledge(1, 2, start + 189ms),
+                "Missing small-view anchor");
+        sender.observeInput(start + 194ms);
+        offer(3, start + 200ms, tiny);
+        offer(4, start + 267ms, tiny);
+        offer(5, start + 332ms, tiny);
+        offer(6, start + 398ms, tiny);
+        const auto quiet = sender;
+        require(sender.motionDue(tiny, start + 430ms) &&
+                    sender.canCapture(70, false, start + 430ms),
+                "Return silence displaced a cheap world with a motion-only sample");
+        auto congested = quiet;
+        congested.observeInput(start + 322ms);
+        require(!congested.canCapture(70, false, start + 430ms),
+                "Small world bypassed throttling on a live return path");
+        auto applying = quiet;
+        require(applying.delivered(6, 800 + 5 * tiny, 400, start + 425ms) &&
+                    !applying.canCapture(70, false, start + 430ms),
+                "Slow application was mistaken for a bidirectional outage");
+        offer(7, start + 430ms, tiny);
+        offer(8, start + 480ms, tiny);
+        require(!sender.canCapture(70, false, start + 542ms) && sender.acknowledgedRevision() == 2,
+                "A tiny world renewed its own anchor in silence");
+        sender = quiet;
+        // Above one tick's credit, but affordable after two. Continue
+        // paying for the largest outstanding view after a smaller sample.
+        offer(7, start + 430ms, 860);
+        require(!sender.canCapture(70, false, start + 465ms) &&
+                    sender.canCapture(70, false, start + 496ms),
+                "A medium view ignored the minimum-rate budget during return silence");
+        offer(8, start + 496ms, tiny);
+        require(!sender.canCapture(70, false, start + 529ms),
+                "One tiny successor hid the cost of an outstanding view");
+        sender = quiet;
+        offer(7, start + 430ms, datagram::mtu);
+        require(!sender.canCapture(70, false, start + 465ms),
+                "A growth in demand did not restore the receipt throttle");
+        sender = initial;
+        sender.observeInput(start + 78ms);
+        offer(2, start + 90ms, tiny);
+        offer(3, start + 179ms, tiny);
+        offer(4, start + 268ms, tiny);
+        require(!sender.canCapture(70, false, start + 300ms),
+                "A large baseline enabled a speculative tiny-view stream");
+        sender = initial;
+    }
+    {
+        const auto initial = sender;
+        std::uint64_t delivered = 800;
+        constexpr auto cost = 220u;
+        auto skip = [&](unsigned tick, auto at, bool receivedBoth) {
+            offer(tick, at, cost);
+            offer(tick + 1, at + 33ms, cost);
+            sender.observeInput(at + 100ms);
+            delivered += receivedBoth ? 2 * cost : cost;
+            require(sender.delivered(tick + 1, delivered, tick * 60, at + 103ms) &&
+                        sender.acknowledge(1, tick + 1, at + 110ms),
+                    "Tiny view did not reach the baseline");
+            return sender.protectSingle(cost, at + 120ms);
+        };
+        require(!skip(2, start + 90ms, true) && !skip(4, start + 210ms, true) &&
+                    !skip(6, start + 330ms, false),
+                "Missing return ACKs or isolated loss caused repetition");
+        require(skip(8, start + 450ms, false) &&
+                    !sender.protectSingle(datagram::mtu / 2, start + 570ms) &&
+                    !sender.protectSingle(cost, start + 700ms),
+                "Tiny view repair ignored the pacing floor or inactive input");
+        auto reset = sender;
+        reset.resetSender();
+        reset.observeInput(start + 580ms);
+        require(!reset.protectSingle(cost, start + 580ms), "Repair survived a generation fence");
+        require(!skip(10, start + 2600ms, true), "Tiny view protection never expired");
+        sender = initial;
+    }
+    {
+        auto lane = sender;
+        require(!lane.motionDue(200, start + 80ms), "Motion without a live input path");
+        lane.observeInput(start + 80ms);
+        require(lane.motionDue(200, start + 300ms),
+                "A recent single-packet baseline could not bridge a return-path gap");
+        lane.accountMotion(200, start + 300ms);
+        require(!lane.motionDue(200, start + 310ms) && lane.motionDue(200, start + 335ms),
+                "Motion bypassed the sample interval or waited for a world ACK");
+        lane.observeInput(start + 400ms);
+        require(!lane.motionDue(200, start + 430ms) && lane.acknowledgedRevision() == 1,
+                "Input extended a stale motion anchor");
+    }
     sender.observeLatency(550);
     const auto prior = sender.bytesPerSecond();
     for (unsigned i = 1; i <= 16; ++i) {
@@ -4680,14 +4863,27 @@ void worldLossProbe() {
             "A third publication overtook an unconfirmed recovery");
     sender.resetSender();
     sender.epoch(1);
-    // Sustained queuing after a 70 ms base RTT lowers the path budget to two MTUs.
-    for (unsigned sample = 0; sample <= 12; ++sample) {
-        const auto time = start + sample * 150ms;
-        const auto tick = 703 + sample;
-        offer(tick, time, 2500);
-        sender.delivered(tick, (sample + 1) * 2500, sample * 150, time + (sample ? 119ms : 70ms));
-        require(sender.acknowledge(1, tick), "Missing applied view");
-    }
+    // Both paths go from 70 to 119 ms round trips. Only downstream
+    // queuing delays decode on the receiver's clock.
+    const auto exercisePath = [&](bool downstream) {
+        for (unsigned sample = 0; sample <= 12; ++sample) {
+            const auto sent = sample * 150ms;
+            const auto extra = sample ? 49ms : 0ms;
+            const auto decoded = sent + (downstream ? extra : 0ms);
+            const auto arrival = start + sent + 70ms + extra;
+            const auto tick = 703 + sample;
+            offer(tick, start + sent, 2500);
+            require(sender.delivered(tick, (sample + 1) * 2500, decoded.count(), arrival) &&
+                        sender.acknowledge(1, tick, arrival),
+                    "Missing applied view");
+        }
+    };
+    const auto clearPath = sender;
+    exercisePath(false);
+    require(sender.bytesPerSecond() == WorldPacing::initialRate && !sender.compactVisuals(),
+            "Return-path delay reduced downstream quality");
+    sender = clearPath;
+    exercisePath(true);
     require(sender.bytesPerSecond() == WorldPacing::minimumRate, "Link did not reach its floor");
     require(sender.compactVisuals(), "Oversubscribed recipient retained full visual precision");
     auto cleared = sender;
@@ -4720,7 +4916,7 @@ void worldLossProbe() {
     paced.permitDatagram(3600, true, since + 220ms);
     require(!paced.canCapture(70, false, since + 240ms), "Recovery ignored byte debt");
     auto reliable = sender;
-    reliable.accountWire(717, 910, true);
+    reliable.accountWire(717, 910, WorldTransfer::Emission::reliable);
     require(!reliable.canCapture(70, false, since + 240ms),
             "Recovery overtook a reliable transfer");
     offer(718, since + 223ms, 910);
@@ -4741,6 +4937,47 @@ void worldLossProbe() {
             "One trailing repair suppressed or extended the follow-up");
     sender = previous;
     const auto sent = start + 2s;
+    // The first incomplete report crosses a second normal send. No probe
+    // may overlap that second view during the reorder grace period.
+    offer(716, sent, 1800);
+    offer(718, sent + 66ms, 2200);
+    sender.observeInput(sent + 130ms);
+    require(!sender.canCapture(70, false, sent + 168ms) && sender.incomplete(716) &&
+                !sender.incomplete(716) && !sender.canCapture(70, false, sent + 150ms) &&
+                sender.canCapture(70, false, sent + 168ms) &&
+                !sender.canCapture(200, false, sent + 168ms),
+            "A crossed report was lost, repeated or released the latest view too soon");
+    // The reliable ping can be retransmitted while the last two decode
+    // receipts still show independent 119 ms trips. A crossed report can
+    // release one probe after that slower delivery, never a second probe.
+    {
+        auto lane = sender;
+        lane.observeLatency(286);
+        lane.observeInput(sent + 176ms);
+        require(!lane.canCapture(237, false, sent + 184ms) &&
+                    lane.canCapture(237, false, sent + 200ms),
+                "A retransmitted ping delayed loss recovery past both confirmed decode trips");
+    }
+    {
+        // The producer checks at 30 Hz. A tick 6 ms before the deadline
+        // must not cost another 33 ms or let the sender bypass the deadline.
+        auto preparing = sender;
+        require(!preparing.canCapture(70, false, sent + 155ms) &&
+                    preparing.canCapture(70, false, sent + 160ms),
+                "A crossed loss report missed its capture window");
+        WorldState copy;
+        copy.epoch = 1;
+        copy.tick = copy.revision = 721;
+        copy.bytes = {1, 2, 3};
+        preparing.publish(std::move(copy));
+        require(!preparing.next(codec, 70, sent + 165ms) &&
+                    preparing.next(codec, 70, sent + 166ms).has_value(),
+                "An early capture changed the probe's transmission deadline");
+    }
+    offer(721, sent + 168ms, 2100);
+    require(!sender.incomplete(718) && sender.acknowledgedRevision() == 715,
+            "An old report opened a chained probe or committed a view");
+    sender = previous;
     // Two of three data shards are erased. There is no decode receipt,
     // but input and two preceding independent path samples are fresh.
     offer(719, sent, 3506);
@@ -4754,6 +4991,29 @@ void worldLossProbe() {
     sender.observeInput(sent + 225ms);
     require(!sender.canCapture(70, false, sent + 243ms),
             "An outstanding loss probe admitted another probe");
+    {
+        auto reported = sender;
+        require(!reported.incomplete(719) && !reported.incomplete(723) &&
+                    reported.incomplete(722) && !reported.incomplete(722),
+                "Only the newest unconfirmed view should admit a single gap report");
+        require(!reported.canCapture(70, false, sent + 220ms) &&
+                    reported.canCapture(70, false, sent + 243ms),
+                "A failed probe ignored the congestion interval or waited for full expiry");
+        WorldState fresh;
+        fresh.tick = 726;
+        fresh.epoch = 1;
+        fresh.bytes = {1, 2, 3};
+        reported.publish(std::move(fresh));
+        require(reported.next(codec, 70, sent + 243ms).has_value() &&
+                    reported.acknowledgedRevision() == 715 && reported.inFlightStates() == 3 &&
+                    !reported.incomplete(722),
+                "A loss report substituted for an ACK, evicted a view or admitted another probe");
+        require(reported.acknowledge(1, 722, sent + 251ms),
+                "A late applied receipt was discarded after gap feedback");
+        auto decoded = sender;
+        require(decoded.delivered(722, 9000, 600, sent + 243ms) && !decoded.incomplete(722),
+                "A decoded view accepted a late loss report");
+    }
     sender = previous;
     // Both data shards were lost. The parity shard alone cannot yield a receipt.
     offer(719, sent - 20ms, 2903);
@@ -4832,7 +5092,7 @@ void worldLossProbe() {
     require(sender.acknowledge(1, 719) && sender.acknowledge(1, 725),
             "Late application receipts were lost after a probe");
     offer(730, sent + 300ms, 2903);
-    sender.accountWire(730, 2903, true);
+    sender.accountWire(730, 2903, WorldTransfer::Emission::reliable);
     sender.observeInput(sent + 300ms);
     sender.observeInput(sent + 490ms);
     require(!sender.canCapture(70, false, sent + 490ms), "Probe bypassed a reliable transfer");
@@ -4910,7 +5170,7 @@ void worldRecoveryWindow() {
     require(sender.acknowledge(1, 10) && sender.acknowledge(1, 11),
             "Network delivery bypassed the application baseline");
     offer(12, start + 600ms);
-    sender.accountWire(12, WorldTransfer::maxInFlightBytes, true);
+    sender.accountWire(12, WorldTransfer::maxInFlightBytes, WorldTransfer::Emission::reliable);
     require(!sender.canCapture(60, false, start + 900ms) &&
                 sender.canCapture(60, false, start + 1100ms),
             "Early recovery expired an ordered transfer");
@@ -4926,7 +5186,9 @@ void worldRecoveryWindow() {
         offer(tick, when);
         if (recovery)
             sender.retainRecovery();
-        sender.accountWire(tick, size, recovery);
+        sender.accountWire(tick, size,
+                           recovery ? WorldTransfer::Emission::reliable
+                                    : WorldTransfer::Emission::realTime);
         sender.transmitted(tick, when);
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(when - start);
         require(sender.delivered(tick, total, elapsed.count(), when + 60ms) &&
@@ -5064,8 +5326,60 @@ void worldRecoveryWindow() {
     sender = waiting;
     sender.resetSender();
     require(sender.canCapture(60, false, start + 581ms), "Recovery delay leaked into a new floor");
+
+    // Times relative to a pre-blackout ACK. The receiver decoded a
+    // fragmented delta while its first application ACK went missing.
+    // At +48 ms the sender was about to emit a multi-packet keyframe,
+    // just before the early repeat could promote the delta.
+    sender = healthy;
+    emit(2, 463ms);
+    sender.accountWire(2, 6810);
+    sender.transmitted(2, start + 590ms);
+    sender.transmitted(2, start + 663ms, 940);
+    sender.observeInput(start + 674ms);
+    require(sender.delivered(2, 6430, 682, start + 682ms).has_value(),
+            "Missing resumed decode receipt");
+    const auto awaitingRepeat = sender;
+    require(!sender.canCapture(60, false, start + 730ms),
+            "A large recovery preempted the early application ACK repeat");
+    require(sender.acknowledge(1, 2, start + 735ms) && sender.canCapture(60, false, start + 736ms),
+            "The repeated ACK did not reopen capture");
+    // On the recorded path the repeat arrived at +60 ms, just outside
+    // the wait. The next 30 Hz publication still used the new prefix.
+    sender = awaitingRepeat;
+    require(sender.acknowledge(1, 2, start + 742ms), "Lost the repeated application ACK");
+    emit(3, 763ms);
+    require(sender.trace.delta && sender.trace.base == 2, "Repeated ACK did not anchor a delta");
+    sender = awaitingRepeat;
+    sender.observeInput(start + 730ms);
+    require(sender.canCapture(60, false, start + 742ms),
+            "Fresh input prolonged the one-time recovery wait");
+    emit(3, 742ms);
+    require(!sender.trace.delta, "Missing repeated ACK suppressed independent recovery");
 }
 void worldDetail() {
+    {
+        const auto now = std::chrono::steady_clock::now();
+        WorldState applied;
+        applied.fence = 3;
+        applied.tick = 60;
+        applied.connected = 3;
+        WorldMotion sample{3, 61, 80, 3, {true}, {42}, now};
+        require(sample.matches(applied, now) &&
+                    !sample.matches(applied, now + WorldMotion::lifetime),
+                "Motion outlived its render window");
+        applied.paused = true;
+        require(!sample.matches(applied, now), "Motion crossed a pause");
+        applied.paused = false;
+        applied.connected = 1;
+        require(!sample.matches(applied, now), "Motion crossed a seat handoff");
+        applied.connected = 3;
+        ++applied.fence;
+        require(!sample.matches(applied, now), "Motion crossed a generation fence");
+        --applied.fence;
+        applied.tick = sample.tick;
+        require(!sample.matches(applied, now), "Motion replaced a covering world");
+    }
     WorldTransfer sender;
     StateCompression codec;
     sender.epoch(1);
@@ -5172,6 +5486,12 @@ void worldDetail() {
     require(!group.peers[1]->takeDetail(overflow), "Over-limit detail blocked or altered the core");
 }
 void worldDeltas() {
+    const auto cadence = [](unsigned tick, unsigned slot) {
+        if ((tick + slot) % 2)
+            return InputCadence{true};
+        return InputCadence{false,
+                            static_cast<std::uint8_t>(tick % (InputCadence::maxHeldTicks + 1))};
+    };
     Group g(4);
     g.ready();
     std::mt19937 random(73);
@@ -5197,6 +5517,8 @@ void worldDeltas() {
             state.tick = tick;
             state.connected = 15;
             state.bytes = expected[slot];
+            state.inputSequence = 2 * tick + slot;
+            state.inputCadence = cadence(tick, slot);
             if (tick % 10 == 0)
                 dependencies[slot][tick] = static_cast<std::uint8_t>(tick + slot);
             state.stable = dependencies[slot];
@@ -5208,6 +5530,9 @@ void worldDeltas() {
             for (unsigned slot = 1; slot < 3; ++slot)
                 if (auto state = g.peers[slot]->takeState()) {
                     require(state->bytes == expected[slot], "Delta changed a complete view");
+                    require(state->inputSequence == 2 * tick + slot &&
+                                state->inputCadence == cadence(tick, slot),
+                            "Delta substituted another view's input cadence or receipt");
                     require(state->stable == dependencies[slot],
                             "Realtime view used the wrong reliable dependency revision");
                     g.peers[slot]->applied(state->tick);
@@ -5297,6 +5622,46 @@ void sampledCompression() {
     require(sender.next(codec, 40).has_value() && !sender.trace.delta,
             "Reset sender referenced an expired baseline");
 }
+void captureOverlap() {
+    // The first guest was blocked when its turn to capture a full world
+    // passed. While sampling another room, a receipt opens the next full
+    // slot. The current frame can still use a spare motion datagram.
+    Group room(3);
+    room.ready();
+    auto& host = *room.peers[0];
+    auto& weak = *room.peers[1];
+    const auto tick = room.step(0).tick;
+    room.publish(tick, 500);
+    std::optional<WorldState> applied;
+    until([&] {
+        room.poll();
+        if (!applied)
+            applied = weak.takeState();
+        return applied && !host.captureRequested(1);
+    });
+    require(!host.motionRequested(1), "Motion enabled before the baseline");
+    const auto next = room.step(1).tick;
+    require(weak.submit(0, {}), "Could not send the guest's live input");
+    weak.applied(tick);
+    until([&] {
+        room.poll();
+        return host.captureRequested(1) && host.motionRequested(1);
+    });
+    WorldMotion sample;
+    sample.tick = next;
+    sample.bytes = {3, 1, 4};
+    sample.connected = applied->connected;
+    require(host.publishMotion(1, sample), "A late full slot displaced a motion sample");
+    until([&] {
+        room.poll();
+        auto received = weak.takeMotion(*applied);
+        return received && received->tick == next && received->bytes == sample.bytes;
+    });
+    require(host.captureRequested(1) && !weak.takeState() && !host.motionRequested(0) &&
+                !weak.motionRequested(1),
+            "Motion occupied the full slot or crossed a peer boundary");
+}
+
 void captureDemand() {
     {
         Group room(3);
@@ -5554,6 +5919,7 @@ int main(int argc, char** argv) {
          {"world-loss-probe", worldLossProbe},
          {"world-small-emission", smallEmission},
          {"sampled-compression", sampledCompression},
+         {"capture-overlap", captureOverlap},
          {"capture-demand", captureDemand},
          {"wire-compression", wireCompression},
          {"async-network", asyncNetwork},

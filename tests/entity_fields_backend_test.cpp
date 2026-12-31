@@ -516,6 +516,18 @@ void checkOrderAndFailures() {
     require(entity == initial && setters.empty(), "Rejected host write changed native state");
     replica = true;
     auto bad = values;
+    bad.array[1].array.pop_back();
+    std::string shapeError;
+    try {
+        call(adapter::run<2>, {entitySprite(), p, bad});
+    } catch (const std::runtime_error& error) {
+        shapeError = error.what();
+    }
+    require(shapeError.starts_with("Entity 2 field shape mismatch") &&
+                shapeError.ends_with("expected 2, got 1"),
+            "Field validation lost its domain or expected and observed lengths");
+    require(entity == initial && setters.empty(), "Malformed array changed native state");
+    bad = values;
     bad.array[1].array[1] = Value::f(std::numeric_limits<double>::quiet_NaN());
     rejects([&] { call(adapter::run<2>, {entitySprite(), p, bad}); }, "Late NaN accepted");
     require(entity == initial && setters.empty(), "Validation did not precede every native write");
@@ -636,6 +648,28 @@ void checkSprite() {
     call(adapter::run<5>, {entitySprite(), p, expected});
     require(same(call(adapter::run<4>, {entitySprite(), p}), expected),
             "Read-only Sprite data changed");
+    const auto identity =
+        call(adapter::run<3>, {names({"FlipX", "Filename", "Animation", "OverlayAnimation"})});
+    const auto original = call(adapter::run<4>, {entitySprite(), identity});
+    auto changed = original;
+    changed.array[0] = Value::boolean(!original.array[0].number);
+    for (unsigned index : {1u, 2u, 3u}) {
+        auto mismatch = changed;
+        mismatch.array[index].text += "other";
+        require(
+            same(call(adapter::run<5>, {entitySprite(), identity, mismatch, Value::boolean(true)}),
+                 Value::boolean(false)) &&
+                same(call(adapter::run<4>, {entitySprite(), identity}), original),
+            "Mismatched Sprite must leave even earlier numeric fields untouched");
+    }
+    require(same(call(adapter::run<5>, {entitySprite(), identity, changed, Value::boolean(true)}),
+                 Value::boolean(true)) &&
+                same(call(adapter::run<4>, {entitySprite(), identity}), changed),
+            "Matching Sprite did not apply numeric fields");
+    nativeString(animation.data(), "Run");
+    require(same(call(adapter::run<5>, {entitySprite(), identity, original, Value::boolean(true)}),
+                 Value::boolean(false)),
+            "Local animation replacement was ignored");
     replica = false;
     const auto entityPlan = plan(2, names({"Position"}));
     rejects([&] { call(adapter::run<4>, {entitySprite(), entityPlan}); }, "Plan domains mixed");
@@ -675,7 +709,7 @@ int main() {
         jump(backend::entry::pickupSetPrice, reinterpret_cast<Address>(setPrice));
         vtable[damageMethod / 4] = reinterpret_cast<Address>(setDamage);
         FlushInstructionCache(GetCurrentProcess(), image, privateGameImageBytes);
-        for (unsigned type : {2, 3, 5, 1000})
+        for (unsigned type : {2, 3, 5, 9, 1000})
             checkFields(type, commonFields);
         checkFields(2, tears);
         checkFields(3, familiars);

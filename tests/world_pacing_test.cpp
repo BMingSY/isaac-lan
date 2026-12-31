@@ -1,6 +1,7 @@
 #include "net/world_pacing.h"
 #include "test_support.h"
 #include <deque>
+#include <iterator>
 
 using namespace isaac::lan;
 using namespace std::chrono_literals;
@@ -17,11 +18,35 @@ static void budget() {
                 !pacing.consume(1200, start + 10s),
             "Idle time accumulated stale burst credit");
     pacing.reserve(32768, start + 10s);
+    require(!pacing.canInterleave(240, start + 10s), "Motion bypassed a large recovery debt");
     require(!pacing.ready(1200, start + 10s + 5ms), "Recovery retry bypassed path debt");
     require(!pacing.consume(1200, start + 10s + 5ms), "Recovery bytes did not occupy the path");
     require(pacing.consume(1200, start + 11s), "Reliable recovery starved realtime indefinitely");
     pacing = {};
     require(pacing.consume(1200, start), "Generation reset retained old debt");
+    // At 256 KiB/s one step plus the capture lead earns about 10048 bytes.
+    // Protect the next slot if it has less than one extra sample to spare.
+    pacing.reserve(9900, start);
+    require(!pacing.canInterleave(240, start) && pacing.canInterleave(240, start + 1ms),
+            "Motion displaced the next core view or ignored spare tokens");
+
+    WorldPacing quiet;
+    // A drained path can remain just below 32 KiB/s for an entire quiet
+    // room. Recovery must depend on the current datagram's actual cost.
+    for (int i = 0; i < 8; ++i)
+        quiet.congested(start + i * 250ms);
+    const auto recovered = start + 7s;
+    quiet.delivery(240, 7000, 90, recovered);
+    require(quiet.bytesPerSecond() < 2 * WorldPacing::minimumRate &&
+                quiet.spareForRepair(240, recovered) &&
+                !quiet.spareForRepair(240, recovered + 250ms),
+            "Small repairs ignored available headroom or stale delivery evidence");
+    quiet.reserve(1800, recovered);
+    require(!quiet.spareForRepair(240, recovered) && quiet.spareForRepair(240, recovered + 40ms),
+            "Small repairs displaced the next capture while paying off a burst");
+    quiet.congested(recovered + 50ms);
+    require(!quiet.spareForRepair(240, recovered + 60ms),
+            "A repair exceeded the measured surplus over the minimum rate");
 }
 
 static void feedback() {
@@ -143,6 +168,61 @@ static void bottleneck() {
     require(delay / delivered < 0.2, "Realtime pacing retained excessive queue delay");
 }
 
+static void interruptedQueue() {
+    // A busy 32 KiB/s receiver under repeated quarter-second outages. The
+    // path buffers two seconds of idle credit. A receipt burst draining the
+    // backlog is not evidence of more sustained downstream capacity.
+    struct Receipt {
+        unsigned sent, decoded;
+        std::uint64_t bytes;
+    };
+    constexpr unsigned rate = 32 * 1024, packet = datagram::mtu, group = 2 * packet;
+    constexpr unsigned shards = 4, sample = 230, ipUdp = 28;
+    constexpr unsigned blackout = 250, period = 4000, oneWay = 45, measureAfter = 18000;
+    constexpr unsigned runSeconds = 120, hz = 30;
+    constexpr int burst = 2 * rate * 1000;
+    unsigned previous = 0, completed = 0, queued = 0;
+    int credit = burst;
+    std::uint64_t bytes = 0;
+    WorldPacing pacing;
+    std::deque<Receipt> pending;
+    for (unsigned i = 0; i < runSeconds * hz; ++i) {
+        const unsigned ms = i * 1000 / hz;
+        const auto origin = Clock::time_point{};
+        const auto now = origin + std::chrono::milliseconds(ms);
+        while (!pending.empty() && pending.front().decoded + oneWay <= ms) {
+            auto point = pending.front();
+            pending.pop_front();
+            const auto returned = point.decoded + oneWay;
+            pacing.delivery(point.bytes, point.decoded, returned - point.sent,
+                            origin + std::chrono::milliseconds(returned));
+        }
+        const auto full = pacing.canCapture(now) &&
+                          pending.size() * group < pacing.flightBudget(2 * oneWay) + group / shards;
+        if (!full && !pacing.canInterleave(sample, now))
+            continue;
+        const auto wire = full ? group : sample;
+        pacing.reserve(wire, now);
+        if (ms >= period && ms % period < blackout)
+            continue;
+        credit = std::min(burst, credit + static_cast<int>((ms - previous) * rate));
+        previous = ms;
+        credit -= static_cast<int>(wire - ipUdp * (full ? shards : 1)) * 1000;
+        bytes += wire;
+        if (!full)
+            continue;
+        const auto delay = static_cast<unsigned>(std::max(0, -credit)) / rate;
+        pending.push_back({ms, ms + oneWay + delay, bytes});
+        if (ms >= measureAfter) {
+            ++completed;
+            queued += delay;
+        }
+    }
+    require(completed >= 13 * (runSeconds - measureAfter / 1000),
+            "Repeated interruptions starved complete views");
+    require(queued < completed * 10, "Recovery probes repeatedly refilled a drained queue");
+}
+
 static void interruptedDelivery() {
     WorldPacing pacing;
     auto now = Clock::time_point{};
@@ -212,8 +292,70 @@ static void interruptedDelivery() {
 }
 
 static void noisyDelivery() {
-    WorldPacing pacing;
     const auto start = Clock::time_point{};
+    // The same rise in round trip time on opposite legs must not have
+    // the same effect on downstream capacity. Host and peer clocks have
+    // unrelated origins. A later sustained forward queue must still drain.
+    const auto delayed = [&](bool forward) {
+        WorldPacing path;
+        const auto peerOrigin = 9876543210ULL;
+        for (unsigned i = 0; i < 8; ++i) {
+            const unsigned sent = i * 150, extra = i < 3 ? 0 : 65;
+            const auto rtt = 80 + extra;
+            path.delivery(4200 * i, peerOrigin + sent + (forward ? extra : 0), rtt,
+                          start + std::chrono::milliseconds(sent + rtt));
+        }
+        return path;
+    };
+    const auto reverse = delayed(false);
+    require(reverse.bytesPerSecond() == WorldPacing::initialRate && !reverse.optionalBudget(),
+            "A slow return path cut downstream capacity or admitted extra detail");
+    require(delayed(true).bytesPerSecond() < WorldPacing::initialRate,
+            "Forward queue growth was treated as return-path jitter");
+
+    // Replay of the high-jitter link, relative to the first receipt. The
+    // downstream leg stayed within the configured jitter envelope throughout.
+    // Isolated fast returns must not cause successive cuts below the volume
+    // already sustained by this link.
+    WorldPacing varying;
+    for (int i = 0; i < 7; ++i)
+        varying.congested(start - (7 - i) * 250ms);
+    struct Receipt {
+        int arrivedMs, decodedMs, bytes, rttMs;
+    };
+    constexpr Receipt arrivals[] = {
+        {0, 0, 0, 47},
+        {126, 113, 2256, 106},
+        {157, 146, 3737, 71},
+        {239, 223, 7076, 52},
+        {299, 284, 8728, 45},
+        {356, 346, 10375, 69},
+        {405, 403, 12385, 85},
+        {462, 463, 14849, 75},
+        {576, 530, 17358, 121},
+        {631, 596, 19666, 111},
+        {725, 673, 22488, 138},
+        {767, 737, 24902, 113},
+        {838, 806, 26707, 117},
+        {891, 867, 28459, 104},
+        {958, 909, 30827, 104},
+        {1011, 982, 33095, 91},
+        {1126, 1073, 35276, 139},
+        {1129, 1113, 37419, 75},
+        {1259, 1199, 39642, 104},
+        {1341, 1280, 41565, 153},
+        {1375, 1337, 43263, 87},
+        {1520, 1515, 46573, 100},
+    };
+    for (const auto& receipt : arrivals)
+        varying.delivery(receipt.bytes, receipt.decodedMs, receipt.rttMs,
+                         start + std::chrono::milliseconds(receipt.arrivedMs));
+    const auto& last = arrivals[std::size(arrivals) - 1];
+    const auto delivered = last.bytes * 1000.0 / last.decodedMs;
+    require(varying.bytesPerSecond() >= delivered,
+            "Ordinary jitter pushed the budget below sustained delivery");
+
+    WorldPacing pacing;
     const auto sample = [&](int time, int rtt) {
         pacing.delivery(time * 25, time, rtt, start + std::chrono::milliseconds(time));
     };
@@ -416,12 +558,75 @@ static void receiverDelivery() {
         sample(80, static_cast<std::uint64_t>(0.8 * pacing.bytesPerSecond() / 20));
     require(pacing.bytesPerSecond() > limited * 2,
             "A busy path stopped probing when the downstream cap was lifted");
+
+    // A real queue cut on a slow connection must survive a few clean
+    // delivery windows. Never turn a constant 28 kB/s into compound growth.
+    WorldPacing slow;
+    for (int i = 0; i < 7; ++i)
+        slow.congested(now += 250ms);
+    auto receipt = [&](int rtt, std::uint64_t size) {
+        now += 150ms;
+        slow.delivery(bytes += size, milliseconds += 150, rtt, now);
+    };
+    receipt(80, 4200);
+    const auto beforeQueue = slow.bytesPerSecond();
+    for (int i = 0; i < 3; ++i)
+        receipt(145, 4200);
+    const auto drained = slow.bytesPerSecond();
+    require(drained < beforeQueue, "Persistent narrow queue did not reduce the rate");
+    for (int i = 0; i < 5; ++i)
+        receipt(80, 4200);
+    const auto probed = slow.bytesPerSecond();
+    require(probed > drained && probed <= drained + 2 * datagram::mtu,
+            "A cleared queue immediately refilled from repeated gain");
+    for (int i = 0; i < 34; ++i)
+        receipt(80, static_cast<std::uint64_t>(0.15 * slow.bytesPerSecond()));
+    require(slow.bytesPerSecond() > 2 * drained, "Old queue permanently capped a lifted limit");
+}
+
+static void deliveryTrend() {
+    const auto begin = Clock::time_point{};
+    // A 30 Hz burst first spends available link credit, then the receiver
+    // needs 80 ms to drain each group. The return leg stays at 45 ms.
+    WorldPacing surge;
+    surge.delivery(2000, 5000, 90, begin);
+    surge.delivery(4600, 5080, 137, begin + 80ms);
+    require(surge.bytesPerSecond() == WorldPacing::initialRate,
+            "One slow decode was mistaken for a growing queue");
+    surge.delivery(7200, 5160, 184, begin + 160ms);
+    require(surge.bytesPerSecond() >= 30000 && surge.bytesPerSecond() <= 32500 &&
+                !surge.optionalBudget(),
+            "A growing queue was allowed to age past the first delivery window");
+    // A reordered receipt can still be newer than the window's starting
+    // counters. It must not replace either point of the active trend.
+    WorldPacing reordered;
+    reordered.delivery(2000, 5000, 90, begin);
+    reordered.delivery(4600, 5080, 137, begin + 80ms);
+    reordered.delivery(3900, 5070, 165, begin + 100ms);
+    reordered.delivery(7200, 5160, 184, begin + 160ms);
+    require(reordered.bytesPerSecond() == surge.bytesPerSecond(),
+            "A stale receipt in the current window hid downstream growth");
+    WorldPacing reverse;
+    reverse.delivery(2000, 5000, 90, begin);
+    reverse.delivery(4600, 5033, 137, begin + 80ms);
+    reverse.delivery(7200, 5066, 184, begin + 160ms);
+    require(reverse.bytesPerSecond() == WorldPacing::initialRate,
+            "Delayed ACKs were counted as downstream queue growth");
+    WorldPacing outage;
+    outage.delivery(2000, 5000, 90, begin);
+    outage.delivery(4600, 5080, 137, begin + 80ms);
+    outage.delivery(7200, 5380, 184, begin + 380ms);
+    outage.delivery(9800, 5460, 231, begin + 460ms);
+    require(outage.bytesPerSecond() == WorldPacing::initialRate,
+            "A blackout was used as evidence of continuous queue growth");
 }
 
 int main(int argc, char** argv) {
     return runTests(argc, argv,
                     {{"budget", budget},
+                     {"interrupted-queue", interruptedQueue},
                      {"receiver-delivery", receiverDelivery},
+                     {"delivery-trend", deliveryTrend},
                      {"interrupted-delivery", interruptedDelivery},
                      {"noisy-delivery", noisyDelivery},
                      {"load-spike", loadSpike},

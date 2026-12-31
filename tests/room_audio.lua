@@ -77,3 +77,36 @@ listener.reset()
 listener.apply({ warning .. event(2, 100, laugh), {} }, 100)
 assert(#plays == 4 and plays[3] == laugh and plays[4] == laugh)
 print("PASS delayed room warnings, unseen serials, expiry and session reset")
+
+-- A fast pickup can overtake the full view containing another sound.
+-- Only its own serial is suppressed, including on duplicated packets.
+local pickup = 234
+local earlier, coin = event(20, 100, beep), event(21, 101, pickup)
+local quick = makeAudio({
+    sound_events = function(slot)
+        assert(slot == 1)
+        return earlier .. coin .. event(22, 102, laugh)
+    end,
+}, function()
+    return {
+        Play = function(_, id)
+            plays[#plays + 1] = id
+        end,
+    }
+end, laugh, { SOUND_PENNYPICKUP = pickup })
+assert(quick.preview(1, 102) == coin and not quick.preview(1, 105))
+plays = {}
+quick.playPreview(earlier, 102)
+quick.playPreview(coin, 99)
+quick.playPreview(coin, 105)
+quick.playPreview(coin:sub(2), 102)
+assert(#plays == 0)
+quick.playPreview(coin, 102)
+quick.playPreview(coin, 103)
+quick.apply({ earlier .. coin, {} }, 103)
+quick.playPreview(coin, 104)
+assert(#plays == 2 and plays[1] == pickup and plays[2] == beep)
+quick.reset()
+quick.apply({ coin, {} }, 102)
+quick.playPreview(coin, 102)
+assert(#plays == 3 and plays[3] == pickup)

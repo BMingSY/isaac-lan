@@ -5,9 +5,12 @@ import json
 import math
 from pathlib import Path
 
+from testing.delivery import distribution
+
 MAX_CORRECTION_SPEED = 120
 TIMESTAMP_RESOLUTION_SECONDS = 0.001
 MAX_RELEASE_EXCESS = 2
+CORRECTION_WINDOW_MS = 100
 
 
 def response_profile(weak_network):
@@ -43,6 +46,7 @@ def measure(path):
     correction_speeds, release_excess = [], []
     release_correction, reversal_correction, reversal_drift = [], [], []
     injected_preview, turn_movement = [], []
+    injected_movement, release_distance, turn_distance = [], [], []
     reversals = 0
     has_injection = "injected_ms" in rows[0]
     assert ("edge" in rows[0]) == has_injection, "Incomplete injected input columns"
@@ -104,18 +108,26 @@ def measure(path):
             if has_injection:
                 injected_preview.append(math.inf)
         dx, dy = row["x"] - previous["x"], row["y"] - previous["y"]
+        reversal = has_injection and old[0] * raw[0] + old[1] * raw[1] < 0
+        if has_injection and "correction_step" in row and (reversal or raw == (0, 0)):
+            distance = 0
+            for later in rows[i:]:
+                elapsed = round(later["time"] * 1000) - row["injected_ms"]
+                if later["edge"] != row["edge"] or elapsed >= CORRECTION_WINDOW_MS:
+                    break
+                distance += later["correction_step"]
+            (turn_distance if reversal else release_distance).append(distance)
         if raw != (0, 0):
             transition_steps.append(dx * raw[0] + dy * raw[1])
-            reversal = has_injection and old[0] * raw[0] + old[1] * raw[1] < 0
             reversals += int(reversal)
             if reversal and "correction_step" in row:
                 reversal_correction.append(row["correction_step"])
             movement_delay = math.inf
             # Keep the historical five-sample movement metric. An injected reversal
             # can coast for longer, up to the next change of direction.
-            for j in range(i, len(rows) if reversal else min(i + 5, len(rows))):
+            for j in range(i, len(rows) if has_injection else min(i + 5, len(rows))):
                 a, b = rows[j - 1], rows[j]
-                if reversal and b["edge"] != row["edge"]:
+                if has_injection and b["edge"] != row["edge"]:
                     break
                 if reversal:
                     # Travel along the old heading between the injected edge
@@ -125,8 +137,10 @@ def measure(path):
                 if (b["x"] - a["x"]) * raw[0] + (b["y"] - a["y"]) * raw[1] > 0.1:
                     if j < i + 5:
                         movement_delay = (b["time"] - row["time"]) * 1000
-                    if reversal:
-                        turn_movement.append(round(b["time"] * 1000) - row["injected_ms"])
+                    if has_injection:
+                        injected_movement.append(round(b["time"] * 1000) - row["injected_ms"])
+                        if reversal:
+                            turn_movement.append(injected_movement[-1])
                     break
             movement_delays.append(movement_delay)
         else:
@@ -144,6 +158,15 @@ def measure(path):
         assert injected_preview and reversals and releases, "Turns and releases are required"
         injection = {
             "injected_edges": len(injected_preview),
+            "injection_to_movement_ms": distribution(injected_movement)
+            if injected_movement
+            else None,
+            "missed_movement_edges": len(transition_steps) - len(injected_movement),
+            "release_correction_distance": distribution(release_distance)
+            if release_distance
+            else None,
+            "reversal_correction_distance": distribution(turn_distance) if turn_distance else None,
+            "correction_window_ms": CORRECTION_WINDOW_MS,
             "injection_to_preview_p95_ms": sorted(injected_preview)[
                 math.ceil(len(injected_preview) * 0.95) - 1
             ],
@@ -155,8 +178,10 @@ def measure(path):
             "max_injection_to_reversed_movement_ms": max(turn_movement, default=None),
             "releases": len(releases),
         }
+    errors = [r["replay_error"] for r in rows if r.get("replay_error", -1) >= 0]
     return {
         **injection,
+        "replay_error": distribution(errors) if errors else None,
         "render_samples": len(rows),
         "transitions": len(delays),
         "frames_with_unsent_input": unsent,

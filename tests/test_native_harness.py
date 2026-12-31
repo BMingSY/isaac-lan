@@ -186,6 +186,28 @@ def special_runner(tmp_path, monkeypatch):
     return runner, labs, output
 
 
+@pytest.mark.parametrize("rate", [30, 60])
+def test_response_uses_the_same_rate_for_input_and_acceptance(special_runner, monkeypatch, rate):
+    runner, _, output = special_runner
+    sys.argv.extend(["--case", "input-response", "--client-input-hz", str(rate)])
+
+    def observed(command, **kwargs):
+        assert command[command.index("--client-input-hz") + 1] == str(rate)
+        for role in ("host", "client"):
+            path = output / "engine" / role
+            path.mkdir(parents=True)
+            (path / "probe.log").write_text("network_engine_start=REQUESTED")
+            (path / "log.txt").write_text("LAN_NETWORK SPECIAL_CASE_PASS index=1")
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(runner, "run_engine", observed)
+    monkeypatch.setattr(runner, "measure_response", lambda path: {"samples": 820})
+    monkeypatch.setattr(runner, "response_passed", lambda result, hz=60: hz == rate)
+    assert runner.main() == 0
+    report = json.loads((output / "report.json").read_text())
+    assert report["input_response_passed"] and report["restored"]
+
+
 @pytest.mark.parametrize("case", ["home", "home-debug", "dogma-warning"])
 @pytest.mark.parametrize("lockstep", [False, True])
 def test_home_scenarios_prepare_azazel_before_launch(special_runner, monkeypatch, case, lockstep):

@@ -115,7 +115,16 @@ for _, controllers in ipairs({ { 0, 1 }, { 0, -1 }, { 1, 1 } }) do
             return {}
         end,
         net_gate = function(...)
-            assert(select("#", ...) == 6)
+            assert(select("#", ...) == 7)
+            for index, callback in ipairs({
+                _IsaacLanState.captureTransfer,
+                _IsaacLanState.apply,
+                _IsaacLanState.present,
+                _IsaacLanState.beginFloor,
+                _IsaacLanState.captureMotion,
+            }) do
+                assert(select(index + 2, ...) == callback)
+            end
             gates = gates + 1
             if cancelGate then
                 callbacks[ModCallbacks.MC_PRE_GAME_EXIT]()
@@ -134,8 +143,15 @@ for _, controllers in ipairs({ { 0, 1 }, { 0, -1 }, { 1, 1 } }) do
             phase = 0
         end,
     }
-    _IsaacLanState =
-        { reset = noop, capture = noop, apply = noop, present = noop, beginFloor = noop }
+    _IsaacLanState = {
+        reset = noop,
+        capture = noop,
+        captureTransfer = function() end,
+        apply = function() end,
+        present = function() end,
+        beginFloor = function() end,
+        captureMotion = function() end,
+    }
     _IsaacLanModules = {
         ["runtime/challenges"] = dofile(root .. "/src/bridge/runtime/challenges.lua"),
         ["compat/routes/challenge_goal"] = dofile(

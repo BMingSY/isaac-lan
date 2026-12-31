@@ -21,7 +21,7 @@ from game_profiles import build_profile, loader_versions, source_profile
 from build_release import release
 from check_release import FILES, LEGACY_FILES, check
 from extension_package import prepare_update
-from game_logs import freeze_probe_logs, probe_path, probe_text
+from game_logs import freeze_crash_dumps, freeze_probe_logs, probe_path, probe_text
 from check_performance import summarize
 from testing.engine import finalize_result
 from progress_fixture import LAYOUTS, MAGIC, PROFILE, checksum, patch, prepare
@@ -311,6 +311,25 @@ class EngineExitTests(unittest.TestCase):
 
 
 class GameLogTests(unittest.TestCase):
+    def test_isolated_game_and_extension_dumps(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lab = Path(directory)
+            profile = lab / "profile/Documents/My Games/Binding of Isaac Repentance+"
+            native = profile / "crash_dumps"
+            native.mkdir(parents=True)
+            game = "isaacv1.7.9b.J835-20261230-163802-42-91.dmp"
+            (profile / game).write_bytes(b"game")
+            (profile / game.replace("-42-", "-142-")).write_bytes(b"other")
+            (profile / "isaacv1-20261230-42-184-91.dmp").write_bytes(b"other")
+            (native / "native-42-1.dmp").write_bytes(b"native")
+            (native / "native-43-1.dmp").write_bytes(b"other")
+            frozen = lab / "frozen"
+            freeze_crash_dumps(lab, frozen, 42)
+            self.assertEqual(
+                {p.name: p.read_bytes() for p in (frozen / "crash_dumps").iterdir()},
+                {game: b"game", "native-42-1.dmp": b"native"},
+            )
+
     def test_launch_run_merge_and_pid_isolation(self):
         with tempfile.TemporaryDirectory() as directory:
             lab = Path(directory)

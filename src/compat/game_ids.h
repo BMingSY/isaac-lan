@@ -15,6 +15,7 @@ inline constexpr unsigned needle = 881;
 inline constexpr unsigned christmasPresent = 894;
 inline constexpr unsigned bomb = 4;
 inline constexpr unsigned laser = 7;
+inline constexpr unsigned projectile = 9;
 inline constexpr unsigned bloodPuppy = 802;
 inline constexpr unsigned hornfel = 906;
 inline constexpr unsigned hornyBoys = 920;

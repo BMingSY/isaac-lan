@@ -99,6 +99,26 @@ def test_mixed_recovery_ignores_backlog_and_uses_windows_clock_wrap():
     assert continuous["outside_stall_gap_ms"] == continuous["update_gap_ms"]
 
 
+def test_burst_recovery_counts_fresh_motion_separately_from_world_and_stalls():
+    from testing.delivery import mixed_delivery
+
+    host = "BW_STATE tick=60 ms=1000\nBW_STATE tick=62 ms=1150\nBW_STATE tick=90 ms=2100"
+    guest = """BW_STATE tick=60 ms=1010
+BW_MOTION tick=61 ms=1120 shots=3
+BW_MOTION tick=63 ms=1200 shots=3
+BW_STATE tick=62 ms=1240
+BW_STATE tick=90 ms=2150"""
+    result = mixed_delivery(host, guest, [], (0, 7, 1000), stall_ms=0, burst_ends=[7.1, 9.0])
+    burst = result["burst_recovery"]
+    assert result["first_fresh_view_ms"] is None
+    assert burst["runs"] == 2
+    assert burst["world"]["first_fresh_view_ms"]["samples"] == 1
+    assert burst["world"]["first_fresh_view_ms"]["mean"] == 140
+    assert burst["presentation"]["first_fresh_view_ms"]["mean"] == 100
+    assert not result["presentation"]["render_callback"]
+    assert result["presentation"]["outside_stall_gap_ms"]["max"] == 950
+
+
 def test_mixed_delivery_separates_injected_stalls_from_other_gaps():
     from testing.delivery import mixed_delivery
 

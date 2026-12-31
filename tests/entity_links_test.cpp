@@ -30,6 +30,14 @@ int main() {
         field<unsigned>(first, 0x28) = field<unsigned>(second, 0x28) = 965;
         field<int>(first, 0x20) = 17;
         field<int>(second, 0x20) = 81;
+        require(!empty(owner, layout), "Inactive object qualified as unlinked");
+        field<bool>(owner, layout.active) = true;
+        for (auto link : {layout.parent, layout.child, layout.spawner, layout.minecart}) {
+            require(empty(owner, layout), "Cleared object still marked linked");
+            field<Address>(owner, link) = first;
+            require(!empty(owner, layout), "Native link change went undetected");
+            field<Address>(owner, link) = 0;
+        }
         require(index(owner, layout) == -1, "Fresh owner already has a cart");
         restore(owner, layout, first, assign);
         restore(owner, layout, first, assign);

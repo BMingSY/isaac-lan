@@ -15,6 +15,8 @@ enum class Envelope : std::uint8_t {
     compatibility = 5,
     quality,
     detail,
-    delivered
+    delivered,
+    incomplete,
+    motion
 };
 } // namespace isaac::lan::datagram

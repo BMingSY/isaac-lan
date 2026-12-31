@@ -689,7 +689,8 @@ lifecycle = assert(_IsaacLanModules["runtime/session"])({
                 _IsaacLanState.captureTransfer,
                 _IsaacLanState.apply,
                 _IsaacLanState.present,
-                _IsaacLanState.beginFloor
+                _IsaacLanState.beginFloor,
+                _IsaacLanState.captureMotion
             )
         )
     end,

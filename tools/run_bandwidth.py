@@ -5,7 +5,6 @@ import argparse
 import json
 from pathlib import Path
 import re
-import time
 
 from game_logs import log_path
 from lab_profile import ProtectedLabs, idle, validate_labs
@@ -13,6 +12,7 @@ from testing import bandwidth, delivery
 from testing.engine import ROOT, configure_interrupts, engine_command, monitor_engine
 from testing.lockstep import check_lockstep
 from testing.lua import literal
+from testing.relay_clock import relay_time
 from testing.results import finish_run
 
 
@@ -24,6 +24,11 @@ def main():
     parser.add_argument("--extra-client", type=Path, action="append", default=[])
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--latency-ms", type=int, default=40, help="Added one-way delay")
+    parser.add_argument(
+        "--measure-delivery",
+        action="store_true",
+        help="Measure verified views and display updates in ordinary state-sync runs too",
+    )
     parser.add_argument(
         "--mixed",
         action="store_true",
@@ -38,7 +43,7 @@ def main():
     parser.add_argument(
         "--loaded",
         action="store_true",
-        help="Give each player 32 passive item copies and three familiars in a mixed run",
+        help="Give each player 32 passive item copies and three familiars",
     )
     parser.add_argument("--injected", action="store_true", help="Use the isolated probe loader")
     parser.add_argument("--lockstep", action="store_true")
@@ -48,6 +53,11 @@ def main():
         help="Measure state capture with two populated rooms, familiars and projectile pressure",
     )
     parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
+    parser.add_argument(
+        "--physical-input",
+        action="store_true",
+        help="Drive each isolated guest's preview and transmitted input with the same virtual gamepad",
+    )
     parser.add_argument(
         "--limit-from-start", action="store_true", help="Apply the first cap during connection"
     )
@@ -67,8 +77,11 @@ def main():
         parser.error("--weak-guests requires --mixed and at least one direct guest")
     if args.impairment and not args.mixed:
         parser.error("--impairment requires --mixed")
-    if args.loaded and not args.mixed:
-        parser.error("--loaded requires --mixed")
+    measure = args.mixed or args.measure_delivery
+    if args.measure_delivery and (args.lockstep or args.split_party):
+        parser.error("--measure-delivery requires a shared-room state-sync run")
+    if args.loaded and not measure:
+        parser.error("--loaded requires --mixed or --measure-delivery")
     if args.split_party:
         if args.lockstep or args.mixed or not 4 <= len(args.extra_client) + 2 <= 8:
             parser.error("--split-party requires 4 to 8 state-sync peers without --mixed")
@@ -81,6 +94,8 @@ def main():
         )
     except ValueError as e:
         parser.error(str(e))
+    if args.physical_input and (not measure or all(step["kind"] == "idle" for step in stages)):
+        parser.error("--physical-input needs --mixed or --measure-delivery and a moving stage")
     if args.mixed and (
         args.lockstep
         or not args.extra_client
@@ -100,6 +115,7 @@ def main():
     output.mkdir(parents=True, exist_ok=False)
     guard = ProtectedLabs(labs, output, roles=roles)
     report = {"passed": False, "mode": "lockstep" if args.lockstep else "state", "steps": stages}
+    report["physical_input"] = args.physical_input
     try:
         (output / "backup.json").write_text(json.dumps(guard.report(), indent=2))
         fixture = ROOT / "tests/state_bandwidth.lua"
@@ -107,10 +123,11 @@ def main():
         options = {
             "stages": stages,
             "lockstep": args.lockstep,
-            "mixed": args.mixed,
+            "measure": measure,
             "split": args.split_party,
             "projectileCount": bandwidth.PROJECTILES,
             "loaded": args.loaded,
+            "physicalInput": args.physical_input,
         }
         script.write_text(
             "_IsaacLanTest.bandwidth = "
@@ -145,10 +162,13 @@ def main():
         )
         if not args.injected:
             command.append("--automatic")
-        if args.split_party or args.mixed:
+        if args.physical_input:
+            command.append("--virtual-input")
+        if args.split_party or measure:
             command.append("--performance")
         if args.mixed:
             command.extend(("--independent-relays", str(args.weak_guests)))
+        if measure:
             anchor = delivery.windows_clock()
             report["clock_anchor"] = anchor
         if args.lockstep:
@@ -180,7 +200,7 @@ def main():
             pending = control.with_suffix(".tmp")
             pending.write_text(json.dumps(profile))
             pending.replace(control)
-            boundaries.append(time.monotonic())
+            boundaries.append(relay_time())
 
         report["returncode"] = monitor_engine(command, output / "engine.log", observe)
         if report["returncode"] or len(boundaries) != len(stages) + 1:
@@ -188,16 +208,17 @@ def main():
         result = json.loads((engine / "result.json").read_text())
         report["relay"] = result["relay_profile"]
         peer_links = roles[1 : args.weak_guests + 1]
-        if args.mixed:
+        if measure:
             delivery.check_clock(report, delivery.windows_clock())
+            report["delivery"] = {}
+            sources = (engine / "host/log.txt").read_text(errors="replace")
+        if args.mixed:
             links = result.get("relay_profiles", {"client": report["relay"]})
             if set(links) != set(peer_links):
                 raise ValueError("Unexpected relay assignment")
             report["weak_links"] = links
             report["impairment"] = impairment
             report["measured_profile"] = weak
-            report["delivery"] = {}
-            sources = (engine / "host/log.txt").read_text(errors="replace")
         for step in stages:
             step["peers"] = {}
         for index, role in enumerate(peer_links, 1):
@@ -215,29 +236,39 @@ def main():
                     step.setdefault("links", {})[role] = offered
         for role in roles:
             log = (engine / role / "log.txt").read_text(errors="replace")
+            if args.physical_input and role != "host" and "LAN_NETWORK BW_PAD verified" not in log:
+                raise ValueError(f"Missing native movement and firing on {role}")
             if args.loaded and "LAN_NETWORK BW_LOAD verified" not in log:
                 raise ValueError(f"Missing inventory and familiar coverage on {role}")
             if args.split_party and role != "host":
                 report.setdefault("delivery", {})[role] = delivery.update_gaps(
                     delivery.bandwidth_readings(log)
                 )
-            if args.mixed and role != "host":
+            if measure and role != "host":
                 # A direct peer shares the baseline's recovery observation
                 # windows but has no artificial stalls to exclude.
-                stall = weak["stall_ms"]
+                stall = weak.get("stall_ms", 0)
+                link = links.get(role) if args.mixed else report["relay"]
                 report["delivery"][role] = delivery.mixed_delivery(
                     sources,
                     log,
-                    links.get(role, report["relay"])["resume_times"],
+                    (link or report["relay"])["resume_times"],
                     anchor,
                     # The final phase releases the caps. The relay's exit
                     # settings no longer describe the measured blackout.
-                    stall_ms=stall if role in links or not stall else None,
+                    stall_ms=stall if link or not stall else None,
+                    burst_ends=(link or {}).get("downstream_burst_ends", ()),
                 )
             observations = bandwidth.observations(log, stages, split=args.split_party)
-            if args.mixed and role != "host":
-                for values, ages in zip(observations, bandwidth.arrival_ages(sources, log, stages)):
+            if measure and role != "host":
+                for values, ages, motion in zip(
+                    observations,
+                    bandwidth.arrival_ages(sources, log, stages),
+                    bandwidth.motion_updates(sources, log, stages),
+                    strict=True,
+                ):
                     values.update(ages)
+                    values["presentation"] = motion
             for step, values in zip(stages, observations):
                 step["peers"][role] = values
         if args.split_party:

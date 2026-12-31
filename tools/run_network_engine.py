@@ -14,9 +14,9 @@ from testing.engine import check_runtime_log, finalize_result
 from testing.lua import bundle_input, literal
 from game_profiles import build_profile, installer_payload, lab_profile
 from build_package import build as build_installer
-from game_logs import freeze_probe_logs, probe_text, log_path
+from game_logs import freeze_crash_dumps, freeze_probe_logs, probe_text, log_path
 from lab_profile import validate_labs, windows
-from testing.performance import summarize_tree
+from testing.performance import write_summary
 from testing.workshop import check_workshop
 from progress_fixture import LAYOUTS, prepare as prepare_progress_fixture
 
@@ -1397,11 +1397,7 @@ def main():
             # Protected runners restore the entire isolated profile afterward.
             # Preserve native diagnostics for this owned PID before that restore.
             if len(processes) > roles.index(role):
-                pid = processes[roles.index(role)]
-                for dump in (log_path(lab).parent / "crash_dumps").glob(f"*-{pid}-*.dmp"):
-                    frozen_dumps = out / "crash_dumps"
-                    frozen_dumps.mkdir(exist_ok=True)
-                    shutil.copy2(dump, frozen_dumps / dump.name)
+                freeze_crash_dumps(lab, out, processes[roles.index(role)])
             for suffix in ("txt", "csv"):
                 for path in (lab / "game").glob("lan-test-digest-*." + suffix):
                     shutil.copy2(path, out / path.name)
@@ -1419,11 +1415,9 @@ def main():
         for original, was_disabled in original_mod_states.items():
             if not was_disabled:
                 (original / "disable.it").unlink(missing_ok=True)
-        finalize_result(result, roles[: len(processes)])
         if args.performance:
-            (args.output / "performance-summary.json").write_text(
-                json.dumps(summarize_tree(args.output), indent=2) + "\n"
-            )
+            write_summary(args.output, result)
+        finalize_result(result, roles[: len(processes)])
         result["seconds"] = time.monotonic() - started
         (args.output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))

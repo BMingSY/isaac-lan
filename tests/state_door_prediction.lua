@@ -186,7 +186,7 @@ function _IsaacLanFrame()
     end
     return s
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(t, n, b)
         before(t, n, b)
         if t == 30 then
@@ -213,7 +213,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
         elseif t == 510 then
             assert(native.rooms_positions()["0"].index == away, "Host door did not finish")
         end
-    end, collect, restore, present, beginFloor)
+    end, collect, restore, present, beginFloor, ...)
 end
 
 return {

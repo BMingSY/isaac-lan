@@ -189,16 +189,27 @@ return function(fields)
                 local e = ref(v[Entity.id])
                 if e then
                     -- false denotes a locally owned follower link. Zero still clears a link.
-                    if v[Entity.parent] ~= false then
-                        link(e, "Parent", v[Entity.parent])
+                    local unchanged = env.linksEmpty
+                        and v[Entity.type] == types.ENTITY_PROJECTILE
+                        and v[Entity.parent] == 0
+                        and v[Entity.child] == 0
+                        and v[Entity.spawner] == 0
+                        and v[Entity.minecart] == 0
+                        and v[Entity.target] == 0
+                        and not e.Target
+                        and env.linksEmpty(e:GetSprite())
+                    if not unchanged then
+                        if v[Entity.parent] ~= false then
+                            link(e, "Parent", v[Entity.parent])
+                        end
+                        link(e, "SpawnerEntity", v[Entity.spawner])
+                        if v[Entity.child] ~= false then
+                            link(e, "Child", v[Entity.child])
+                        end
+                        link(e, "Target", v[Entity.target])
                     end
-                    link(e, "SpawnerEntity", v[Entity.spawner])
-                    if v[Entity.child] ~= false then
-                        link(e, "Child", v[Entity.child])
-                    end
-                    link(e, "Target", v[Entity.target])
                     if env.link then
-                        env.link(e, v, ref)
+                        env.link(e, v, ref, unchanged)
                     end
                 else
                     -- Native initialization can create poofs in the effect pool

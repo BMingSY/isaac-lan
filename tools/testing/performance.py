@@ -52,3 +52,12 @@ def summarize_tree(root):
         str(path.relative_to(root)): summarize(path)
         for path in sorted(root.rglob("performance.jsonl"))
     }
+
+
+def write_summary(root, result):
+    """A crash may truncate a metrics line. Keep the exit report and fail the run."""
+    try:
+        summary = summarize_tree(root)
+        (root / "performance-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    except (KeyError, OSError, TypeError, ValueError) as error:
+        result.setdefault("close_errors", []).append(f"Performance summary: {error}")

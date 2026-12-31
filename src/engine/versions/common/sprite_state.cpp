@@ -4,6 +4,7 @@
 #include "core/animation_pose.h"
 #include "net/protocol.h"
 #include "runtime/session.h"
+#include <algorithm>
 #include <bit>
 #include <bitset>
 #include <cmath>
@@ -234,6 +235,45 @@ State decode(lan::Reader& reader) {
     reader.finish();
     return state;
 }
+// Adjacent replicas often carry the exact same small pose. Reuse only the
+// validated decoder output. Paths point into our byte array, never Lua memory.
+// Native layers, cursors and resources are still inspected for every object.
+class PoseRead {
+    struct Memo {
+        std::array<std::uint8_t, 1024> bytes;
+        std::size_t length = 0;
+        State value;
+        bool borrowed = false;
+    };
+    Memo* borrowed = nullptr;
+    std::optional<State> local;
+
+  public:
+    PoseRead() = default;
+    PoseRead(const PoseRead&) = delete;
+    ~PoseRead() {
+        if (borrowed)
+            borrowed->borrowed = false;
+    }
+    const State& read(std::span<const std::uint8_t> source) {
+        static thread_local Memo memo;
+        if (memo.borrowed || source.empty() || source.size() > memo.bytes.size()) {
+            lan::Reader reader(source);
+            return local.emplace(decode(reader));
+        }
+        if (source.size() != memo.length ||
+            !std::equal(source.begin(), source.end(), memo.bytes.begin())) {
+            memo.length = 0;
+            std::copy(source.begin(), source.end(), memo.bytes.begin());
+            lan::Reader reader({memo.bytes.data(), source.size()});
+            memo.value = decode(reader);
+            memo.length = source.size();
+        }
+        borrowed = &memo;
+        memo.borrowed = true;
+        return memo.value;
+    }
+};
 // Validate native containers before any scalar write or native Reset. Borrowed
 // frame arrays remain owned by AnimationState throughout this synchronous call.
 void validateAnimation(Address state, const pose::State& value) {
@@ -343,8 +383,8 @@ int state(lua_State* L) {
             throw std::runtime_error("Only replicas apply visual state");
         std::size_t size = 0;
         const auto bytes = lua.checkString(L, 2, &size);
-        lan::Reader reader({reinterpret_cast<const std::uint8_t*>(bytes), size});
-        const auto value = decode(reader);
+        PoseRead poseRead;
+        const auto& value = poseRead.read({reinterpret_cast<const std::uint8_t*>(bytes), size});
         if (argc == 3 && lua.toBoolean(L, 3)) {
             // Another ANM2 owns the local animation cursors, shadow and layer layout.
             applyColorAndSpeed(s, value);

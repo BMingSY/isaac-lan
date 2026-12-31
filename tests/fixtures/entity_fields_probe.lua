@@ -127,7 +127,11 @@ return function(native, reference, schemas, host)
                     reference.encode(readSprite(s)), native.sprite_state(s)
                 writeSprite(s, original)
                 assert(native.sprite_state(s, state))
-                assert(native.sprite_fields_apply(s, spritePlan, changed))
+                local mismatch = reference.decode(bytes)
+                mismatch[2], mismatch[6] = mismatch[2] .. "_other", not mismatch[6]
+                assert(not native.sprite_fields_apply(s, spritePlan, mismatch, true))
+                assert(reference.encode(readSprite(s)) == bytes)
+                assert(native.sprite_fields_apply(s, spritePlan, changed, true))
                 assert(
                     reference.encode(readSprite(s)) == expected
                         and native.sprite_state(s) == expectedNative,
@@ -147,12 +151,12 @@ return function(native, reference, schemas, host)
         end
     end
     local function read(entity)
-        local typed = assert(object(entity))
+        local projectile = entity.Type == EntityType.ENTITY_PROJECTILE
         return {
             vector(entity.Position),
             vector(entity.Velocity),
             fields(entity, schemas.common),
-            fields(typed, schemas.byType[entity.Type]),
+            not projectile and fields(assert(object(entity)), schemas.byType[entity.Type]) or false,
             vector(entity.SpriteOffset),
             vector(entity.SpriteScale),
             entity.FrameCount,
@@ -166,9 +170,11 @@ return function(native, reference, schemas, host)
         for i, name in ipairs(schemas.common) do
             entity[name] = value[3][i]
         end
-        local typed = assert(object(entity))
-        for i, name in ipairs(schemas.byType[entity.Type]) do
-            typed[name] = value[4][i]
+        if value[4] then
+            local typed = assert(object(entity))
+            for i, name in ipairs(schemas.byType[entity.Type]) do
+                typed[name] = value[4][i]
+            end
         end
         entity.SpriteOffset, entity.SpriteScale =
             Vector(table.unpack(value[5])), Vector(table.unpack(value[6]))
@@ -191,7 +197,7 @@ return function(native, reference, schemas, host)
                         "Position",
                         "Velocity",
                         schemas.common,
-                        schemas.byType[kind],
+                        kind ~= EntityType.ENTITY_PROJECTILE and schemas.byType[kind] or false,
                         "SpriteOffset",
                         "SpriteScale",
                         "FrameCount",
@@ -277,7 +283,7 @@ return function(native, reference, schemas, host)
                             )
                             -- Reject the complete bad shape before changing any field.
                             local broken = reference.decode(expected)
-                            broken[1][1], broken[4] = broken[1][1] + 100, {}
+                            broken[1][1], broken[3] = broken[1][1] + 100, {}
                             assert(not pcall(native.entity_fields_apply, sprite, plan, broken))
                             assert(
                                 not pcall(
