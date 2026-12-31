@@ -280,7 +280,7 @@ Boss 演出事件使用独立序号和楼层／维度／房间身份。权威端
 
 Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；普通 `Game::StartRoomTransition` 同时选路并启动转场，不能直接作为客机结果回放接口。
 
-[`presentation_events`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/presentation.cpp) 保持每条八个 `u32` 的 Boss 出场载荷，按楼层、类型、维度和房间匹配后调用原生 `StartBossIntro`。加入已加载房间只订阅其未完成事件，沿用序号和 Boss ID；主机加入时在到达作用域内启动本机原生画面，客机通过权威视图接收。原始观看者决定动画时长。客机确认看到了该事件后，已接受视图中移除事件会截断剩余动画。房主持续暂停这个房间的战斗，直到仍在房间的观看者逐个确认本机画面已结束。投票通过也沿用同一结束确认。重复状态按房间与序号去重；等待和已参与名单由 [IntroBarrier](https://github.com/BMingSY/isaac-lan/blob/main/src/core/intro_barrier.h) 管理，完成／超时后不接受新订阅，退出清理名单。载荷字段和协议号不变，不同 DLL 由扩展指纹拒绝连接。
+[`presentation_events`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/presentation.cpp) 每条 Boss 出场事件包含八个网络字节序的 `u32`，按楼层、类型、维度和房间匹配后调用原生 `StartBossIntro`。加入已加载房间只订阅其未完成事件，沿用序号和 Boss ID；主机加入时在到达作用域内启动本机原生画面，客机通过权威视图接收。原始观看者决定动画时长。客机确认看到了该事件后，已接受视图中移除事件会截断剩余动画。房主持续暂停这个房间的战斗，直到仍在房间的观看者逐个确认本机画面已结束。投票通过也沿用同一结束确认。重复状态按房间与序号去重；等待和已参与名单由 [IntroBarrier](https://github.com/BMingSY/isaac-lan/blob/main/src/core/intro_barrier.h) 管理，完成／超时后不接受新订阅，退出清理名单。载荷字段和协议号不变，不同 DLL 由扩展指纹拒绝连接。
 
 [`finishBossIntro`](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/boss_intro.h) 只完成忏悔＋的 Boss versus 状态，不暴露 Lua 写内存接口。游戏的 `RoomTransition` 位于 `Game+0x1b83c`，模式／已用帧／持续帧在 `+0/+4/+8`，出场 Sprite 在 `+0x38`，Boss 标记在 `+0x238`。仅当标记有效且模式为 2 或 3 时操作：模式 2 清除 Sprite 主动画的播放位，再调用原生 `RoomTransition::Update`（RVA `0x440630`）完成音乐和演出收尾；模式 3 将已用帧推进到持续帧，再调用原生完成控制恢复。最多调用两次，不直接改写模式、不重新初始化房间，不分配或保留原生对象；其他转场完全不写入。主机在本机房间名单作用域内执行，客机在已提交视图的本机作用域内执行。
 
@@ -333,7 +333,9 @@ Lua `SetStage` 不能提供原生过场中延迟选层所需的来源房间；�
 
 [共享演出组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/presentation.cpp) 通过 [忏悔＋绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance_plus/presentation.cpp) 处理原生入场和本机视图。`StartBossIntro` RVA `0x43df80` 以 ECX 接收 `Game+0x1b83c` 的转场对象，两个栈参数是 Boss ID，清栈 8 字节。`Update` 为 `0x440630`，无栈参数；模式 2／3 对应入场与退出，`+0x238` 是完整 Boss ID，不能按 bool 读取。
 
-本机回放将转场 `+0x14/+0x18` 设置为当前房间／维度。仅当转场模式 `+0` 为 0 时，将 `+0x1c` 的动画类型设为普通步行（0）。进行中的转场保留原生动画类型。`Game+0x1bb74` 指向当前名单首位角色，角色移除时由游戏清空。帧同步在调用原生 `ChangeRoom` 前将该引用设为本次移动名单首位角色，保证入场落点与各端上一次播放的动画无关。事件保留既有 32 字节网络字节序、房间／楼层身份、序号去重和 90 帧有效期，队列上限 32 条。背景房间不占用本机画面。等待确认只暂停所属房间，断线或超时释放等待。帧同步以确认输入帧中各席位的动画状态为准。原生推进在房间模拟前执行一次，模拟期间的临时模式在正常或异常退出时恢复，不覆盖更新后的转场或已释放的 Game。
+本机回放将转场 `+0x14/+0x18` 设置为当前房间／维度。仅当转场模式 `+0` 为 0 时，将 `+0x1c` 的动画类型设为普通步行（0）。进行中的转场保留原生动画类型。`Game+0x1bb74` 指向当前名单首位角色，角色移除时由游戏清空。帧同步在调用原生 `ChangeRoom` 前将该引用设为本次移动名单首位角色，保证入场落点与各端上一次播放的动画无关。背景房间不占用本机画面。原生推进在房间模拟前执行一次，模拟期间的临时模式在正常或异常退出时恢复，不覆盖更新后的转场或已释放的 Game。
+
+两个后端都用 [`runtime::simulatedPeers()`](https://github.com/BMingSY/isaac-lan/blob/main/src/runtime/session.cpp) 读取当前模拟帧的真人席位掩码。首帧前恢复房间时使用会话的在线席位。创建和加入演出、跳过投票及等待结束确认都只计算同房真人，集合和原生房间更新仍使用完整角色名单。帧同步按确认输入帧中的观看状态解除暂停。事件队列上限为 32 条，[等待超时](https://github.com/BMingSY/isaac-lan/blob/main/src/core/intro_barrier.h)从首次入场起计算，超过 600 个逻辑帧后释放。
 
 客机完成确认后，主机在事件原房间借用对应角色名单，调用 `PlayerManager::SetControlsEnabled` RVA `0x5de560`：thiscall receiver 为 `Game+0x1baa8`，栈参数 true，清栈 4 字节。结束状态及 `Game+0x26630 >= 2` 的原生保护阻止恢复。房间 Boss 缓存为 `+0x1bb0/+0x1bb4`，敌人数为 `+0x12c8/+0x12cc`；特殊房间检查沿用原生描述符。
 

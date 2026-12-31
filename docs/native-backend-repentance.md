@@ -154,7 +154,7 @@ Hornfel／Horny Boys 的持有炸弹容器位于 `NPC+0xb40`，分别限定两�
 
 ## 入场演出与本机视图
 
-[演出绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/presentation.cpp) 为[共享演出组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/presentation.cpp) 提供原生入口、字段与 HUD 坐标。入场事件按房间、维度和楼层筛选，固定每条 32 字节、网络字节序，保留至多 32 条和 90 帧；客机按序号去重。背景房间只通知观看者，主机所在房间才占用本机转场画面；终局集合使用既有 Boss 兼容策略和房间调度。
+[演出绑定](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/repentance/presentation.cpp) 为[共享演出组件](https://github.com/BMingSY/isaac-lan/blob/main/src/engine/versions/common/presentation.cpp) 提供原生入口、字段与 HUD 坐标。入场事件按房间、维度和楼层筛选，每条 32 字节，使用网络字节序。观看名单和等待期限遵循[双版本共享规则](https://github.com/BMingSY/isaac-lan/blob/main/docs/native-backend.md#入场演出与本机视图)。客机按房间和序号去重，背景房间不占用本机画面。终局集合仍由 Boss 兼容策略和房间调度处理。
 
 | 原生操作 | 忏悔入口与布局 |
 | --- | --- |
