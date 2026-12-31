@@ -8,6 +8,16 @@
 #include <string>
 
 namespace isaac::lan {
+// A dual-stack listener sees IPv4 clients as ::ffff:a.b.c.d. Count the
+// header on the wire, so both ends agree on cumulative delivery bytes.
+inline constexpr std::size_t ipv4HeaderBytes = 20, ipv6HeaderBytes = 40;
+inline std::size_t datagramHeaderBytes(const ENetAddress& address) {
+    static constexpr std::array<enet_uint8, 12> mapped{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+    return address.family == ENET_ADDRESS_IPV6 &&
+                   std::memcmp(address.host6, mapped.data(), mapped.size()) != 0
+               ? ipv6HeaderBytes
+               : ipv4HeaderBytes;
+}
 // Authenticated platform accounts act as ENet endpoint addresses. These values
 // never go through DNS, Winsock or the wire protocol.
 inline ENetAddress accountAddress(std::uint64_t id) {

@@ -162,6 +162,7 @@ inline constexpr std::uint32_t playerAddCollectible = 0x32b260;
 inline constexpr std::uint32_t playerQueueItem = 0x32a500;
 inline constexpr std::uint32_t edensBlessingGranted = 0x382207;
 inline constexpr std::uint32_t pickupQueuedCollectible = 0x2c1610;
+inline constexpr std::uint32_t pickupCardTitleReturn = 0x2c1958;
 inline constexpr std::uint32_t playerReviveCollectible = 0x367370;
 inline constexpr std::uint32_t playerReviveTrinket = 0x3687c0;
 inline constexpr std::uint32_t managerGetItemConfig = 0x27930;

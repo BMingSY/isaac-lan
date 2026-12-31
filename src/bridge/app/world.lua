@@ -94,7 +94,13 @@ local entityCodec = component("sync/entity_codec")(
         return Isaac.GetRoomEntities()
     end),
     tethers,
-    modules["sync/combat_state"](fields, TearVariant, TearFlags, EntityFlag)
+    modules["sync/combat_state"](fields, TearVariant, TearFlags, EntityFlag, {
+        kind = EntityType.ENTITY_PROJECTILE,
+        bounce = ProjectileFlags and ProjectileFlags.BOUNCE,
+        normal = ProjectileVariant and ProjectileVariant.PROJECTILE_NORMAL,
+        grid = EntityGridCollisionClass and EntityGridCollisionClass.GRIDCOLL_BULLET,
+        free = EntityGridCollisionClass and EntityGridCollisionClass.GRIDCOLL_NONE,
+    })
 )
 local entity, sprite, applySprite, vec =
     entityCodec.capture, entityCodec.sprite, entityCodec.applySprite, entityCodec.vec
@@ -284,6 +290,7 @@ hits.present = performance.wrap("present.hits", hits.present)
 state.filterInput = doorPresentation.filterInput
 local motionPresentation = component("presentation/motion")(native, actorsPresentation, {
     doors = doorPresentation,
+    ricochet = modules["presentation/ricochet"](Vector, GridCollisionClass),
     stoneHeadType = EntityType.ENTITY_STONEHEAD,
     walkCollision = modules["presentation/walk_collision"](
         Vector,
@@ -315,8 +322,27 @@ local motionPresentation = component("presentation/motion")(native, actorsPresen
 })
 local audioPresentation = assert(modules["presentation/audio"])(native, function()
     return SFXManager()
-end, SoundEffect.SOUND_MOM_VOX_EVILLAUGH)
+end, SoundEffect.SOUND_MOM_VOX_EVILLAUGH, SoundEffect)
+local motionSample = component("sync/motion_sample")({
+    motionHealth = inventoryState.motionHealth,
+    native = native,
+    audio = audioPresentation,
+    items = itemPresentation,
+    vector = Vector,
+    track = motionPresentation.track,
+    projectile = EntityType.ENTITY_PROJECTILE,
+    player = function(index)
+        return Isaac.GetPlayer(index)
+    end,
+    frame = function()
+        return Game():GetRoom():GetFrameCount()
+    end,
+    shots = function()
+        return Isaac.FindByType(EntityType.ENTITY_PROJECTILE, -1, -1, false, false)
+    end,
+})
 local captureState = component("sync/capture")({
+    motionSample = motionSample,
     modStates = modules["api/public"].states.capture,
     challenge = function()
         return challenges and challenges.snapshot() or false
@@ -382,6 +408,7 @@ function state.captureTransfer(slot, tick, detailBudget, compactVisuals)
     performance.resources()
     return captureState.capture(slot, tick, true, detailBudget, compactVisuals)
 end
+state.captureMotion = captureState.motion
 local home = assert(modules["compat/routes/home"])(LevelStage, StageType)
 local floor = assert(modules["runtime/floor"])(native, home)
 local transitions = assert(modules["compat/transitions"])({
@@ -391,6 +418,8 @@ local transitions = assert(modules["compat/transitions"])({
     assert(modules["compat/routes/victory_lap"]),
 })
 local replica = component("sync/replica")({
+    motionSample = motionSample,
+    timeline = presentationTimeline,
     log = Isaac.DebugString,
     applyChallenge = function(value)
         if challenges then
@@ -431,6 +460,7 @@ local replica = component("sync/replica")({
     megaSatan = megaSatan,
     restoreActorRoster = component("sync/actor_roster")(native),
     applyInventory = applyInventory,
+    motionHealth = inventoryState.motionHealth,
     sameInventory = inventoryState.sameItems,
     actors = actorsPresentation,
     motion = motionPresentation,
@@ -471,9 +501,9 @@ end, function(animation, same, departureAnimations)
         actorsPresentation.departFloor(Isaac.GetPlayer(index), animation, same, departureAnimations)
     end))
 end)
-function state.apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
+function state.apply(bytes, tick, ack, betweenUpdates, stable, waitUs, paired, heldTicks)
     local applied, modStates, invalidated =
-        replica.apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
+        replica.apply(bytes, tick, ack, betweenUpdates, stable, waitUs, paired, heldTicks)
     if not applied then
         if invalidated then
             state.lastTick, state.modStates = nil, nil
@@ -483,13 +513,18 @@ function state.apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
     state.lastTick, state.modStates = tick, modStates
     return true
 end
-function state.present(input, sequence, detail)
+function state.present(input, sequence, detail, walking, sample, tick, ack, paired, heldTicks)
     greed.present()
     local status = _IsaacLanStatus()
     if native.api_info().ready == 1 then
         keeper.present(status.slot)
     end
-    return replica.present(input, sequence, detail)
+    local applied, count
+    if sample and status.pause == 0 then
+        applied, count = replica.acceptMotion(sample, tick, ack, paired, heldTicks)
+    end
+    replica.present(input, sequence, detail, walking)
+    return applied, count
 end
 state.actorPose = replica.actorPose
 state.gridState = replica.gridState

@@ -217,3 +217,133 @@ do
     close(zigzag.horizon, 0.1)
     assert(not zigzag.curved, "Inconsistent samples invented a turn")
 end
+
+-- Boundary traces at the actual authority capture phase. The shot gains
+-- one tangential step. Unknown or obstructed shots stay on
+-- ordinary reconciliation and may never be reflected just by proximity.
+do
+    local fields = dofile(root .. "/src/bridge/sync/fields.lua")
+    local wall, clear = 4, 0
+    local obstruction = false
+    local room = {
+        GetTopLeftPos = function()
+            return Vector(60, 140)
+        end,
+        GetBottomRightPos = function()
+            return Vector(580, 420)
+        end,
+        GetGridCollisionAtPos = function(_, p)
+            if p.X >= 580 or p.X < 60 or p.Y >= 420 or p.Y < 140 then
+                return wall
+            end
+            return obstruction and 3 or clear
+        end,
+    }
+    local probe = dofile(root .. "/src/bridge/presentation/ricochet.lua")(
+        Vector,
+        { COLLISION_NONE = clear, COLLISION_WALL = wall }
+    )
+    local trajectory = dofile(root .. "/src/bridge/presentation/motion.lua")(fields)({}, {}, {
+        vector = Vector,
+        room = function()
+            return room
+        end,
+        ricochet = probe,
+    })
+    for _, trace in ipairs({
+        { 576, 332, 8, 0, 568, 332, -8, 0 },
+        { 65, 337.5, -10, 1, 75, 339.5, 10, 1 },
+        { 341.5, 413.5, 1, 9, 343.5, 404.5, 1, -9 },
+        { 177.5, 147.5, 1, -11, 179.5, 158.5, 1, 11 },
+    }) do
+        local x, y, vx, vy, bx, by, rx, ry = table.unpack(trace)
+        local function series(size)
+            local shot
+            for t = -6, 0 do
+                local at = (t + 30) / 30
+                shot = trajectory.track(
+                    shot,
+                    Vector(x + t * vx, y + t * vy),
+                    Vector(vx, vy),
+                    at,
+                    t + 30,
+                    30,
+                    false,
+                    true,
+                    at,
+                    size
+                )
+            end
+            return shot
+        end
+        local shot = series(5)
+        assert(shot.impact and not series(false).impact)
+        local position = trajectory.sample(shot, 1 + 1 / 30)
+        close(position.X, bx)
+        close(position.Y, by)
+        shot = trajectory.track(
+            shot,
+            Vector(bx, by),
+            Vector(rx, ry),
+            1 + 1 / 30,
+            31,
+            30,
+            false,
+            true,
+            1 + 1 / 30,
+            5
+        )
+        assert(not shot.impact and not shot.curved)
+        position = trajectory.sample(shot, 1 + 2 / 30)
+        close(position.X, bx + rx)
+        close(position.Y, by + ry)
+        -- Even a tiny nonzero tangential velocity at the turnaround must
+        -- not pull a delayed replica back toward the wall for two ticks.
+        local anchor = series(5)
+        local delayed = trajectory.track(
+            anchor,
+            Vector(bx, by),
+            Vector(rx, ry - 0.000001),
+            1 + 1 / 30 + 0.15,
+            31,
+            30,
+            false,
+            true,
+            1 + 1 / 30,
+            5
+        )
+        assert(delayed.horizon > 0.15 and not delayed.curved)
+        local changed = trajectory.track(
+            series(5),
+            Vector(bx, by),
+            Vector(rx, ry + 1),
+            1 + 1 / 30 + 0.15,
+            31,
+            30,
+            false,
+            true,
+            1 + 1 / 30,
+            5
+        )
+        close(changed.horizon, 0.1)
+    end
+    obstruction = true
+    assert(not probe(room, 556, 330, 240, 0, 5, 30, 7 / 30))
+    obstruction = false
+    assert(not probe(room, 556, 396, 240, 240, 5, 30, 7 / 30))
+    local combat = dofile(root .. "/src/bridge/sync/combat_state.lua")(
+        fields,
+        {},
+        {},
+        {},
+        { kind = 9, bounce = 64, normal = 0, grid = 4, free = 0 }
+    )
+    local shot = { Variant = 0, SubType = 0, GridCollisionClass = 4, ProjectileFlags = 64 }
+    assert(combat(shot, 9, shot) == fields.combat.wallBounce)
+    shot.ProjectileFlags = 65
+    assert(combat(shot, 9, shot) == fields.combat.none)
+    shot.ProjectileFlags, shot.GridCollisionClass = 64, 0
+    assert(combat(shot, 9, shot) == fields.combat.wallBounce)
+    shot.GridCollisionClass = 5
+    assert(combat(shot, 9, shot) == fields.combat.none)
+end

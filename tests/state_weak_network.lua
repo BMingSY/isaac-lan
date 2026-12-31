@@ -88,7 +88,7 @@ function _IsaacLanFrame()
     end
     return status
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(tick, count, bytes)
         before(tick, count, bytes)
         local input = _IsaacLanTestInput.decode(bytes, 1)
@@ -185,10 +185,10 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             report("VIEW tick=" .. tick .. " ms=" .. native.api_info().nowMs)
         end
         return bytes, stable
-    end, function(bytes, tick, ack, betweenUpdates, stable)
+    end, function(bytes, tick, ack, betweenUpdates, stable, ...)
         -- Use one OS uptime clock for both processes. Exclude the fixture's
         -- second decode and verification work from the application timestamp.
-        local applied, invalidated = restore(bytes, tick, ack, betweenUpdates, stable)
+        local applied, invalidated = restore(bytes, tick, ack, betweenUpdates, stable, ...)
         if applied == false then
             return false, invalidated
         end
@@ -226,7 +226,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             previousTick = tick
             report("APPLY tick=" .. tick .. " ms=" .. appliedAt .. " ack=" .. ack)
         end
-    end, present, beginFloor)
+    end, present, beginFloor, ...)
 end
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_RENDER, function()
     if host or finished or not lastAuthority or verified < stopTick + 150 then

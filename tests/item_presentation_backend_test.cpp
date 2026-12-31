@@ -94,6 +94,24 @@ unsigned call(unsigned rva, void* receiver, std::initializer_list<unsigned> argu
             "Native item hook corrupted its stack or nonvolatile registers");
     return result.eax;
 }
+#ifdef ISAAC_LAN_TEST_REPENTANCE
+void pickupTitle(void* actor, unsigned returned) {
+    // Preserve EDI, set it to the collecting player and pass two strings
+    // with both HUD flags clear, exactly as the native card pickup does.
+    const unsigned char setup[]{0x57, 0x8b, 0x7c, 0x24, 8,    0x6a, 0,    0x6a, 0,
+                                0xff, 0x74, 0x24, 24,   0xff, 0x74, 0x24, 24};
+    const unsigned char finish[]{0x5f, 0xc2, 12, 0};
+    auto* site = image + returned - 5;
+    std::memcpy(site - sizeof(setup), setup, sizeof(setup));
+    site[0] = 0xe8;
+    const auto relative = backend::entry::hUDShowItemTextCustomUTF8 - returned;
+    std::memcpy(site + 1, &relative, sizeof(relative));
+    std::memcpy(site + 5, finish, sizeof(finish));
+    FlushInstructionCache(GetCurrentProcess(), site - sizeof(setup),
+                          sizeof(setup) + 5 + sizeof(finish));
+    call(returned - 5 - sizeof(setup), hud(), {word(actor), word("card"), word("description")});
+}
+#endif
 void __attribute__((fastcall)) constructSprite(void* sprite, void*) {
     std::memset(sprite, 0, 0x114);
     const auto token = ++nextToken;
@@ -639,6 +657,27 @@ int main() {
         invalidStyle.back() = 4;
         items::reset();
         require(!apply(invalidStyle) && texts == 1, "Unknown item style flags reached the HUD");
+
+        resetFixture();
+        constexpr auto cardTitle = backend::entry::pickupCardTitleReturn;
+        pickupTitle(players[1].data(), cardTitle);
+        const auto pickupPacket = collect(1);
+        require(texts == 0 && collect(0).empty() && !pickupPacket.empty(),
+                "Guest card pickup without a player update went to the host HUD");
+        items::reset();
+        replica = true;
+        localSlot = 1;
+        require(apply(pickupPacket) && apply(pickupPacket) && texts == 1 &&
+                    titleObserved == "card" && subtitleObserved == "description" && !styleObserved,
+                "Guest card title was lost, restyled or played twice");
+        resetFixture();
+        pickupTitle(players[1].data(), cardTitle + 64);
+        pickupTitle(image, cardTitle);
+        require(texts == 2 && collect(1).empty(),
+                "Unrelated HUD caller or unregistered actor claimed a pickup");
+        pickupTitle(players[0].data(), cardTitle);
+        require(texts == 3 && !collect(0).empty() && collect(1).empty(),
+                "Local pickup title lost its native audience");
 #endif
         resetFixture();
         for (int type : {1, 2, 3, 4}) {

@@ -377,6 +377,20 @@ int main() {
         checkBlendCapture();
         require(applyPose(one, packet).success && oneBefore.matches(one),
                 "Repeated Sprite pose changed resources, filters or self references");
+        {
+            auto read = [](sprite::PoseRead& pose, const std::string& bytes) -> const auto& {
+                return pose.read(
+                    {reinterpret_cast<const std::uint8_t*>(bytes.data()), bytes.size()});
+            };
+            auto transient = packet;
+            sprite::PoseRead first, nested;
+            const auto& cached = read(first, transient);
+            const std::string original(cached.layers[0].path);
+            transient.assign(transient.size(), 'x');
+            require(read(nested, emptyPacket).count == 0 && cached.count == 1 &&
+                        !original.empty() && cached.layers[0].path == original,
+                    "Nested restoration or expired source invalidated the preceding pose");
+        }
         for (unsigned length = 0; length < packet.size(); ++length)
             require(!applyPose(one, packet.substr(0, length)).success && oneBefore.matches(one),
                     "Truncated pose partially changed a native Sprite");

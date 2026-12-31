@@ -69,6 +69,7 @@ def main():
     parser.add_argument("--lanbot-seed", help="Eight-character seed for an unassisted LANBOT run")
     parser.add_argument("--port", type=int, default=30220)
     parser.add_argument("--latency-ms", type=int, default=75)
+    parser.add_argument("--client-input-hz", type=int, choices=(30, 60), default=60)
     parser.add_argument(
         "--relay-control",
         type=Path,
@@ -175,6 +176,8 @@ def main():
         "--hush-fixture",
         "--latency-ms",
         str(args.latency_ms),
+        "--client-input-hz",
+        str(args.client_input_hz),
         "--menu-port",
         str(args.port),
         "--scenario-timeout",
@@ -410,7 +413,9 @@ def main():
             peer["passed"] for peer in report["cases"]["input-response"].values()
         ):
             report["input_response"] = measure_response(output / "engine/client/log.txt")
-            report["input_response_passed"] = response_passed(report["input_response"])
+            report["input_response_passed"] = response_passed(
+                report["input_response"], args.client_input_hz
+            )
             report["passed"] = report["passed"] and report["input_response_passed"]
         if "victory-lap" in cases:
             lap = report["cases"]["victory-lap"]

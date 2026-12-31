@@ -6,7 +6,7 @@ local state = assert(_IsaacLanState)
 local frame, gate = _IsaacLanFrame, native.net_gate
 local linked, chosen, started, finished = false, false, false, false
 local began = Isaac.GetTime()
-local home, away, activeCase, direction
+local home, away, activeCase, direction, walkAt
 local firstSetup, spacing, walkAfter, walkUntil = 60, 90, 30, 75
 local guestCases, totalCases = 6, 8
 local invisibleDistance, fastest = 0, 0
@@ -17,6 +17,7 @@ local function log(event, data)
     data = data or {}
     data.event, data.time, data.role = event, Isaac.GetTime(), host and "host" or "client"
     Isaac.DebugString("LAN_HANDOFF " .. json.encode(data))
+    return data.time
 end
 local function upvalue(fn, key)
     for i = 1, 100 do
@@ -33,7 +34,7 @@ local doors = upvalue(state.render, "doorPresentation")
 local beginDoor, arriveDoor, drawDoor = doors.begin, doors.arrive, doors.render
 doors.begin = function()
     if not trace and not host then
-        trace = { case = activeCase, begin = Isaac.GetTime() }
+        trace = { case = activeCase, begin = Isaac.GetTime(), walk = assert(walkAt) }
     end
     return beginDoor()
 end
@@ -84,6 +85,9 @@ doors.render = function()
         if alpha <= 0 and trace.ready then
             trace.total_ms = now - trace.begin
             trace.ready_ms = trace.ready - trace.begin
+            -- A better prediction can start the preview earlier. Also
+            -- measure from the same input edge on both builds.
+            trace.walk_ready_ms = trace.ready - trace.walk
             trace.hold_ms = trace.ready - trace.draw
             trace.wait_ms = trace.wait
             trace.native_ms = trace.native
@@ -167,7 +171,7 @@ function _IsaacLanFrame()
         local index = math.floor((t - firstSetup) / spacing) + 1
         local elapsed = (t - firstSetup) % spacing
         if index ~= activeCase then
-            activeCase, direction = index, nil
+            activeCase, direction, walkAt = index, nil, nil
         end
         if
             index <= totalCases
@@ -190,7 +194,7 @@ function _IsaacLanFrame()
                     assert(nearest)
                     direction = buttons[nearest % 4 + 1]
                 end)
-                log("walk", { case = index, tick = t, ping = s.ping1 })
+                walkAt = log("walk", { case = index, tick = t, ping = s.ping1 })
             end
             held = direction
         end
@@ -218,7 +222,7 @@ function _IsaacLanFrame()
     native.test_gamepad(held)
     return s
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(t, n, bytes)
         before(t, n, bytes)
         if not host or not native.rooms_ready() then
@@ -260,5 +264,5 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 )
             end
         end
-    end, collect, restore, present, beginFloor)
+    end, collect, restore, present, beginFloor, ...)
 end

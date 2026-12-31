@@ -297,6 +297,29 @@ return function(fields)
             end
             return encode(worldSchema.pack(value), captureEncoded)
         end
-        return { capture = capture, reset = reset }
+        local function motion(slot, tick)
+            local epoch = native.net_floor_epoch()
+            local sharedTick = epoch == captureEpoch and tick == captureTick
+            local key = tostring(slot)
+            local location = (sharedTick and locations or native.rooms_positions())[key]
+            if not location then
+                return
+            end
+            local actor, room
+            if sharedTick and projectedRooms[location.dimension .. ":" .. location.index] then
+                actor = captureVisuals[native.rooms_heads()[key]]
+                room = roomState(slot, tick, epoch, location)
+            end
+            return deps.motionSample.capture(
+                slot,
+                location,
+                epoch,
+                sharedTick and captureStarted or deps.clock(),
+                actor,
+                room,
+                tick
+            )
+        end
+        return { capture = capture, motion = motion, reset = reset }
     end
 end

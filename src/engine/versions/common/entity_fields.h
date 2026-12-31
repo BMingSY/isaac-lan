@@ -128,7 +128,8 @@ inline const Field pickup[] = {
 };
 inline bool supported(unsigned type) {
     return type == compat::ids::entity::tear || type == compat::ids::entity::familiar ||
-           type == compat::ids::entity::effect || type == compat::ids::entity::pickup;
+           type == compat::ids::entity::effect || type == compat::ids::entity::pickup ||
+           type == compat::ids::entity::projectile;
 }
 inline const Field* find(unsigned type, std::string_view name) {
     if (type == spriteType) {
@@ -140,6 +141,9 @@ inline const Field* find(unsigned type, std::string_view name) {
     for (const auto& field : common)
         if (name == field.name)
             return &field;
+    // Projectile-specific setters remain owned by the game's Lua API.
+    if (type == compat::ids::entity::projectile)
+        return nullptr;
     const std::span<const Field> fields =
         type == compat::ids::entity::tear       ? std::span<const Field>(tear)
         : type == compat::ids::entity::familiar ? std::span<const Field>(familiar)

@@ -209,7 +209,7 @@ function _IsaacLanFrame()
     end
     return status
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(tick, count, bytes)
         before(tick, count, bytes)
         local case, at = phase(tick)
@@ -311,7 +311,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 record(player, native.rooms_heads()["1"], case, at)
             end)
         end
-    end, collect, restore, present, beginFloor)
+    end, collect, restore, present, beginFloor, ...)
 end
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_RENDER, function()
     if host or finished or not _IsaacLanStatus().prepared or not native.rooms_ready() then

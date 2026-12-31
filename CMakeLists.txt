@@ -439,6 +439,7 @@ if(BUILD_TESTING)
         isaac_add_lua_test(bridge.room-capture room_capture.lua)
         isaac_add_lua_test(bridge.motion-intervals motion_intervals.lua)
         isaac_add_lua_test(presentation.motion-recovery motion_recovery.lua)
+        isaac_add_lua_test(bridge.motion-sample motion_sample.lua)
         isaac_add_lua_test(presentation.npc-motion npc_motion.lua)
         isaac_add_lua_test(presentation.hit-events hit_events.lua)
         isaac_add_lua_test(presentation.hit-candidates hit_candidates.lua)
@@ -750,6 +751,7 @@ if(BUILD_TESTING)
         world-loss-probe
         world-small-emission
         sampled-compression
+        capture-overlap
         capture-demand
         delivery-backpressure
         delta-floor-boundary

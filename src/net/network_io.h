@@ -50,10 +50,12 @@ struct ConnectionPipe {
     SpscQueue<WorldTransfer::Trace, 8> traces;
     LatestMailbox<WorldPublication> publication;
     LatestMailbox<WorldDetail> detail;
+    LatestMailbox<WorldMotion> motion;
     std::atomic<WorldGeneration> generation{};
     std::atomic<std::uint64_t> coalescedInputs{0};
     std::atomic<int> minimumLatency{-1};
     std::atomic<bool> captureRequested{true};
+    std::atomic<bool> motionRequested{false};
     std::atomic<WorldCaptureBudget> captureBudget{};
     WorldObservation world;
     std::atomic<State> state;

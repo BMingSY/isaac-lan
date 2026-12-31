@@ -1300,6 +1300,35 @@ void inputAndProgress() {
     require(r.input() == input && !r.progress() && r.progress() == progress,
             "Input or progress round trip failed");
     r.finish();
+    // Launch packets carry the earned masks too. Old session archives stop
+    // just after the big-endian counters. Pin both lengths and the boundary
+    // between the two byte arrays independently of the reader.
+    progress.earned.achievements.back() = 1;
+    progress.earned.counters.front() = 2;
+    progress.earned.counters.back() = 0x80;
+    for (bool includeAwards : {false, true}) {
+        Writer launch(Message::start);
+        launch.progress(progress, includeAwards);
+        const auto awardOffset =
+            2 + progress.achievements.size() + progress.counters.size() * sizeof(std::uint32_t);
+        const auto counterOffset = awardOffset + progress.earned.achievements.size();
+        const auto expected =
+            includeAwards ? counterOffset + progress.earned.counters.size() : awardOffset;
+        require(launch.bytes.size() == expected && launch.bytes[1] == 1 &&
+                    launch.bytes[awardOffset - 4] == 0x80 && launch.bytes[awardOffset - 1] == 0,
+                "Incorrect progress wire length or counter byte order");
+        if (includeAwards)
+            require(launch.bytes[counterOffset - 1] == 1 && launch.bytes[counterOffset] == 2 &&
+                        launch.bytes.back() == 0x80,
+                    "Progress award masks shifted or truncated");
+        Reader restore(launch.bytes);
+        restore.u8();
+        auto wanted = progress;
+        if (!includeAwards)
+            wanted.earned = {};
+        require(restore.progress(includeAwards) == wanted, "Progress layout mismatch");
+        restore.finish();
+    }
     const auto menu = menuInput(input);
     require(menu.triggered == (input.triggered & menuActionMask) &&
                 menu.values[12] == input.values[12] && menu.values[15] == input.values[15],

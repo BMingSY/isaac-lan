@@ -5,7 +5,8 @@ return function(fields)
     local STALE_AFTER = 0.25
     local CONTACT_TICKS = 2
     local CONTACT_GRACE = (CONTACT_TICKS + 1) / 30
-    local function passedContact(contact, position, velocity, target)
+    local function passedContact(shot, target, tick)
+        local contact, position, velocity = shot.contact, shot.position, shot.velocity
         if not target or not velocity then
             return false
         end
@@ -14,9 +15,15 @@ return function(fields)
         -- and the target has moved clear of the tear's line of travel.
         local vx, vy = velocity[1], velocity[2]
         local x, y = position[1], position[2]
-        local across = (target[1] - x) * vy - (target[2] - y) * vx
+        local dx, dy = target[1] - x, target[2] - y
+        local reach = contact.radius * contact.radius
+        if dx * dx + dy * dy <= reach then
+            contact.overlapAt = tick
+            return false
+        end
+        local across = dx * vy - dy * vx
         return (x - contact.x) * vx + (y - contact.y) * vy > 0
-            and across * across > contact.radius * contact.radius * (vx * vx + vy * vy)
+            and across * across > reach * (vx * vx + vy * vy)
     end
     return function(deps)
         local ledger = deps.ledger()
@@ -114,10 +121,7 @@ return function(fields)
                 for id, shot in pairs(shots) do
                     local contact = shot.contact
                     local target = contact and targets[contact.target]
-                    if
-                        target
-                        and passedContact(contact, shot.position, shot.velocity, target.position)
-                    then
+                    if target and passedContact(shot, target.position, tick) then
                         -- Knockback can move the enemy before the damage
                         -- event is collected. Require the tear to survive
                         -- another authority view, with no matching event.
@@ -137,8 +141,9 @@ return function(fields)
             end
         end
         -- A preceding hit can push the target out of the predicted contact.
-        -- Only wait for a fresh authority tear still approaching that target
-        -- within two ticks, plus one tick for the damage event to follow.
+        -- Wait only for a fresh contact or one reachable in two ticks.
+        -- On the impact tick the engine can already deflect an overlapping
+        -- tear before the next view carries the damage event.
         local function contactPending(source, target, now)
             local shot, enemy = shots[source], targets[target]
             if
@@ -147,17 +152,23 @@ return function(fields)
             then
                 return false
             end
+            -- A deflection can clear the target one tick after contact,
+            -- just as the presentation timeout elapses. Give that impact
+            -- the same second view required to establish a miss above.
+            local contact = shot.contact
+            if contact.clearAt and contact.overlapAt == contact.clearAt - 1 then
+                return true
+            end
             local x = shot.position[1] - enemy.position[1]
             local y = shot.position[2] - enemy.position[2]
             local vx, vy = shot.velocity[1], shot.velocity[2]
-            return x * vx + y * vy < 0
-                and deps.contact(
-                    x,
-                    y,
-                    x + vx * CONTACT_TICKS,
-                    y + vy * CONTACT_TICKS,
-                    shot.contact.radius
-                )
+            return deps.contact(
+                x,
+                y,
+                x + vx * CONTACT_TICKS,
+                y + vy * CONTACT_TICKS,
+                contact.radius
+            )
         end
         local function present(motion, ref, now, _, _, status)
             assert(deps.native.combat_present())

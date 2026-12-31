@@ -8,10 +8,18 @@ namespace {
 namespace backend = repentance;
 namespace layout = backend::layout;
 using CustomText = void(__attribute__((thiscall)) *)(void*, const char*, const char*, bool, bool);
-void __attribute__((fastcall)) customText(void* hud, void*, const char* title, const char* subtitle,
-                                          bool sticky, bool curse) {
-    captureCustomText(hud, nullptr, title, subtitle,
+extern "C" __attribute__((used, fastcall)) void
+isaac_lan_repentance_text(void* hud, void* candidate, const char* title, const char* subtitle,
+                          bool sticky, bool curse) {
+    const auto caller = reinterpret_cast<Address>(__builtin_return_address(0));
+    captureCustomText(hud, pickupTitlePlayer(caller, candidate), title, subtitle,
                       (sticky ? stickyText : 0) | (curse ? curseText : 0));
+}
+// The J835 card pickup calls the HUD outside Player::Update with its
+// player in EDI. Pass it through the unused fastcall register, preserving
+// the native return address and all four stack arguments.
+__attribute__((naked)) void customText() {
+    __asm__ __volatile__("movl %edi, %edx\n\tjmp @isaac_lan_repentance_text@24");
 }
 void callCustomText(void* original, void* hud, void*, const char* title, const char* subtitle,
                     unsigned style) {
@@ -78,7 +86,8 @@ const Bindings bindings{
      backend::entry::bossOverlayShow,
      backend::entry::managerGetItemConfig,
      backend::entry::itemConfigGetCollectible,
-     backend::entry::itemConfigGetTrinket},
+     backend::entry::itemConfigGetTrinket,
+     backend::entry::pickupCardTitleReturn},
     backend::globals::game,
     backend::globals::manager,
     {{layout::game::stage, layout::game::stageType, layout::game::players,

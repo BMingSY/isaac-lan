@@ -45,15 +45,18 @@ local function verify(bytes, tick)
         return
     end
     local types = probe()
-    assert(
-        reference.encode(types) == reference.encode({ 2, 3, 5, 1000 }),
-        "Missing native field types: " .. table.concat(types, ",")
-    )
+    assert(reference.encode(types) == reference.encode({
+        EntityType.ENTITY_TEAR,
+        EntityType.ENTITY_FAMILIAR,
+        EntityType.ENTITY_PICKUP,
+        EntityType.ENTITY_PROJECTILE,
+        EntityType.ENTITY_EFFECT,
+    }), "Missing native field types: " .. table.concat(types, ","))
     assert(native.state_encode(reference.decode(bytes)) == bytes, "Native outer encoding differs")
     assert(reference.encode(native.state_decode(bytes)) == bytes, "Native outer decoding differs")
     verified = true
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return originalGate(capture, function(tick, ...)
         before(tick, ...)
         if tick == 60 then
@@ -76,6 +79,17 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             tear.FallingSpeed, tear.FallingAcceleration, tear.Height = 0, 0, -20
             tear.EntityCollisionClass = EntityCollisionClass.ENTCOLL_NONE
             tear.GridCollisionClass = EntityGridCollisionClass.GRIDCOLL_NONE
+            local shot = Isaac.Spawn(
+                EntityType.ENTITY_PROJECTILE,
+                0,
+                0,
+                position + Vector(-60, 0),
+                Vector.Zero,
+                nil
+            ):ToProjectile()
+            shot.FallingSpeed, shot.FallingAccel, shot.Height = 0, 0, -20
+            shot.EntityCollisionClass = EntityCollisionClass.ENTCOLL_NONE
+            shot.GridCollisionClass = EntityGridCollisionClass.GRIDCOLL_NONE
             local effect = Isaac.Spawn(
                 EntityType.ENTITY_EFFECT,
                 EffectVariant.CREEP_RED,
@@ -96,7 +110,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             verify(bytes, tick)
         end
         return result
-    end, present, beginFloor)
+    end, present, beginFloor, ...)
 end
 return {
     done = function()

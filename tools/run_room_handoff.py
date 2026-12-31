@@ -23,6 +23,11 @@ def main():
     parser.add_argument("--port", type=int, default=31980)
     parser.add_argument("--record", action="store_true")
     parser.add_argument("--heap-check", action="store_true")
+    parser.add_argument(
+        "--injected",
+        action="store_true",
+        help="Use the isolated injection backend and skip autoload validation",
+    )
     args = parser.parse_args()
     if not 0 <= args.latency_ms <= 500 or not 1024 <= args.port <= 65535:
         parser.error("Invalid latency or port")
@@ -41,7 +46,6 @@ def main():
         "--frontend",
         "--menu-start",
         "--virtual-input",
-        "--automatic",
         "--menu-port",
         str(args.port),
         "--latency-ms",
@@ -49,6 +53,8 @@ def main():
         "--scenario-timeout",
         "240",
     )
+    if not args.injected:
+        command.append("--automatic")
     if args.record:
         command += ["--native-record-both", "--frame-ms", "16"]
     if args.heap_check:
@@ -68,7 +74,12 @@ def main():
         report["engine"] = result
         samples = {}
         for role in ("host", "client"):
-            text = (output / "engine" / role / "log.txt").read_text(errors="replace")
+            path = output / "engine" / role / "log.txt"
+            if not result["pass"] and not path.is_file():
+                # Preserve the original startup error if this role never reached Lua.
+                samples[role] = []
+                continue
+            text = path.read_text(errors="replace")
             samples[role] = [
                 json.loads(line.split("LAN_HANDOFF ", 1)[1])
                 for line in text.splitlines()
@@ -86,6 +97,7 @@ def main():
                 for key in (
                     "total_ms",
                     "ready_ms",
+                    "walk_ready_ms",
                     "hold_ms",
                     "wait_ms",
                     "native_ms",

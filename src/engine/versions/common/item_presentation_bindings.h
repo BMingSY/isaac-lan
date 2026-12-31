@@ -13,6 +13,7 @@ struct Bindings {
         unsigned stringTableLookup, stringTableIndexed, gameAddPixelation, playerUpdateWavyCap;
         unsigned playerUsePill, playerUseCard, bossOverlayShow;
         unsigned managerGetItemConfig, itemConfigGetCollectible, itemConfigGetTrinket;
+        unsigned pickupCardTitleReturn = 0;
     } entry;
     unsigned game, manager;
     struct Layout {
@@ -52,6 +53,7 @@ struct Bindings {
     bool (*indexedTextInRange)(Address table, const std::string& category, int index);
 };
 extern const Bindings bindings;
+void* pickupTitlePlayer(Address caller, void* candidate);
 void captureCustomText(void* hud, void* actor, const char* title, const char* subtitle,
                        unsigned style);
 } // namespace isaac::engine::native_item_presentation

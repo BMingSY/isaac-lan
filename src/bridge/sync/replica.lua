@@ -35,7 +35,7 @@ return function(fields)
         local replicaRoom, receivedTick = nil, -1
         local actorVisuals, laserRefinements = {}, nil
         local confirmedGrids, confirmedRoomFrame
-        local appliedLocations
+        local appliedLocations, sampleContext
         local repairViews = 0
         local function locationIdentity(locations)
             local result = {}
@@ -71,9 +71,14 @@ return function(fields)
                 end
             end
             local prior = motion[v[Entity.id]]
+            local seed = (v[Entity.seed] or 0) & 0xffffffff
+            if prior and prior.seed ~= seed then
+                prior = nil
+            end
             local actor = v[Entity.type] == deps.playerType
             local position, velocity = vec(v[Entity.position]), vec(v[Entity.velocity])
             local m = prior or {}
+            m.seed = seed
             m.target, m.display, m.velocity, m.at, m.tick =
                 position, m.display or position, velocity, now, tick
             m.actor, m.controller = actor, actor and native.player_owner(e:ToPlayer()) or -1
@@ -91,7 +96,9 @@ return function(fields)
                 tick,
                 actor and 60 or 30,
                 not not v[Entity.npc],
-                v[Entity.type] == deps.projectileType and not v[Entity.compatibility]
+                v[Entity.type] == deps.projectileType and not v[Entity.compatibility],
+                nil,
+                v[Entity.combat] == fields.combat.wallBounce and e.Size
             )
             if not actor and motionPresentation.trackVisual then
                 m.visual = motionPresentation.trackVisual(m.visual, e, v, now)
@@ -119,6 +126,7 @@ return function(fields)
                 -- Reset before applying actors: room snapshots exclude player entities.
                 -- Clearing afterward used to lose the arrival's player motion record.
                 motion = {}
+                sampleContext = nil
                 replicaRoom = key
                 motionPresentation.reset()
                 if entityCodec.resetView then
@@ -126,16 +134,6 @@ return function(fields)
                 end
             end
             return roomChanged
-        end
-        local function hitPoints(inventory)
-            local hearts = inventory and inventory[Inventory.hearts]
-            local heart = fields.hearts
-            return hearts
-                and (
-                    (hearts[heart.red] or 0)
-                    + (hearts[heart.soul] or 0)
-                    + (hearts[heart.bone] or 0) * 2
-                )
         end
         local function restoreActors(value, now, tick)
             deps.restoreActorRoster(value.actors)
@@ -187,13 +185,11 @@ return function(fields)
                     deps.temporaryEffects.apply(p, actor[Actor.temporaryEffects])
                 end, 1))
                 local id = actor[Actor.entity][Entity.id]
-                local previous = lastInventory[id]
                 lastInventory[id] = inventory
                 applyEntity(p, actor[Actor.entity], now, tick)
                 local m = motion[id]
                 if m.prediction and m.controller == value.slot + 1 then
-                    local before, after = hitPoints(previous), hitPoints(inventory)
-                    m.lostHealth = before and after and after < before
+                    m.health = deps.motionHealth(inventory)
                 end
                 actorsPresentation.apply(p, actor)
                 poop.apply(p, actor[Actor.poop])
@@ -273,6 +269,7 @@ return function(fields)
                         applying = nil
                     end,
                     entities = deps.entities,
+                    linksEmpty = native.entity_links_empty,
                     link = entityCodec.link,
                     localEffect = entityCodec.localEffect,
                 })
@@ -368,7 +365,7 @@ return function(fields)
                 end
             end))
         end
-        local function commit(value, tick, ack)
+        local function commit(value, tick, ack, paired, heldTicks)
             if deps.hits then
                 deps.hits.confirm(value, tick, deps.now(), ref)
             end
@@ -388,7 +385,15 @@ return function(fields)
             for _, actor in ipairs(value.actors) do
                 local m = motion[actor[Actor.entity][Entity.id]]
                 if m and m.prediction and m.controller == value.slot + 1 then
-                    m.prediction:confirm(m.target, ack, m.velocity * 60, tick, m.lostHealth)
+                    m.prediction:confirm(
+                        m.target,
+                        ack,
+                        m.velocity * 60,
+                        tick,
+                        m.health,
+                        paired,
+                        heldTicks
+                    )
                 end
             end
             assert(native.rooms_with_player(value.slot, function()
@@ -398,13 +403,34 @@ return function(fields)
                 end
             end))
             assert(native.presentation_events(value.presentation))
-            itemPresentation.apply(value.slot, value.items)
+            -- A full view can arrive after a newer presentation sample.
+            -- Apply its gameplay, but do not erase a confirmed book animation
+            -- with an older pose. The first covering pose takes over normally.
+            local previous = sampleContext
+                and sampleContext.slot == value.slot
+                and sampleContext.epoch == value.epoch
+                and sampleContext
+            local overlay = previous and previous.overlay
+            itemPresentation.apply(value.slot, value.items, overlay and tick < overlay)
             if deps.applyChallenge then
                 deps.applyChallenge(value.challenge)
             end
             actorVisuals, receivedTick, laserRefinements =
                 value.actors, tick, value.laserRefinements
             confirmedGrids, confirmedRoomFrame = value.room[Room.grids], value.room[Room.frame]
+            if deps.motionSample then
+                sampleContext = {
+                    slot = value.slot,
+                    epoch = value.epoch,
+                    room = replicaRoom,
+                    frame = confirmedRoomFrame,
+                    tick = tick,
+                    latest = previous and math.max(tick, previous.latest) or tick,
+                    overlay = overlay and tick < overlay and overlay or nil,
+                    captured = value.captured,
+                    at = deps.timeline.captured() or deps.now(),
+                }
+            end
         end
         restoreActors = performance.wrap("apply.actors", restoreActors)
         restoreRoom = performance.wrap("apply.room", restoreRoom)
@@ -413,6 +439,7 @@ return function(fields)
         commit = performance.wrap("apply.commit", commit)
         local stableBytes, stableValue
         local function resetView()
+            sampleContext = nil
             if entityCodec.resetView then
                 entityCodec.resetView()
             end
@@ -431,7 +458,7 @@ return function(fields)
                 deps.roomPresentation.reset()
             end
         end
-        local function apply(bytes, tick, ack, betweenUpdates, stable, waitUs)
+        local function apply(bytes, tick, ack, betweenUpdates, stable, waitUs, paired, heldTicks)
             performance.resources()
             if floor.waiting() then
                 pendingBytes, pendingTick, pendingValue = nil, nil, nil
@@ -530,7 +557,7 @@ return function(fields)
             -- Reclaiming removed NPCs runs a native room update and can advance
             -- Greed waves. Finish the snapshot with the authoritative counter.
             greed.apply(value.greed)
-            commit(value, tick, ack)
+            commit(value, tick, ack, paired, heldTicks)
             appliedLocations = locationIdentity(value.locations)
             return true, value.modStates
         end
@@ -574,7 +601,28 @@ return function(fields)
             apply = apply,
             actorPose = actorPose,
             gridState = gridState,
-            present = function(input, sequence, detail)
+            acceptMotion = function(sample, tick, ack, paired, heldTicks)
+                if not sampleContext then
+                    return
+                end
+                local applied, count, age = deps.motionSample.apply(
+                    sample,
+                    tick,
+                    ack,
+                    sampleContext,
+                    motion,
+                    ref,
+                    deps.now(),
+                    paired,
+                    heldTicks
+                )
+                if applied and performance.enabled then
+                    performance.sample("motion.age", age)
+                    performance.counter("motion.projectiles", count)
+                end
+                return applied, count
+            end,
+            present = function(input, sequence, detail, walking)
                 if detail and laserRefinements then
                     deps.attachments.refine(detail, motion, ref, receivedTick, laserRefinements)
                 end
@@ -584,7 +632,8 @@ return function(fields)
                     actorVisuals,
                     motion,
                     ref,
-                    receivedTick
+                    receivedTick,
+                    walking
                 )
             end,
             resetView = function()

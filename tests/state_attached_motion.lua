@@ -226,7 +226,7 @@ function _IsaacLanFrame()
     end
     return status
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(
         capture,
         function(tick, count, bytes)
@@ -303,7 +303,8 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             end
         end,
         present,
-        beginFloor
+        beginFloor,
+        ...
     )
 end
 Isaac.AddCallback(owner, ModCallbacks.MC_POST_RENDER, function()

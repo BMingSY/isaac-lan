@@ -144,4 +144,32 @@ for _, phase in ipairs({ "spawn", "morph", "persistent" }) do
     assert(spawns == 2 and ok == (phase ~= "persistent"))
     assert(writes == (ok and 2 or 0) and bound == (ok and 1 or 0))
 end
+do
+    fixture.reset()
+    local projectile = entity(1, 9)
+    projectile[E.minecart] = 0
+    local skipped, reads = 0, 0
+    fixture.linksEmpty = function(e)
+        reads = reads + 1
+        return not (e.Parent or e.Child or e.SpawnerEntity or e.minecart)
+    end
+    fixture.link = function(e, v, ref, unchanged)
+        if unchanged then
+            skipped = skipped + 1
+        else
+            e.minecart = ref(v[E.minecart])
+        end
+    end
+    fixture.apply("0:1", { projectile })
+    local shot = fixture.ref(1)
+    assert(skipped == 1)
+    for _, name in ipairs({ "Parent", "Child", "SpawnerEntity", "minecart", "Target" }) do
+        shot[name] = fixture.ref(-1)
+        fixture.apply("0:1", { projectile })
+        assert(skipped == 1 and not shot[name], name)
+    end
+    projectile[E.spawner] = -1
+    fixture.apply("0:1", { projectile })
+    assert(shot.SpawnerEntity == fixture.ref(-1) and reads == 5)
+end
 print("Entity reconciliation preserves references and avoids repeated bindings")

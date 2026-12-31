@@ -268,7 +268,7 @@ function _IsaacLanFrame()
     end
     return s
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(t, n, b)
         before(t, n, b)
         tick = t
@@ -419,7 +419,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
                 end)
             end
         end
-    end, collect, restore, present, beginFloor)
+    end, collect, restore, present, beginFloor, ...)
 end
 
 return {

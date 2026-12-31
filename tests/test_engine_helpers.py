@@ -9,6 +9,19 @@ import pytest
 from testing import camera, movement, state_motion, performance, engine, workshop
 
 
+@pytest.mark.parametrize("code", [0, -1073741819])
+def test_truncated_performance_preserves_exit_evidence(tmp_path, code):
+    (tmp_path / "performance.jsonl").write_text('{"elapsed_ms":10}\n{"elapsed_ms":')
+    result = {"pass": True, "process_exit": {"client": {"exit_code": code}}}
+    performance.write_summary(tmp_path, result)
+    engine.finalize_result(result, ["client"])
+    assert result["scenario_pass"] and not result["pass"]
+    assert result["clean_exit"] == (code == 0)
+    assert result["process_exit"]["client"]["exit_code"] == code
+    assert not (tmp_path / "performance-summary.json").exists()
+    assert "Performance summary" in result["error"]
+
+
 @pytest.fixture
 def copies(tmp_path, monkeypatch):
     monkeypatch.delenv(workshop.OVERRIDE, raising=False)

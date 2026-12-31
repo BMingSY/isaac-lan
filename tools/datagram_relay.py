@@ -7,7 +7,8 @@ import select
 import socket
 import struct
 import threading
-import time
+
+from testing.relay_clock import relay_time
 
 
 IPV4_UDP_HEADERS = 20 + 8
@@ -48,6 +49,7 @@ class DatagramRelay:
         self.ipv4_link = False
         self.stall = (0, 0)
         self.resume_times = []
+        self.burst_ends = []
         self.downstream_bytes = self.upstream_bytes = self.connections = 0
         self.dropped = self.duplicates = self.max_packet_bytes = 0
         self.error = None
@@ -104,6 +106,7 @@ class DatagramRelay:
             "stall_every_ms": self.stall[0] * 1000,
             "stall_ms": self.stall[1] * 1000,
             "resume_times": list(self.resume_times),
+            "downstream_burst_ends": list(self.burst_ends),
             "dropped_datagrams": self.dropped,
             "duplicated_datagrams": self.duplicates,
             "max_datagram_bytes": self.max_packet_bytes,
@@ -122,7 +125,7 @@ class DatagramRelay:
         clients, upstream, pending = {}, {}, []
         rng = random.Random(103 + self.lane)
         sequence, queued = 0, 0
-        began = credited = time.monotonic()
+        began = credited = relay_time()
         credit = [float(DEFAULT_BURST)] * 2
         try:
             while not self.stop.is_set():
@@ -148,7 +151,7 @@ class DatagramRelay:
                             if address != self.target:
                                 continue
                             target, destination, direction = self.listener, upstream[source], 1
-                        now = time.monotonic()
+                        now = relay_time()
                         self.max_packet_bytes = max(self.max_packet_bytes, len(data))
                         if self.record:
                             # Timestamp, direction, payload length, complete UDP payload.
@@ -160,11 +163,19 @@ class DatagramRelay:
                             # Record only windows which actually suppressed downstream data.
                             if not self.resume_times or end > self.resume_times[-1]:
                                 self.resume_times.append(end)
+                        loss = self.loss
+                        dropped = end is None and loss.drop(direction, rng)
+                        # Keep real packet runs separate from periodic blackouts.
+                        # No extra RNG calls, including on the opposite direction.
                         if (
-                            end is not None
-                            or self.loss.drop(direction, rng)
-                            or queued + len(data) > 524288
+                            dropped
+                            and self.record
+                            and direction == 1
+                            and loss.packets > 1
+                            and not loss.remaining[direction]
                         ):
+                            self.burst_ends.append(now)
+                        if end is not None or dropped or queued + len(data) > 524288:
                             self.dropped += 1
                             continue
                         copies = 2 if rng.random() < self.duplicate else 1
@@ -176,7 +187,7 @@ class DatagramRelay:
                                 pending, (due, sequence, target, destination, direction, data)
                             )
                             queued += len(data)
-                now = time.monotonic()
+                now = relay_time()
                 rates = [self.upstream_bytes_per_second, self.downstream_bytes_per_second]
                 # The optional link profile charges IP and UDP headers as well as payloads.
                 # One MTU of burst credit prevents idle time from hiding a slow link.

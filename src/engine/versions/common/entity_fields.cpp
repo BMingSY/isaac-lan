@@ -10,6 +10,8 @@
 #include <limits>
 #include <new>
 #include <stdexcept>
+#include <string>
+#include <string_view>
 
 namespace isaac::entity_fields {
 namespace {
@@ -113,18 +115,22 @@ Address checkedSprite(lua_State* L) {
         throw std::runtime_error("Invalid native Sprite");
     return value;
 }
-void captureText(lua_State* L, Address value) {
-    if (!value) {
-        api.pushLString(L, "", 0);
-        return;
-    }
+std::string_view spriteText(Address value) {
+    if (!value)
+        return "";
     const auto size = at<unsigned>(value, bindings.layout.string.size);
     const auto capacity = at<unsigned>(value, bindings.layout.string.capacity);
     if (size > capacity || size > 1024)
         throw std::runtime_error("Invalid native Sprite string");
     const auto address =
         capacity <= bindings.layout.string.inlineCapacity ? value : at<Address>(value, 0);
-    api.pushLString(L, reinterpret_cast<const char*>(address), size);
+    if (!address)
+        throw std::runtime_error("Missing native Sprite text");
+    return {reinterpret_cast<const char*>(address), size};
+}
+void captureText(lua_State* L, Address value) {
+    const auto text = spriteText(value);
+    api.pushLString(L, text.data(), text.size());
 }
 void captureNumbers(lua_State* L, const properties::Field& field, Address entity, int memo) {
     const auto count = field.kind == Kind::color ? std::size(properties::colorOffsets) : 2;
@@ -351,11 +357,28 @@ void validatePacked(state_codec::Reader& reader, const Plan& plan, unsigned inde
         throw std::runtime_error("Only numeric entity fields can be packed");
     }
 }
-void validate(lua_State* L, const Plan& plan, unsigned index, int value, Values& values) {
+// The live sprite may have been changed by a native update or a local Mod.
+// Check its identity in the same traversal as the numeric fields. Never
+// retain a string view into the game or a Lua object across this call.
+struct SpriteMatch {
+    Address sprite;
+    bool same = true;
+};
+void validate(lua_State* L, const Plan& plan, unsigned index, int value, Values& values,
+              SpriteMatch* match = nullptr) {
     const auto& node = plan.nodes[index];
     if (node.array) {
-        if (api.type(L, value) != LuaType::table || api.rawLength(L, value) != node.count)
-            throw std::runtime_error("Entity field shape mismatch");
+        const bool tableValue = api.type(L, value) == LuaType::table;
+        const auto count = tableValue ? api.rawLength(L, value) : 0;
+        if (!tableValue || count != node.count) {
+            const std::string domain = plan.type == properties::spriteType
+                                           ? "Sprite"
+                                           : "Entity " + std::to_string(plan.type);
+            throw std::runtime_error(domain + " field shape mismatch at node " +
+                                     std::to_string(index) + ", expected " +
+                                     std::to_string(node.count) + ", got " +
+                                     (tableValue ? std::to_string(count) : "non-table"));
+        }
         auto child = index + 1;
         for (unsigned i = 1; i <= node.count; ++i) {
             const auto& member = plan.nodes[child];
@@ -363,7 +386,7 @@ void validate(lua_State* L, const Plan& plan, unsigned index, int value, Values&
             // have no native decoder or writer; only the parent shape matters.
             if (member.field || member.array) {
                 api.rawGetI(L, value, i);
-                validate(L, plan, child, api.getTop(L), values);
+                validate(L, plan, child, api.getTop(L), values, match);
                 pop(L);
             }
             child = member.next;
@@ -401,6 +424,15 @@ void validate(lua_State* L, const Plan& plan, unsigned index, int value, Values&
     case Kind::animationName:
         if (api.type(L, value) != LuaType::string || api.rawLength(L, value) > 1024)
             throw std::runtime_error("Invalid Sprite string");
+        if (match && match->same) {
+            const auto member = match->sprite + field.offset;
+            const auto address = field.kind == Kind::text
+                                     ? member
+                                     : at<Address>(member, bindings.layout.animationState.data);
+            std::size_t length = 0;
+            const auto expected = api.toString(L, value, &length);
+            match->same = spriteText(address) == std::string_view(expected, length);
+        }
         break;
     case Kind::boolean:
         if (api.type(L, value) != LuaType::boolean)
@@ -572,6 +604,13 @@ template <int Operation> int run(lua_State* L) {
                         {reinterpret_cast<const std::uint8_t*>(bytes), size});
                     validatePacked(reader, plan, 0, values);
                     reader.finish();
+                } else if (sprite && api.getTop(L) >= 4 && api.toBoolean(L, 4)) {
+                    SpriteMatch match{entity};
+                    validate(L, plan, 0, 3, values, &match);
+                    if (!match.same) {
+                        api.pushBoolean(L, false);
+                        return 1;
+                    }
                 } else
                     validate(L, plan, 0, 3, values);
                 apply(plan, entity, values);

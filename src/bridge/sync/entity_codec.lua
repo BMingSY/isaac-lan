@@ -55,6 +55,7 @@ return function(wire)
         local common, schema = schemas.common, schemas.byType
         local types = schemas.types
         local plans, packedPlans = {}, {}
+        local projectileFields, projectileAppearance
         if native.entity_fields_plan then
             for kind, names in pairs(schema) do
                 if type(kind) == "number" then
@@ -89,7 +90,10 @@ return function(wire)
                         false, -- Entity.tether
                         false, -- Entity.combat
                     }
-                    if native.entity_fields_encode then
+                    local projectile = kind == types.ENTITY_PROJECTILE
+                    if projectile then
+                        template[Entity.typed] = false
+                    elseif native.entity_fields_encode then
                         for _, field in ipairs({
                             Entity.common,
                             Entity.typed,
@@ -101,7 +105,20 @@ return function(wire)
                         end
                     end
                     plans[kind] = native.entity_fields_plan(kind, template)
-                    if plans[kind] and native.entity_fields_encode then
+                    if plans[kind] and projectile then
+                        -- Preserve the property order. The game's projectile
+                        -- setters run between ordinary fields and appearance.
+                        local body, appearance = {}, {}
+                        for i, field in ipairs(template) do
+                            local visual = i == Entity.offset
+                                or i == Entity.scale
+                                or i == Entity.color
+                            body[i] = not visual and field or false
+                            appearance[i] = visual and field or false
+                        end
+                        projectileFields = assert(native.entity_fields_plan(kind, body))
+                        projectileAppearance = assert(native.entity_fields_plan(kind, appearance))
+                    elseif plans[kind] and native.entity_fields_encode then
                         packedPlans[kind] = assert(native.entity_fields_plan(kind, {
                             common,
                             names,
@@ -250,8 +267,7 @@ return function(wire)
             end
             return known
         end
-        local function applySprite(s, v, npc, pedestal)
-            local checkAssets = npc or pedestal
+        local function prepareSprite(s, v, checkAssets, pedestal)
             local useLocalPose = false
             if s:GetFilename() ~= v[Sprite.path] then
                 if v[Sprite.path] == "" then
@@ -284,9 +300,19 @@ return function(wire)
                     s:RemoveOverlay()
                 end
             end
-            if spritePlan then
+            return useLocalPose
+        end
+        local function applySprite(s, v, npc, pedestal)
+            local checkAssets = npc or pedestal
+            local useLocalPose = false
+            -- Test the live filename and both animation names together with
+            -- the numeric fields. A mismatch has no side effects: run the
+            -- normal asset and animation handlers before applying the pose.
+            if spritePlan and not native.sprite_fields_apply(s, spritePlan, v, true) then
+                useLocalPose = prepareSprite(s, v, checkAssets, pedestal)
                 assert(native.sprite_fields_apply(s, spritePlan, v))
-            else
+            elseif not spritePlan then
+                useLocalPose = prepareSprite(s, v, checkAssets, pedestal)
                 s.FlipX, s.FlipY, s.Rotation = v[Sprite.flipX], v[Sprite.flipY], v[Sprite.rotation]
                 s.Scale = vec(v[Sprite.scale])
                 s.Offset = vec(v[Sprite.offset])
@@ -368,8 +394,12 @@ return function(wire)
                     false, -- Entity.tether
                     false, -- Entity.combat
                 }
+            if plan and kind == types.ENTITY_PROJECTILE then
+                object = e:ToProjectile()
+                value[Entity.typed] = fields(object, schema[kind])
+            end
             value[Entity.id] = id(e, kind)
-            value[Entity.combat] = combat and combat(e) or 0
+            value[Entity.combat] = combat and combat(e, kind, object) or 0
             value[Entity.sprite] = visual and sprite(s) or false
             local parent, child = e.Parent, e.Child
             value[Entity.parent], value[Entity.spawner] = id(parent), id(e.SpawnerEntity)
@@ -424,7 +454,11 @@ return function(wire)
                 end
             end
             local plan = plans[kind]
-            if plan then
+            if projectileFields and kind == types.ENTITY_PROJECTILE then
+                assert(native.entity_fields_apply(s, projectileFields, v))
+                writeFields(e:ToProjectile(), schema[kind], v[Entity.typed])
+                assert(native.entity_fields_apply(s, projectileAppearance, v))
+            elseif plan then
                 assert(native.entity_fields_apply(s, plan, v))
                 if packedPlans[kind] then
                     assert(type(v[Entity.nativeFields]) == "string", "Missing packed entity fields")
@@ -497,11 +531,13 @@ return function(wire)
             localEffect = localEffect,
             capture = entity,
             apply = applyEntity,
-            link = function(e, v, ref)
+            link = function(e, v, ref, unchanged)
                 if tethers and v[Entity.tether] then
                     tethers.link(e, v[Entity.tether], ref)
                 end
-                entityLinks.apply(e, v[Entity.minecart], ref)
+                if not unchanged then
+                    entityLinks.apply(e, v[Entity.minecart], ref)
+                end
                 entityLinks.applyHeld(e, v[Entity.held], ref)
                 if visualCompatibility and visualCompatibility.link then
                     visualCompatibility.link(

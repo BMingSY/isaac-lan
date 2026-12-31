@@ -63,9 +63,9 @@ class WorldRedundancy {
         return spare;
     }
     static constexpr auto feedbackInterval = std::chrono::milliseconds(500);
-    // On a rate-limited link, three smaller data pieces still tolerate one
+    // On a rate-limited link, smaller data pieces still tolerate one
     // erasure but need a smaller parity packet. Fall back after any discard.
-    bool splitPair(std::size_t bytes, double rate, Clock::time_point now) const {
+    bool splitGroup(std::size_t bytes, double rate, Clock::time_point now) const {
         constexpr unsigned minimumCompletions = 8;
         constexpr double packetSeconds = 0.025;
         return WorldShards::canSplit(bytes) && rate * packetSeconds < bytes && received &&

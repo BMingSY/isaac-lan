@@ -109,6 +109,9 @@ class Session {
     bool ready();
     bool publish(unsigned slot, WorldState state);
     bool captureRequested(unsigned slot) const;
+    bool motionRequested(unsigned slot) const;
+    bool publishMotion(unsigned slot, WorldMotion sample);
+    std::unique_ptr<WorldMotion> takeMotion(const WorldState& applied);
     WorldCaptureBudget captureBudget(unsigned slot) const;
     bool hasPendingState(std::uint32_t epoch) const;
     std::optional<WorldState> takeState();

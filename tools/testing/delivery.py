@@ -5,6 +5,8 @@ import json
 import math
 import re
 
+from testing.relay_clock import relay_time
+
 TICK_WRAP = 1 << 32
 TICK_RESOLUTION_MS = 16
 
@@ -153,7 +155,6 @@ def delivery_costs(engine):
 def windows_clock():
     """Pair the Windows tick counter with the relay's monotonic clock."""
     import subprocess
-    import time
 
     # Windows PowerShell exposes the low 32 bits of GetTickCount64. Take the
     # shortest of several round trips, excluding process startup and JIT work.
@@ -168,11 +169,11 @@ def windows_clock():
             raise RuntimeError("Cannot synchronize measurement clocks")
         samples = []
         for _ in range(8):
-            start = time.monotonic()
+            start = relay_time()
             process.stdin.write("sample\n")
             process.stdin.flush()
             tick = int(process.stdout.readline()) % TICK_WRAP
-            end = time.monotonic()
+            end = relay_time()
             samples.append((end - start, (start + end) / 2, tick))
         process.stdin.close()
     return min(samples)
@@ -207,6 +208,38 @@ def bandwidth_readings(text):
     return values
 
 
+def presentation_readings(guest_log):
+    """Monotonic latest-world or motion samples, one per display timestamp."""
+    events = []
+    greatest = -1
+    # Older recordings have only applied states and optionally motion samples.
+    # Never mix those timestamps with the render callback in a new recording.
+    displayed = "BW_DISPLAY " in guest_log
+    pattern = (
+        r"BW_DISPLAY tick=(\d+) ms=(\d+) motion=([01]) shots=(\d+)"
+        if displayed
+        else r"BW_(STATE|MOTION) tick=(\d+) ms=(\d+)(?: shots=(\d+))?"
+    )
+    for match in re.finditer(pattern, guest_log):
+        if displayed:
+            tick, at, source, shots = match.groups()
+            motion = source == "1"
+        else:
+            name, tick, at, shots = match.groups()
+            motion = name == "MOTION"
+        tick, at = int(tick), int(at)
+        if tick < 60 or tick <= greatest:
+            continue
+        greatest = tick
+        if events and at < events[-1][1]:
+            raise ValueError("Non-monotonic presentation time")
+        # Several updates in one rendering interval do not show extra frames.
+        if events and at == events[-1][1]:
+            events.pop()
+        events.append((tick, at, motion, int(shots or 0)))
+    return events
+
+
 def _recovery(host, guest, resumes, errors):
     """Wait for the first *new* verified tick, ignoring any queued old views."""
     samples, following, second = [], [], []
@@ -234,18 +267,33 @@ def _recovery(host, guest, resumes, errors):
     }
 
 
-def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None):
+def mixed_delivery(host_log, guest_log, resume_times, anchor, *, stall_ms=None, burst_ends=()):
     host, guest = bandwidth_readings(host_log), bandwidth_readings(guest_log)
+    shown = [(tick, at) for tick, at, _, _ in presentation_readings(guest_log)]
     resumes, errors = _resumes(host[0][1], resume_times, anchor)
     report = {
         "clock_uncertainty_ms": errors,
         **_recovery(host, guest, resumes, errors),
         **update_gaps(guest),
+        "presentation": {
+            "render_callback": "BW_DISPLAY " in guest_log,
+            **update_gaps(shown),
+        },
     }
     if stall_ms != 0 and not report["first_fresh_view_ms"]:
         raise ValueError("No complete recovery window in the mixed run")
     if stall_ms is not None:
         report.update(_outside_stalls(guest, resumes, errors, stall_ms))
+        report["presentation"].update(_outside_stalls(shown, resumes, errors, stall_ms))
+    if resumes:
+        report["presentation_recovery"] = _recovery(host, shown, resumes, errors)
+    if burst_ends:
+        ends, errors = _resumes(host[0][1], burst_ends, anchor)
+        report["burst_recovery"] = {
+            "runs": len(ends),
+            "world": _recovery(host, guest, ends, errors),
+            "presentation": _recovery(host, shown, ends, errors),
+        }
     return report
 
 

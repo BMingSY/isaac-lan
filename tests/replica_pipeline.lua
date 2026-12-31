@@ -49,15 +49,17 @@ local createReplica =
     dofile(root .. "/src/bridge/sync/replica.lua")(dofile(root .. "/src/bridge/sync/fields.lua"))
 local decodes, refreshItems = 0, nil
 local pointers = {}
+local inventory = dofile(root .. "/src/bridge/sync/inventory.lua")(
+    dofile(root .. "/src/bridge/sync/fields.lua")
+)({})
 local replica = createReplica({
     encode = codec.encode,
     decode = function(bytes)
         decodes = decodes + 1
         return codec.decode(bytes)
     end,
-    sameInventory = dofile(root .. "/src/bridge/sync/inventory.lua")(
-        dofile(root .. "/src/bridge/sync/fields.lua")
-    )({}).sameItems,
+    sameInventory = inventory.sameItems,
+    motionHealth = inventory.motionHealth,
     schema = schema,
     game = function()
         return {

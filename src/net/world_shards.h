@@ -1,6 +1,7 @@
 #pragma once
 #include "net/datagram_protocol.h"
 #include "net/protocol.h"
+#include <chrono>
 #include <map>
 
 namespace isaac::lan {
@@ -8,6 +9,7 @@ namespace isaac::lan {
 // same group against two erasures without retransmitting an old view.
 class WorldShards {
   public:
+    using Clock = std::chrono::steady_clock;
     static constexpr std::size_t shardSize = 1024, dataShards = 8, parityShards = 2;
     static constexpr std::size_t maxSize = maxWorldSize + 128;
     static constexpr std::size_t maxBuffered = 4 * maxWorldSize, maxViews = 8;
@@ -20,7 +22,11 @@ class WorldShards {
 
   private:
     static std::size_t dataCount(std::size_t bytes, bool compact) {
-        return compact ? smallViewShards : (bytes + shardSize - 1) / shardSize;
+        // Spend one extra data packet to shorten the repair. Further splits
+        // make decoding wait for more arrivals and increase the chance that
+        // two erasures will defeat the single repair.
+        const auto count = (bytes + shardSize - 1) / shardSize;
+        return compact ? count + 1 : count;
     }
     // A partial group balances its data across the same number of packets.
     // Its parity only needs the longest data shard in this group.
@@ -60,6 +66,8 @@ class WorldShards {
         std::array<std::array<std::uint8_t, shardSize>, parityShards> parity{};
     };
     struct View {
+        Clock::time_point progress{};
+        bool reported = false;
         bool compact = false;
         std::size_t size = 0, remaining = 0;
         std::vector<std::uint8_t> bytes;
@@ -71,12 +79,13 @@ class WorldShards {
     };
     std::map<std::uint32_t, View> pending;
     std::optional<std::uint32_t> completed;
+    Clock::time_point nextReport{};
 
   public:
     static bool canSplit(std::size_t bytes) {
         // Leave enough savings on the repair to pay for an extra datagram.
         constexpr auto minimumSize = datagram::mtu;
-        return bytes >= minimumSize && bytes <= 2 * shardSize;
+        return bytes >= minimumSize && smallView(bytes);
     }
     static bool needsBoundary(std::size_t bytes) {
         // Smaller pieces may be combined by ENet. Flush between adjacent
@@ -92,7 +101,7 @@ class WorldShards {
     static std::size_t initialBurst(std::size_t bytes, bool compact = false) {
         constexpr std::size_t maxBurst = 4;
         const auto data = dataCount(bytes, compact);
-        return data > maxBurst ? 0 : std::min(data + 1, maxBurst);
+        return compact ? data + 1 : data > maxBurst ? 0 : std::min(data + 1, maxBurst);
     }
     static bool isParity(std::span<const std::uint8_t> packet) {
         return packet.size() >= headerSize && packet[headerSize - 1] >= dataShards;
@@ -117,7 +126,57 @@ class WorldShards {
     void reset() {
         pending.clear();
         completed.reset();
+        nextReport = {};
         quality = {};
+    }
+    // A short group normally arrives in a single burst. Give reordered
+    // pieces and repairs time to arrive and retain them for a late decode.
+    std::optional<std::uint32_t> incomplete(Clock::time_point now) {
+        constexpr auto reorderGrace = std::chrono::milliseconds(45);
+        constexpr auto reportInterval = std::chrono::milliseconds(100);
+        constexpr auto stale = std::chrono::milliseconds(250);
+        if (pending.empty() || now < nextReport)
+            return {};
+        auto candidate = pending.rbegin();
+        const auto& latest = candidate->second;
+        if (latest.reported)
+            return {};
+        if (!smallView(latest.size)) {
+            // A paced view can spend longer than the grace interval in
+            // flight. Only the last repair of a single group proves the
+            // sender has reached its tail. Never look behind a paced view.
+            constexpr auto tail = 1u << (dataShards + parityShards - 1);
+            if (latest.groups.size() != 1 || !(latest.groups.front().present & tail) ||
+                now - latest.progress < reorderGrace)
+                return {};
+        } else if (now - latest.progress < reorderGrace) {
+            // Seeing the first piece of the next burst need not hide a
+            // preceding loss. Only cross one burst, and only when a repair
+            // from its tail has arrived. A lone delayed data piece is not
+            // evidence that the sender has finished a group.
+            if (++candidate == pending.rend())
+                return {};
+            const auto& previous = candidate->second;
+            if (previous.reported || !smallView(previous.size) ||
+                !(previous.groups.front().present >> dataShards) ||
+                now - previous.progress < reorderGrace)
+                return {};
+        }
+        auto& [tick, view] = *candidate;
+        if (now - view.progress >= stale)
+            return {};
+        view.reported = true;
+        nextReport = now + reportInterval;
+        return tick;
+    }
+    // A single-packet or reliable decode can supersede a partial shard group.
+    void decoded(std::uint32_t tick) {
+        if (!completed || tick > *completed) {
+            completed = tick;
+            const auto end = pending.upper_bound(tick);
+            quality.discarded += std::distance(pending.begin(), end);
+            pending.erase(pending.begin(), end);
+        }
     }
     template <class Send>
     static void send(std::uint32_t id, std::span<const std::uint8_t> bytes, Send emit,
@@ -154,7 +213,8 @@ class WorldShards {
                 output(dataShards + 1, std::span(parity[1]).first(width));
         }
     }
-    std::optional<std::vector<std::uint8_t>> receive(std::span<const std::uint8_t> packet) {
+    std::optional<std::vector<std::uint8_t>> receive(std::span<const std::uint8_t> packet,
+                                                     Clock::time_point now = Clock::now()) {
         Reader reader(packet);
         const auto id = reader.u32(), size = reader.u32();
         const auto groupTag = reader.u16();
@@ -201,6 +261,7 @@ class WorldShards {
         auto& group = view.groups[groupIndex];
         if (group.complete || (group.present & (1u << index)))
             return {};
+        view.progress = now;
         const auto payload = packet.subspan(headerSize);
         if (index < count)
             std::copy(payload.begin(), payload.end(), view.bytes.begin() + offset);

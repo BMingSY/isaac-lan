@@ -38,6 +38,37 @@ local function phase(t)
     end
     return #stages + 1, "end"
 end
+local function actions(t)
+    local _, kind = phase(t)
+    if kind == "action" or kind == "stress" then
+        local off = cfg.peerIndex
+        return walk[(math.floor(t / walkTicks) + off * 2) % #walk + 1],
+            fire[(math.floor(t / aimTicks) + off) % #fire + 1]
+    end
+end
+-- The regular bandwidth test substitutes the serialized controls. For
+-- prediction measurements the native preview must see the same transitions.
+local drivePad = scenario.physicalInput and not host
+local padButtons = {
+    [ButtonAction.ACTION_LEFT] = 0x0004,
+    [ButtonAction.ACTION_UP] = 0x0001,
+    [ButtonAction.ACTION_RIGHT] = 0x0008,
+    [ButtonAction.ACTION_DOWN] = 0x0002,
+    [ButtonAction.ACTION_SHOOTRIGHT] = 0x2000,
+    [ButtonAction.ACTION_SHOOTDOWN] = 0x1000,
+    [ButtonAction.ACTION_SHOOTLEFT] = 0x4000,
+    [ButtonAction.ACTION_SHOOTUP] = 0x8000,
+}
+local lastButtons, padVerified
+local function updatePad()
+    local dir, aim = actions(tick)
+    local buttons = dir and (padButtons[dir] | padButtons[aim]) or 0
+    if buttons ~= lastButtons then
+        report(("BW_PAD tick=%d ms=%d buttons=%d"):format(tick, native.api_info().nowMs, buttons))
+        native.test_gamepad(buttons)
+        lastButtons = buttons
+    end
+end
 local followers = {
     CollectibleType.COLLECTIBLE_BROTHER_BOBBY,
     CollectibleType.COLLECTIBLE_SISTER_MAGGY,
@@ -85,7 +116,7 @@ local function sample(s)
     local now = native.api_info().nowMs
     t0 = t0 or now
     if lastTick ~= t then
-        if scenario.mixed or scenario.split then
+        if scenario.measure or scenario.split then
             report(
                 ("BW_STATE tick=%d ms=%d begin_us=%d end_us=%d decoded_us=%d"):format(
                     t,
@@ -167,6 +198,9 @@ function _IsaacLanFrame()
             report("BW_READY " .. s.slot)
         end
         sample(s)
+        if drivePad then
+            updatePad()
+        end
         if host and tick >= ending + settleTicks and not done then
             assert(native.net_command(commands.saveExit))
             done = true
@@ -296,54 +330,92 @@ local function splitParty(t)
     populate(remote, remoteShots)
     populated = true
 end
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     local samples = 0
+    local lastDisplay = -1
     local function controls()
-        local t = scenario.lockstep and samples or tick
-        samples = samples + 1
-        local _, kind = phase(t)
-        if kind == "idle" or kind == "end" then
-            return input.neutral
-        end
-        local off = cfg.peerIndex
-        local dir = walk[(math.floor(t / walkTicks) + off * 2) % 4 + 1]
-        local aim = fire[(math.floor(t / aimTicks) + off) % 4 + 1]
-        return input.buttons((scenario.split and 0 or (1 << dir)) | (1 << aim))
-    end
-    return gate(controls, function(t, n, bytes)
-        before(t, n, bytes)
-        if not (host or scenario.lockstep) then
-            return
-        end
-        if scenario.split then
-            splitParty(t)
-            return
-        end
-        controlDoors(t)
-        local heads = native.rooms_heads()
-        for slot = 0, count - 1 do
-            local player = Isaac.GetPlayer(heads[tostring(slot)])
-            assert(not player:IsDead() and not player:IsCoopGhost())
-            player:SetMinDamageCooldown(cooldown)
-            if scenario.loaded and t == loadTick then
-                for _, item in ipairs(passives) do
-                    for _ = 1, copies do
-                        player:AddCollectible(item, 0, false)
+        if drivePad then
+            local bytes = capture()
+            if not padVerified then
+                local dir, aim = actions(tick)
+                if dir then
+                    local values = input.decode(bytes).values
+                    if values[dir] > 0 and values[aim] > 0 then
+                        report("BW_PAD verified")
+                        padVerified = true
                     end
                 end
-                addFollowers(player)
             end
+            return bytes
         end
-        local _, kind = phase(t)
-        if kind == "stress" then
-            pressure(t, shots)
-        elseif #shots > 0 then
-            for _, ptr in ipairs(shots) do
-                if ptr.Ref then
-                    ptr.Ref:Remove()
+        local t = scenario.lockstep and samples or tick
+        samples = samples + 1
+        local dir, aim = actions(t)
+        if not dir then
+            return input.neutral
+        end
+        return input.buttons((scenario.split and 0 or (1 << dir)) | (1 << aim))
+    end
+    return gate(
+        controls,
+        function(t, n, bytes)
+            before(t, n, bytes)
+            if not (host or scenario.lockstep) then
+                return
+            end
+            if scenario.split then
+                splitParty(t)
+                return
+            end
+            controlDoors(t)
+            local heads = native.rooms_heads()
+            for slot = 0, count - 1 do
+                local player = Isaac.GetPlayer(heads[tostring(slot)])
+                assert(not player:IsDead() and not player:IsCoopGhost())
+                player:SetMinDamageCooldown(cooldown)
+                if scenario.loaded and t == loadTick then
+                    for _, item in ipairs(passives) do
+                        for _ = 1, copies do
+                            player:AddCollectible(item, 0, false)
+                        end
+                    end
+                    addFollowers(player)
                 end
             end
-            shots = {}
-        end
-    end, collect, restore, present, beginFloor)
+            local _, kind = phase(t)
+            if kind == "stress" then
+                pressure(t, shots)
+            elseif #shots > 0 then
+                for _, ptr in ipairs(shots) do
+                    if ptr.Ref then
+                        ptr.Ref:Remove()
+                    end
+                end
+                shots = {}
+            end
+        end,
+        collect,
+        restore,
+        function(...)
+            local applied, count = present(...)
+            if scenario.measure and not host then
+                -- An applied world and a more recent motion sample can both
+                -- reach the same render. Count only what this frame used.
+                local tickShown = applied or _IsaacLanState.lastTick
+                if tickShown and tickShown > lastDisplay then
+                    lastDisplay = tickShown
+                    report(
+                        ("BW_DISPLAY tick=%d ms=%d motion=%d shots=%d"):format(
+                            tickShown,
+                            native.api_info().nowMs,
+                            applied and 1 or 0,
+                            count or 0
+                        )
+                    )
+                end
+            end
+        end,
+        beginFloor,
+        ...
+    )
 end

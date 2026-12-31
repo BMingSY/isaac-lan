@@ -10,6 +10,7 @@ local uses, snapshots, visuals, soundChecks, musicChecks = 0, 0, 0, 0, 0
 local origin, other, boss
 local checkPresentation
 local textEvents, textSerial = {}, 0
+local itemEvent = { overlay = 1, item = 2, text = 3, localized = 4, fortune = 5, styled = 6 }
 local soundBaselines = {}
 local soundObserved = {}
 local hand, handBaseline, checkedHand = nil, nil, false
@@ -24,16 +25,22 @@ local function checkText(bytes)
     end
     local count, pos = string.unpack(">I1", bytes)
     for _ = 1, count do
-        local serial, _, _, _, _, kind
-        serial, _, _, _, _, kind, pos = string.unpack(">I4I4I4I1I1I1", bytes, pos)
-        if kind == 3 or kind == 4 then
+        local serial, _, _, slot, _, kind
+        serial, _, _, slot, _, kind, pos = string.unpack(">I4I4I4I1I1I1", bytes, pos)
+        assert(slot == 1, "Foreign item event reached the guest")
+        if kind >= itemEvent.text and kind <= itemEvent.styled then
             local title, subtitle
             title, subtitle, pos = string.unpack(">s2s2", bytes, pos)
-            if kind == 4 then
+            if kind ~= itemEvent.text then
                 for _ = 1, 4 do
                     local ignored
                     ignored, pos = string.unpack(">s2", bytes, pos)
                 end
+            end
+            if kind == itemEvent.styled then
+                local flags
+                flags, pos = string.unpack(">I1", bytes, pos)
+                assert(flags <= 3 and (title ~= "0 - The Fool" or flags == 0))
             end
             if serial > textSerial then
                 textSerial = serial
@@ -41,7 +48,8 @@ local function checkText(bytes)
                 report("TEXT title=" .. title .. " subtitle=" .. subtitle)
             end
         else
-            pos = pos + 8 + (kind == 1 and 1 or 0)
+            assert(kind == itemEvent.overlay or kind == itemEvent.item)
+            pos = pos + 8 + (kind == itemEvent.overlay and 1 or 0)
         end
     end
     assert(pos == #bytes + 1)
@@ -152,7 +160,7 @@ local function move(slot, index)
     end)
 end
 local gate = native.net_gate
-native.net_gate = function(capture, before, collect, restore, present, beginFloor)
+native.net_gate = function(capture, before, collect, restore, present, beginFloor, ...)
     return gate(capture, function(t, n, bytes)
         before(t, n, bytes)
         if t == 30 then
@@ -296,7 +304,7 @@ native.net_gate = function(capture, before, collect, restore, present, beginFloo
             end
         end
         return applied
-    end, present, beginFloor)
+    end, present, beginFloor, ...)
 end
 function checkPresentation(t)
     if t >= 812 and t < 824 then

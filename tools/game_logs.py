@@ -10,6 +10,20 @@ def log_path(lab):
     return profile_directory(lab) / "log.txt"
 
 
+def freeze_crash_dumps(lab, destination, process_id):
+    """Preserve the owned run's dumps before restoring its isolated profile."""
+    root = profile_directory(lab)
+    target = Path(destination) / "crash_dumps"
+    # J835 also writes game minidumps directly beside log.txt.
+    for folder, prefix in ((root / "crash_dumps", "*"), (root, "isaacv*")):
+        for dump in folder.glob(f"{prefix}-{int(process_id)}-*.dmp"):
+            if dump.stem.rsplit("-", 2)[-2] != str(process_id):
+                continue  # Date or time can also match a numeric PID.
+            if dump.is_file() and not dump.is_symlink():
+                target.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(dump, target / dump.name)
+
+
 def launch_directory(lab, process_id=None):
     logs = profile_directory(lab) / "isaac-lan/logs"
     candidates = [

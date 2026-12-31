@@ -54,6 +54,8 @@ struct Peer : Socket {
         pendingDetail.reset();
         if (pipe) {
             pipe->captureRequested.store(true, std::memory_order_release);
+            pipe->motionRequested.store(false, std::memory_order_release);
+            pipe->motion.take();
             pipe->publication.take();
             auto generation = pipe->generation.load(std::memory_order_relaxed);
             ++generation.revision;

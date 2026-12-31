@@ -26,6 +26,7 @@ presentation/menu_assets
 presentation/menu_characters
 presentation/audio
 presentation/walk_collision
+presentation/ricochet
 presentation/motion
 presentation/attachments
 presentation/tethers
@@ -145,6 +146,7 @@ runtime/restart
 runtime/lifecycle_messages
 runtime/animation_skip
 sync/capture
+sync/motion_sample
 sync/combat_events
 sync/combat_state
 sync/combat_frame

@@ -5,6 +5,8 @@ methods.__index = methods
 local teleportDistance = 96
 local maxHistory = 120
 local nativeRate = 60
+local simulationRate = nativeRate / 2
+local pairedStepTolerance = 0.5 -- in native half-steps
 local coastingRetention = math.sqrt(0.775)
 local turningRetention = math.sqrt(0.8)
 local inputBase, inputSpeedScale = 0.75, 0.25
@@ -13,6 +15,7 @@ local correctionTime, correctionSpeed = 0.06, 120
 local brakingStart, maxPendingTime = 0.35, 0.5
 local turnLookahead, maxTurnOffset = 1 / 30, 8
 local delayedTurnLookahead, maxTurnCorrectionShare = 2.5 / nativeRate, 0.5
+local earlyBrakingShare = 0.25
 local releaseLookahead, maxReleaseOffset = 1 / nativeRate, 2
 local reversalGrace, correctionRamp = 1 / 12, 2 * correctionTime
 local releaseGrace, delayedInput = 1 / 30, 0.1
@@ -38,12 +41,16 @@ function methods:reset(position, sequence, velocity)
     self.previousDirection = zero()
     self.confirmedDirection, self.contactNormal = nil, nil
     self.turnDirection, self.brakingAxis = nil, nil
+    self.turnEntrySpeed = nil
     self.impactAxis = nil
     self.evictedTime, self.evictedSequence = 0, sequence
     self.velocity = velocity or zero()
     self.acknowledged = sequence
     self.authority, self.authorityVelocity = position, self.velocity
     self.rebuild, self.confirmedTick = false, nil
+    self.health = nil
+    self.paired = false
+    self.heldTime = 0
     self.teleported = true
     self.correctionStep = 0
 end
@@ -85,7 +92,7 @@ local function contactNormal(self, direction, traveled, lead)
         return normal
     end
 end
-function methods:confirm(position, sequence, velocity, tick, lostHealth)
+function methods:confirm(position, sequence, velocity, tick, health, paired, heldTicks)
     if
         sequence < self.acknowledged or (tick and self.confirmedTick and tick <= self.confirmedTick)
     then
@@ -109,6 +116,7 @@ function methods:confirm(position, sequence, velocity, tick, lostHealth)
     then
         self:reset(position, sequence, velocity)
         self.confirmedTick = tick
+        self.health = health
         return
     end
     velocity = velocity or self.velocity
@@ -131,6 +139,10 @@ function methods:confirm(position, sequence, velocity, tick, lostHealth)
     -- A hit can throw an actor away from a previously confirmed obstacle.
     -- Keep pending inputs, but do not fight the new velocity with a stale
     -- contact plane or the previous local turn. Health spending alone is inert.
+    -- A motion update can precede the complete view of the hit. Compare
+    -- health only after rejecting stale ticks so it cannot mask or replay it.
+    local lostHealth = health and self.health and health < self.health
+    self.health = health
     local impulse = lostHealth
         and velocity:LengthSquared() >= impulseSpeed * impulseSpeed
         and (velocity - (confirmed and confirmed.velocity or self.authorityVelocity)):LengthSquared()
@@ -146,9 +158,16 @@ function methods:confirm(position, sequence, velocity, tick, lostHealth)
             and self.confirmedTick
             and contactNormal(self, direction, position - self.authority, lead)
         or nil
+    -- A held reversal may have exhausted its prediction budget in silence.
+    -- A new pose lets it resume normal convergence once braking has ended.
+    if self.brakingAxis and self.brakingTime >= correctionRamp then
+        self.brakingAxis = nil
+    end
     self.confirmedDirection = direction
     self.authority, self.authorityVelocity = position, velocity
     self.confirmedTick, self.acknowledged = tick, sequence
+    self.paired = paired and not impulse
+    self.heldTime = (heldTicks or 0) / simulationRate
     local remaining = {}
     if sequence >= self.evictedSequence then
         self.evictedTime = 0
@@ -198,12 +217,12 @@ local function clipVelocity(self, wanted, accepted)
         return true
     end
 end
-local function advance(self, input, resolve)
+local function advance(self, input, resolve, duration)
     if input.locked then
         self.velocity = zero()
         return
     end
-    local elapsed, constrained = input.dt, false
+    local elapsed, constrained = duration or input.dt, false
     while elapsed > 0 do
         local dt = math.min(elapsed, 1 / nativeRate)
         -- Grid/creep friction is applied before position integration and walking
@@ -271,12 +290,16 @@ local function beginSteering(self, direction, locked)
         then
             self.turnDirection = self.brakingAxis * -1
             self.turnDistance = 0
+            self.turnEntrySpeed = nil
             self.turnLookahead = releasing and releaseLookahead or turnLookahead
             if reversing and self.pendingTime >= delayedInput then
                 -- Spread the bounded preview over braking instead of spending
                 -- it halfway through a fast turn and lurching forward again.
                 local speed = math.max(1, dot(self.velocity, self.brakingAxis))
                 self.turnLookahead = math.min(delayedTurnLookahead, maxTurnOffset / speed)
+                if self.turnLookahead > turnLookahead then
+                    self.turnEntrySpeed = speed
+                end
             end
         else
             self.turnDirection = nil
@@ -304,9 +327,10 @@ local function reconcile(self, direction, dt, start)
     self.correctionStep = distance * (1 - decay)
     if axis then
         local limit = correctionSpeed * dt * math.max(0, self.brakingTime / correctionRamp)
-        -- A fast turn can exhaust its preview as native velocity changes
-        -- sign. Retiring the lead must not reverse the first steps back.
-        if dot(direction, axis) < 0 and dot(self.velocity, axis) < 0 then
+        -- Retiring the preview cannot push a held reversal forward, even
+        -- if the replay horizon has just clamped its velocity to zero.
+        local reversing = dot(direction, axis) < 0
+        if reversing and (self.turnDirection or dot(self.velocity, axis) <= 0) then
             local traveled = math.max(0, dot(start - self.position, axis))
             limit = math.min(limit, traveled * maxTurnCorrectionShare)
         end
@@ -315,8 +339,8 @@ local function reconcile(self, direction, dt, start)
             correction = correction - axis * excess
             self.correctionStep = math.sqrt((self.correction - correction):LengthSquared())
         end
-        self.brakingTime = self.brakingTime + dt
-        if self.brakingTime >= correctionRamp then
+        self.brakingTime = math.min(correctionRamp, self.brakingTime + dt)
+        if not reversing and self.brakingTime >= correctionRamp then
             self.brakingAxis = nil
         end
     end
@@ -346,8 +370,42 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
     self.errorSquared = nil
     if self.rebuild then
         self.position, self.velocity = self.base, self.authorityVelocity
-        for _, input in ipairs(self.pending) do
-            advance(self, input, resolve)
+        -- A stable 60 Hz input stream is sampled once per 30 Hz simulation
+        -- step. Its later held value drives both native half updates. Replay
+        -- only complete contiguous pairs. The current preview is immediate.
+        local paired = self.paired
+        -- The host may keep walking without consuming another input. Skip
+        -- that time at the head of the preview, but only a real ACK retires
+        -- input or frees the blackout budget. Evicted steps are already gone.
+        local covered = self.heldTime - self.evictedTime
+        for index, input in ipairs(self.pending) do
+            local source, duration = input, nil
+            if covered > 0 then
+                local elapsed = math.min(covered, input.dt)
+                duration, covered = input.dt - elapsed, covered - elapsed
+            elseif paired then
+                if input.sequence ~= self.acknowledged + index or input.locked then
+                    paired = false
+                elseif index % 2 == 1 then
+                    local following = self.pending[index + 1]
+                    if
+                        following
+                        and following.sequence == input.sequence + 1
+                        and not following.locked
+                        and math.abs((input.dt + following.dt) * nativeRate - 2)
+                            <= pairedStepTolerance
+                    then
+                        source, duration = following, 1 / nativeRate
+                    else
+                        paired = false
+                    end
+                else
+                    duration = 1 / nativeRate
+                end
+            end
+            if duration ~= 0 then
+                advance(self, source, resolve, duration)
+            end
             input.position, input.velocity = self.position, self.velocity
         end
         self.correction = self.display - self.position
@@ -420,7 +478,15 @@ function methods:step(direction, sequence, speed, dt, locked, resolve, friction)
         local along = dot(self.velocity, turn)
         local gained = math.max(0, math.min(0, along) - enteringSpeed)
         local limit = releasing and maxReleaseOffset or maxTurnOffset
-        local lead = math.min(limit - self.turnDistance, gained * self.turnLookahead)
+        -- A quarter of the delayed preview follows the loss of squared
+        -- speed instead of speed. This spends more while the old heading
+        -- still carries momentum, with the same total offset at rest.
+        local weight = 1
+        if self.turnEntrySpeed then
+            local ratio = math.min(2, (-enteringSpeed - math.min(0, along)) / self.turnEntrySpeed)
+            weight = weight + (ratio - 1) * earlyBrakingShare
+        end
+        local lead = math.min(limit - self.turnDistance, gained * self.turnLookahead * weight)
         if releasing or constrained then
             -- A wall may have absorbed the entire velocity change. Only
             -- shorten visible coasting, never show motion away from contact.

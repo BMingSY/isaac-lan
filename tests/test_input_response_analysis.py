@@ -22,7 +22,7 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
         "x,y,before_vx,before_vy,after_vx,after_vy,correction_step"
     ).split(",")
     if injected:
-        fields.extend(("edge", "injected_ms"))
+        fields.extend(("edge", "injected_ms", "replay_error"))
     writer = csv.DictWriter(source, fieldnames=fields)
     writer.writeheader()
     velocity, position = 0.0, 300.0
@@ -52,7 +52,11 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
                 after_vy=0,
                 correction_step=0.25 if frame == 11 else 0.5 if frame == 22 else 0,
                 **(
-                    {"edge": edge, "injected_ms": round(edge * 11 / 60 * 1000) - 9}
+                    {
+                        "edge": edge,
+                        "injected_ms": round(edge * 11 / 60 * 1000) - 9,
+                        "replay_error": 2 if frame % 2 == 0 else -1,
+                    }
                     if injected
                     else {}
                 ),
@@ -77,6 +81,11 @@ def test_render_response_uses_adjacent_predictions_and_accepts_archived_logs(tmp
     assert not passed({**result, "max_release_excess": 5})
     assert not passed({**result, "correction_samples": 0})
     if injected:
+        assert result["replay_error"]["samples"] == 410
+        assert result["injection_to_movement_ms"]["samples"] == result["movement_transitions"]
+        assert result["missed_movement_edges"] == 0
+        assert result["release_correction_distance"]["max"] == 0.5
+        assert result["reversal_correction_distance"]["max"] == 0.25
         assert result["injected_edges"] == 74
         assert result["injection_to_preview_p95_ms"] == result["injection_to_preview_max_ms"] == 9
         assert result["reversals"] == result["reversals_with_visible_movement"] == 25

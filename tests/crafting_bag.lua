@@ -230,6 +230,7 @@ local function environment()
         "sync/world_schema",
         "sync/fields",
         "sync/capture",
+        "sync/motion_sample",
         "sync/replica",
         "sync/actor_roster",
         "runtime/floor",
@@ -288,6 +289,7 @@ local function environment()
         "sync/deals",
         "sync/pills",
         "presentation/walk_collision",
+        "presentation/ricochet",
         "presentation/items",
         "presentation/audio",
         "compat/routes/crawlspace",
@@ -338,8 +340,10 @@ local function environment()
         }
     end
     modules["sync/inventory"] = function()
+        local stock = module("sync/inventory")(modules["sync/fields"])({})
         return {
-            sameItems = module("sync/inventory")(modules["sync/fields"])({}).sameItems,
+            sameItems = stock.sameItems,
+            motionHealth = stock.motionHealth,
             capture = function(p)
                 local value = { 23, {}, {}, {}, {}, {}, {}, {}, p.ghost }
                 local inventory = modules["sync/fields"].inventory

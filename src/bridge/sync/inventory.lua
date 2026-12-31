@@ -75,6 +75,18 @@ return function(fields)
             hearts[Heart.black] = p:GetBlackHearts()
             return hearts
         end
+        -- Both presentation paths need the same comparison for knockback.
+        -- This aggregate never replaces the authoritative heart inventory.
+        local function motionHealth(inventory, player)
+            local h = inventory and inventory[Inventory.hearts]
+            if not h and not player then
+                return
+            end
+            local red = h and (h[Heart.red] or 0) or player:GetHearts()
+            local soul = h and (h[Heart.soul] or 0) or player:GetSoulHearts()
+            local bone = h and (h[Heart.bone] or 0) or player:GetBoneHearts()
+            return math.min(0xffff, math.max(0, red + soul + bone * 2))
+        end
         local function applyHearts(p, hearts)
             for _, heart in ipairs(heartTypes) do
                 local delta = hearts[heart.field] - p["Get" .. heart.name](p)
@@ -359,6 +371,7 @@ return function(fields)
         end
         return {
             capture = inventory,
+            motionHealth = motionHealth,
             apply = applyInventory,
             sameItems = sameItems,
             passiveItems = passiveItems,

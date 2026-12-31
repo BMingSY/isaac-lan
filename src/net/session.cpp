@@ -2628,8 +2628,7 @@ std::optional<Frame> Session::take(bool stable, SupplyInputs supply) {
             impl->remove(i);
             continue;
         }
-        if (impl->peers[i] &&
-            Clock::now() - impl->peers[i]->inputAt > std::chrono::milliseconds(500))
+        if (impl->peers[i] && Clock::now() - impl->peers[i]->inputAt > InputCadence::holdLimit)
             impl->latest[i] = {};
     }
     frame.connected = impl->activeMask;
@@ -2691,6 +2690,36 @@ bool Session::captureRequested(unsigned slot) const {
     const auto& peer = impl->peers[slot];
     return peer && peer->ready && !peer->pending && peer->pipe &&
            peer->pipe->captureRequested.load(std::memory_order_acquire);
+}
+bool Session::motionRequested(unsigned slot) const {
+    if (lockstep() || !impl->hosting || impl->state != Phase::running || impl->ending ||
+        impl->cinematicEpoch || impl->encodingStage || !slot || slot >= impl->playerCount)
+        return false;
+    const auto& peer = impl->peers[slot];
+    return peer && peer->ready && peer->pipe && !peer->pending && !peer->sendingStage &&
+           !peer->preparingCheckpoint && (!peer->checkpoint || peer->loaded) &&
+           peer->pipe->motionRequested.load(std::memory_order_acquire);
+}
+bool Session::publishMotion(unsigned slot, WorldMotion sample) {
+    if (!motionRequested(slot) || sample.tick >= impl->nextConsume || sample.bytes.empty() ||
+        sample.bytes.size() > maxWorldMotion)
+        return false;
+    auto& pipe = *impl->peers[slot]->pipe;
+    sample.fence = pipe.generation.load(std::memory_order_acquire).revision;
+    sample.queuedAt = Clock::now();
+    pipe.motion.publish(std::make_unique<WorldMotion>(std::move(sample)));
+    impl->io->signal();
+    return true;
+}
+std::unique_ptr<WorldMotion> Session::takeMotion(const WorldState& applied) {
+    if (impl->hosting || !impl->peers[0] || !impl->peers[0]->pipe)
+        return {};
+    auto sample = impl->peers[0]->pipe->motion.take();
+    if (!sample || !impl->localReady || impl->state != Phase::running || impl->ending ||
+        impl->cinematicEpoch || lockstep() || applied.epoch != impl->integrationEpoch ||
+        !sample->matches(applied, Clock::now()))
+        return {};
+    return sample;
 }
 WorldCaptureBudget Session::captureBudget(unsigned slot) const {
     if (!slot || slot >= impl->playerCount || !impl->peers[slot] || !impl->peers[slot]->pipe)

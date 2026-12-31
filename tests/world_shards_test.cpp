@@ -61,7 +61,8 @@ static void overhead() {
                 "Partial group padded its parity");
     }
     std::mt19937 random(800);
-    for (const auto size : {1200u, 1201u, 1536u, 1799u, 1800u, 1801u, 1919u, 2048u}) {
+    for (const auto size :
+         {1200u, 1201u, 1535u, 1536u, 1799u, 1800u, 1801u, 1919u, 2048u, 2049u, 3072u}) {
         std::vector<std::uint8_t> bytes(size);
         for (auto& byte : bytes)
             byte = random();
@@ -77,9 +78,12 @@ static void overhead() {
                 wire += packet.size();
             },
             1, true);
+        const auto data = size <= 2048 ? 3u : 4u;
+        require(parts.size() == WorldShards::packetCount(size, 1) + 1,
+                "Compact layout must spend only one additional datagram");
         require(parts.size() == WorldShards::packetCount(size, 1, true) &&
                     parts.size() == WorldShards::initialBurst(size, true) &&
-                    wire == size + (size + 2) / 3 + 4 * WorldShards::headerSize,
+                    wire == size + (size + data - 1) / data + (data + 1) * WorldShards::headerSize,
                 "Compact data or repair budget differs");
         for (auto& erased : parts) {
             WorldShards receiver;
@@ -98,13 +102,133 @@ static void overhead() {
             rejects([&] { receiver.receive(packet); }, "Conflicting packet layouts combined");
         });
     }
-    for (unsigned size : {1024, 1199, 2049}) {
+    for (unsigned size : {1024, 1199, 3073}) {
         rejects(
             [&] { WorldShards::send(5, std::vector<std::uint8_t>(size), [](auto) {}, 1, true); },
             "Unsupported compact group size accepted");
     }
 }
+static void incompleteFeedback() {
+    using namespace std::chrono_literals;
+    const auto start = WorldShards::Clock::now();
+    WorldShards receiver;
+    const std::vector<std::uint8_t> data(1800, 17);
+    std::vector<std::vector<std::uint8_t>> packets;
+    WorldShards::send(920, data,
+                      [&](auto bytes) { packets.emplace_back(bytes.begin(), bytes.end()); });
+    receiver.receive(packets.back(), start);
+    receiver.receive(packets.back(), start + 35ms);
+    require(!receiver.incomplete(start + 40ms) && receiver.incomplete(start + 50ms) == 920 &&
+                !receiver.incomplete(start + 155ms),
+            "Partial group ignored grace, extended it on a duplicate or repeated its report");
+    require(receiver.receive(packets.front(), start + 160ms) == data &&
+                receiver.quality.repaired == 1,
+            "Reporting a gap discarded a recoverable view");
+    auto partial = [&](unsigned tick, std::size_t size, auto at) {
+        WorldShards::send(tick, std::vector<std::uint8_t>(size), [&](auto packet) {
+            if (packet[WorldShards::headerSize - 1] == 0)
+                receiver.receive(packet, at);
+        });
+    };
+    partial(921, data.size(), start + 165ms);
+    partial(922, data.size(), start + 200ms);
+    require(!receiver.incomplete(start + 230ms) && receiver.incomplete(start + 250ms) == 922,
+            "A superseded group requested a probe");
+    partial(923, data.size(), start + 255ms);
+    require(!receiver.incomplete(start + 315ms), "Reports were not rate-limited");
+    receiver.decoded(924);
+    require(!receiver.incomplete(start + 360ms) && !receiver.buffered(),
+            "An unsharded successor left a reportable gap");
+    partial(925, 4096, start + 400ms);
+    require(!receiver.incomplete(start + 480ms), "A paced multi-packet transfer requested a probe");
+    receiver.reset();
+    partial(1, data.size(), start);
+    require(receiver.incomplete(start + 50ms) == 1, "A floor retained its report timer");
+    partial(2, data.size(), start + 100ms);
+    require(!receiver.incomplete(start + 370ms), "A stale group requested a probe");
+}
+static void crossedFeedback(std::size_t size) {
+    using namespace std::chrono_literals;
+    const auto start = WorldShards::Clock::now();
+    WorldShards receiver;
+    const std::vector<std::uint8_t> data(size, 17);
+    std::vector<std::vector<std::uint8_t>> packets;
+    WorldShards::send(
+        1015, data, [&](auto bytes) { packets.emplace_back(bytes.begin(), bytes.end()); }, 1, true);
+    auto tail = [&] {
+        receiver.reset();
+        receiver.receive(packets.back(), start + 107ms);
+        // Withhold two data pieces. The first late one will let the repair
+        // reconstruct the other in either compact layout.
+        for (std::size_t i = 2; i + 1 < packets.size(); ++i)
+            require(
+                !receiver.receive(packets[i], start + (i + 2 == packets.size() ? 128ms : 113ms)),
+                "A single repair replaced two missing data pieces");
+    };
+    auto first = [&](unsigned tick, auto at) {
+        WorldShards::send(tick, data, [&](auto packet) {
+            if (packet[WorldShards::headerSize - 1] == 0)
+                receiver.receive(packet, start + at);
+        });
+    };
+    tail();
+    first(1017, 161ms);
+    require(!receiver.incomplete(start + 172ms) && receiver.incomplete(start + 173ms) == 1015,
+            "A new fragment hid a stalled group after its repair had already arrived");
+    require(!receiver.incomplete(start + 264ms) && receiver.incomplete(start + 273ms) == 1017,
+            "Crossed groups bypassed throttling or suppressed the newer loss");
+    tail();
+    first(1017, 161ms);
+    require(receiver.receive(packets.front(), start + 172ms) == data &&
+                !receiver.incomplete(start + 173ms),
+            "A reordered piece left an obsolete loss report");
+    tail();
+    first(1017, 161ms);
+    first(1019, 172ms);
+    require(!receiver.incomplete(start + 173ms), "A gap report crossed two successors");
+    tail();
+    first(1017, 365ms);
+    require(!receiver.incomplete(start + 378ms), "A new fragment revived a stale gap");
+    tail();
+    first(1017, 161ms);
+    require(receiver.incomplete(start + 206ms) == 1017, "The latest mature gap lost priority");
+}
+// After a blackout, a single paced group may be too large to repair
+// despite both repairs being sent. Only its final repair proves the end.
+static void pacedFeedback() {
+    using namespace std::chrono_literals;
+    const auto start = WorldShards::Clock::now();
+    WorldShards receiver;
+    const std::vector<std::uint8_t> data(4357, 17);
+    std::vector<std::vector<std::uint8_t>> packets;
+    WorldShards::send(549, data,
+                      [&](auto bytes) { packets.emplace_back(bytes.begin(), bytes.end()); });
+    receiver.receive(packets[0], start);
+    receiver.receive(packets[4], start + 29ms);
+    receiver.receive(packets[3], start + 42ms);
+    auto firstRepair = receiver;
+    firstRepair.receive(packets[5], start + 70ms);
+    require(!firstRepair.incomplete(start + 160ms), "First repair closed a paced group");
+    // Lose two data shards and the first repair, then duplicate the last repair.
+    receiver.receive(packets[6], start + 78ms);
+    receiver.receive(packets[6], start + 105ms);
+    require(!receiver.incomplete(start + 122ms) && receiver.incomplete(start + 123ms) == 549 &&
+                !receiver.incomplete(start + 224ms),
+            "Finished paced group did not emit a single gap report");
+    require(receiver.receive(packets[1], start + 225ms) == data,
+            "A paced gap report prevented late recovery");
+    receiver.reset();
+    WorldShards::send(550, std::vector<std::uint8_t>(17000), [&](auto packet) {
+        if (packet[WorldShards::headerSize - 1] == WorldShards::dataShards + 1)
+            receiver.receive(packet, start);
+    });
+    require(!receiver.incomplete(start + 70ms), "An intermediate group requested a probe");
+}
 static void cleanup() {
+    pacedFeedback();
+    incompleteFeedback();
+    crossedFeedback(1800);
+    crossedFeedback(2400);
     std::vector<std::uint8_t> input(88001, 42);
     WorldShards receiver;
     for (unsigned tick = 1; tick < 200; ++tick) {
@@ -176,7 +300,7 @@ static void adaptive() {
     // entire data pair. Keep the fallback cheap on a slow path.
     constexpr auto smallSize = 1839u;
     constexpr auto busy = 32 * 1024, slow = 16 * 1024;
-    require(!policy.splitPair(smallSize, busy, now + 7s),
+    require(!policy.splitGroup(smallSize, busy, now + 7s),
             "A partial view did not restore the two-piece layout");
     require(policy.selectParity(smallSize, slow, now + 7s) == 1,
             "An extra repair consumed a slow path's next publication");
@@ -206,12 +330,12 @@ static void adaptive() {
     require(policy.selectParity(smallSize, busy, now + 10s) == 1,
             "Old evidence enabled extra overhead");
     WorldRedundancy other;
-    require(!other.splitPair(smallSize, busy, now), "Unknown path used smaller repairs");
+    require(!other.splitGroup(smallSize, busy, now), "Unknown path used smaller repairs");
     other.observe({0, 0, 0}, now);
     other.observe({8, 4, 0}, now + 1s);
-    require(other.splitPair(smallSize, busy, now + 1s) && other.splitPair(1536, busy, now + 1s) &&
-                !other.splitPair(smallSize, 256 * 1024, now + 1s) &&
-                !other.splitPair(smallSize, busy, now + 3s),
+    require(other.splitGroup(smallSize, busy, now + 1s) && other.splitGroup(1536, busy, now + 1s) &&
+                !other.splitGroup(smallSize, 256 * 1024, now + 1s) &&
+                !other.splitGroup(smallSize, busy, now + 3s),
             "Compact layout ignored throughput, freshness or successful recovery");
     other = {};
     require(other.detailBudget(501, now + 7s) == 501, "One peer throttled another");

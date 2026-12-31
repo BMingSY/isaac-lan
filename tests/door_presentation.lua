@@ -104,9 +104,10 @@ assert(doors.alpha() == 1 and doors.movementBlocked(), "Room loading consumed th
 assert(doors.filterInput(input) == filtered, "Loading released the arrival input hold")
 doors.render()
 time = 1720
-assert(math.abs(doors.alpha() - 0.75) < 0.001, "Reveal did not begin on its first actual draw")
+local shadeAfterDraw = doors.alpha()
+assert(shadeAfterDraw > 0.5 and shadeAfterDraw < 1, "Reveal did not begin on its first actual draw")
 doors.arrive()
-assert(math.abs(doors.alpha() - 0.75) < 0.001, "Repeated arrival restarted the reveal")
+assert(doors.alpha() == shadeAfterDraw, "Repeated arrival restarted the reveal")
 doors.render()
 assert(doors.movementBlocked(), "Mostly covered destination released movement")
 time = 1830
@@ -134,7 +135,7 @@ assert(math.abs(doors.alpha() - shade) < 0.001 and doors.filterInput(input) == i
 doors.arrive()
 assert(doors.movementBlocked() and doors.filterInput(input) == filtered)
 doors.render()
-time = time + 30
+time = time + 20
 assert(doors.movementBlocked(), "A clock tick alone released a chained crossing")
 doors.render()
 assert(not doors.movementBlocked() and doors.alpha() < 0.5, "Second reveal held movement")
@@ -142,9 +143,13 @@ doors.reset()
 doors.begin()
 doors.arrive()
 doors.render()
-time = time + 30
+time = time + 20
 doors.render()
 assert(doors.movementBlocked(), "New room sequence inherited a short reveal")
+time = time + 13
+assert(doors.movementBlocked(), "An unseen frame lifted the arrival lock")
+doors.render()
+assert(not doors.movementBlocked() and doors.alpha() <= 0.5, "First door delayed visible movement")
 doors.reset()
 print("PASS local door departure, confirmed arrival, cancellation, rejection and reset")
 

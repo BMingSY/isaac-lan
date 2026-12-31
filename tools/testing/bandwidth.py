@@ -5,7 +5,12 @@ import re
 from statistics import median
 
 from datagram_relay import DATAGRAM_HEADER, IPV4_UDP_HEADERS
-from testing.delivery import bandwidth_readings, distribution, time_weighted_age
+from testing.delivery import (
+    bandwidth_readings,
+    distribution,
+    presentation_readings,
+    time_weighted_age,
+)
 
 TICKS_PER_SECOND = 30
 PROJECTILES = 96
@@ -134,6 +139,48 @@ def _pipeline(host, guest, start, end):
     }
 
 
+def _ages(host, samples):
+    """Samples belong to one stage. No missing tick may bridge a gap."""
+    ages, intervals = [], []
+    for i, (tick, at) in enumerate(samples):
+        if tick not in host or host[tick] > at:
+            continue
+        age = at - host[tick]
+        ages.append(age)
+        if i + 1 < len(samples):
+            duration = samples[i + 1][1] - at
+            if duration > 0:
+                intervals.append((age, duration))
+    unmatched = len(samples) - len(ages)
+    return {
+        "arrival_age_ms": distribution(ages),
+        "view_age_ms": time_weighted_age(intervals) if intervals and not unmatched else None,
+        "unmatched_ticks": unmatched,
+    }
+
+
+def motion_updates(host_log, guest_log, stages):
+    """Count distinct advances the renderer can use, independent of world ACKs."""
+    events = presentation_readings(guest_log)
+    # Legacy logs do not distinguish rendering from applying a view.
+    host = dict(bandwidth_readings(host_log)) if "BW_DISPLAY " in guest_log else None
+    start = 0
+    for stage in stages:
+        end = stage["finish"]
+        samples = [event for event in events if start <= event[0] < end]
+        if len(samples) < 2:
+            raise ValueError("Insufficient presentation samples")
+        gaps = [b[1] - a[1] for a, b in zip(samples, samples[1:])]
+        yield {
+            "updates_per_second": round(len(gaps) * 1000 / sum(gaps), 2),
+            "motion_samples": sum(hint for _, _, hint, _ in samples),
+            "projectile_updates": sum(shots for _, _, _, shots in samples),
+            "update_gap_ms": distribution(gaps),
+            **(_ages(host, [(tick, at) for tick, at, _, _ in samples]) if host else {}),
+        }
+        start = end
+
+
 def arrival_ages(host_log, guest_log, stages):
     """Measure the age of each verified tick, including the start of a load spike."""
     host = dict(bandwidth_readings(host_log))
@@ -142,25 +189,8 @@ def arrival_ages(host_log, guest_log, stages):
     start = 0
     for stage in stages:
         end = stage["finish"]
-        ages, intervals = [], []
-        unmatched = 0
-        for i, (tick, at) in enumerate(guest):
-            if not start <= tick < end:
-                continue
-            if tick not in host or host[tick] > at:
-                unmatched += 1
-                continue
-            age = at - host[tick]
-            ages.append(age)
-            # Do not bridge a missing sample or charge a gap across stages.
-            if i + 1 < len(guest):
-                next_tick, next_at = guest[i + 1]
-                if next_tick < end and next_at > at:
-                    intervals.append((age, next_at - at))
         yield {
-            "arrival_age_ms": distribution(ages),
-            "view_age_ms": time_weighted_age(intervals) if intervals and not unmatched else None,
-            "unmatched_ticks": unmatched,
+            **_ages(host, [(tick, at) for tick, at in guest if start <= tick < end]),
             **_pipeline(capture, applied, start, end),
         }
         start = end
