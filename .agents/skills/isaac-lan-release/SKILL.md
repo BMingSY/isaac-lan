@@ -38,11 +38,11 @@ description: "准备和发布 Isaac LAN 新版本：按大小版本安排验收�
 
 ## 通过 GitHub CI 自动发布
 
-必须使用 [release.yml](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/release.yml)。获准发布且上述准备完成后，在核对过的最终提交创建并推送与 `VERSION` 一致的 `vX.Y.Z` 标签；标签触发 **Build and release**，由其构建、运行 Windows 测试、打包并创建 GitHub Release。手动调度若使用分支只会构建，不会发布；需要恢复发布时使用已核对的标签。
+必须使用 [release.yml](https://github.com/BMingSY/isaac-lan/blob/main/.github/workflows/release.yml)。获准发布且上述准备完成后，在核对过的最终提交创建并推送与 `VERSION` 一致的 `vX.Y.Z` 标签。**Build and release** 完成构建、测试、打包、Defender 扫描和来源证明后创建 GitHub Release。分支手动运行只到扫描为止。扫描失败时核对该轮报告，保留检出记录，处理后再重试。需要恢复发布时使用已核对的标签。
 
 等待该标签的 workflow 所有必需任务成功，确认运行的提交与冻结候选对应、Release 正文与确认文件一致，ZIP 和 `.sha256` 附件齐全。不能用本地 `gh release create`、手动上传安装包或本地构建结果绕过发布 CI。已有标签或 Release 时先核对状态，不移动标签或重复创建。
 
-从 GitHub 下载**正式附件**，用 [check_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_release.py) 校验版本、清单、哈希、架构和依赖，并与验收候选核对。哈希不同时先查明差异，不直接把候选验收结论套用到不同代码。后续工坊内容必须来自本次正式附件。
+从 GitHub 下载**正式附件**，按[发布包扫描与来源验证](https://github.com/BMingSY/isaac-lan/blob/main/docs/development-and-testing.md#发布包扫描与来源验证)核对 ZIP 的来源证明，用 [check_release.py](https://github.com/BMingSY/isaac-lan/blob/main/tools/check_release.py) 校验版本、清单、哈希、架构和依赖，并与验收候选核对。哈希不同时先查明差异，不直接把候选验收结论套用到不同代码。后续工坊内容必须来自本次正式附件。
 
 ## 同步创意工坊
 
